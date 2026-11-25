@@ -152,6 +152,15 @@ def _location_ok(location: str | None, accept: list[str], reject: list[str]) -> 
 
 # -- DB storage (JobSpy DataFrame -> SQLite) ---------------------------------
 
+_MISSING_CELL_TEXT = ("nan", "None", "")
+
+
+def _cell(row, key: str) -> str | None:
+    """A DataFrame cell as text; None when jobspy left it empty (NaN or None, depending on version)."""
+    text = str(row.get(key, ""))
+    return None if text in _MISSING_CELL_TEXT else text
+
+
 def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tuple[int, int]:
     """Store JobSpy DataFrame results into the DB. Returns (new, existing)."""
     now = datetime.now(timezone.utc).isoformat()
@@ -163,20 +172,19 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
         counts["new"] = 0
         counts["existing"] = 0
         for _, row in rows_iter:
-            url = str(row.get("job_url", ""))
-            if not url or url == "nan":
+            url = _cell(row, "job_url")
+            if not url:
                 continue
 
-            title = str(row.get("title", "")) if str(row.get("title", "")) != "nan" else None
-            _company = str(row.get("company", "")) if str(row.get("company", "")) != "nan" else None
-            location_str = str(row.get("location", "")) if str(row.get("location", "")) != "nan" else None
+            title = _cell(row, "title")
+            location_str = _cell(row, "location")
 
             # Build salary string from min/max
             salary = None
             min_amt = row.get("min_amount")
             max_amt = row.get("max_amount")
-            interval = str(row.get("interval", "")) if str(row.get("interval", "")) != "nan" else ""
-            currency = str(row.get("currency", "")) if str(row.get("currency", "")) != "nan" else ""
+            interval = _cell(row, "interval") or ""
+            currency = _cell(row, "currency") or ""
             if min_amt and str(min_amt) != "nan":
                 if max_amt and str(max_amt) != "nan":
                     salary = f"{currency}{int(float(min_amt)):,}-{currency}{int(float(max_amt)):,}"
@@ -185,7 +193,7 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
                 if interval:
                     salary += f"/{interval}"
 
-            description = str(row.get("description", "")) if str(row.get("description", "")) != "nan" else None
+            description = _cell(row, "description")
             site_name = str(row.get("site", source_label))
             is_remote = row.get("is_remote", False)
 
@@ -203,7 +211,7 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
                 detail_scraped_at = now
 
             # Extract apply URL if JobSpy provided it
-            apply_url = str(row.get("job_url_direct", "")) if str(row.get("job_url_direct", "")) != "nan" else None
+            apply_url = _cell(row, "job_url_direct")
 
             # Capture posting date if available
             date_posted_raw = row.get("date_posted")

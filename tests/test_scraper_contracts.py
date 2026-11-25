@@ -104,6 +104,37 @@ def test_jobspy_long_description_lands_in_enriched(tmp_db):
     assert transitions[0]["to_state"] == "enriched"
 
 
+def test_jobspy_missing_apply_url_is_stored_as_null(tmp_db):
+    """jobspy returns None (not NaN) for empty cells; it must not become the string 'None'."""
+    conn = tmp_db()
+    from applypilot.discovery.jobspy import store_jobspy_results
+    import pandas as pd
+
+    df = pd.DataFrame([{
+        "job_url": "https://linkedin.com/jobs/3",
+        "title": "Software Engineer",
+        "company": None,
+        "location": None,
+        "min_amount": None,
+        "max_amount": None,
+        "interval": None,
+        "currency": None,
+        "description": "x" * 300,
+        "site": "linkedin",
+        "is_remote": False,
+        "job_url_direct": None,
+        "date_posted": None,
+    }], dtype=object)
+
+    store_jobspy_results(conn, df, "test-query")
+
+    row = conn.execute(
+        "SELECT application_url, location FROM jobs WHERE url = ?", ("https://linkedin.com/jobs/3",)
+    ).fetchone()
+    assert row["application_url"] is None
+    assert row["location"] is None
+
+
 # ---------------------------------------------------------------------------
 # C2 — hackernews.py
 # ---------------------------------------------------------------------------
