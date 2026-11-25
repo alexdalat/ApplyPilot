@@ -292,12 +292,12 @@ class TestValidDocFormats:
         assert "pdf" in VALID_DOC_FORMATS
         assert "docx" in VALID_DOC_FORMATS
 
-    def test_docx_is_default(self):
-        """Ensure DOCX is the default format in the public API."""
+    def test_pdf_is_default(self):
+        """Ensure PDF is the default format in the public API."""
         import inspect
         from applypilot.scoring.pdf import convert_to_pdf
         sig = inspect.signature(convert_to_pdf)
-        assert sig.parameters["doc_format"].default == "docx"
+        assert sig.parameters["doc_format"].default == "pdf"
 
 
 class TestSetDocFormat:
