@@ -58,6 +58,43 @@ def test_solutions_engineer_rejected():
     assert _check_ineligible(_job(title="Solutions Engineer")) is not None
 
 
+def test_solutions_architect_rejected():
+    assert _check_ineligible(_job(title="Solutions Architect, AWSI - 2027")) is not None
+
+
+def test_consulting_title_rejected():
+    assert _check_ineligible(
+        _job(title="National - Tech Consulting - Finance - EY.AI Finance - AI Forward Deployed Engineer")
+    ) is not None
+
+
+def test_consultant_title_rejected():
+    assert _check_ineligible(_job(title="Technology Consultant")) is not None
+
+
+# ── Level II and up (candidate is a new grad) ───────────────────────
+
+@pytest.mark.parametrize("title", [
+    "Software Engineer II, Payments",
+    "SDE III",
+    "AI Native Software Engineer II, Identity & Trust",
+    "Software Engineer 2",
+    "Data Scientist 3",
+])
+def test_level_two_and_up_rejected(title):
+    assert _check_ineligible(_job(title=title)) is not None
+
+
+@pytest.mark.parametrize("title", [
+    "Software Engineer I",
+    "Software Engineer 1",
+    "Software Development Engineer, Early Career - 2027 (US)",
+    "Software Engineer I - Ground Software",
+])
+def test_level_one_not_rejected(title):
+    assert _check_ineligible(_job(title=title)) is None
+
+
 def test_presales_rejected():
     assert _check_ineligible(_job(title="Senior Presales Engineer")) is not None
 

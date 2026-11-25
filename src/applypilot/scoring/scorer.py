@@ -101,9 +101,13 @@ _INELIGIBLE_TITLE_PATTERNS = re.compile(
     r'|\bNew[- ]Grad\b'
     r'|\bTrainee\b'
     r'|\bApprentice\b'
-    # Sales-adjacency (not IC engineering)
+    # Level II and up: the candidate is a new grad.
+    r'|\b(II|III|IV)\b'
+    r'|\b(Engineer|Developer|Scientist|SDE)\s+[2-5]\b'
+    # Sales-adjacency and consulting (not IC engineering)
     r'|\bSales Engineer\b'
-    r'|\bSolutions Engineer\b'
+    r'|\bSolutions? (Engineer|Architect)\b'
+    r'|\bConsult(ing|ant)\b'
     r'|\bPre[- ]?[Ss]ales\b'
     r'|\bCustomer Success Engineer\b'
     # Retail / warehouse / service roles (filter out Costco + similar noise)
