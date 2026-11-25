@@ -15,6 +15,7 @@ from applypilot.scoring.master_tailor import (
     parse_draft,
     tailor_to_master,
     tailored_master,
+    with_links,
     to_selection,
 )
 
@@ -364,3 +365,67 @@ def test_bold_on_a_span_without_numbers_may_be_dropped(master):
     assert "**reinforcement learning**" in source
     reworded = source.replace("**", "")
     parse_draft(master, reply(entry_json(master, "autonomous-vehicles-club-msu", [3], rewrite={3: reworded})))
+
+
+PORTFOLIO = "https://portfolio.example.com"
+BLOG = "https://blog.example.com/posts"
+
+
+def test_links_are_appended_to_the_header_contact_line_with_scheme_stripped(master):
+    header = with_links(master, [PORTFOLIO, "https://blog.example.com/a_b?x=1#top"]).header
+
+    assert r"--- \href{https://portfolio.example.com}{portfolio.example.com}" in header
+    assert r"{https://blog.example.com/a_b?x=1\#top}{blog.example.com/a\_b?x=1\#top}" in header
+    assert header.rindex(r"\href{https://portfolio") < header.index(r"\end{center}")
+    assert with_links(master, []).header == master.header
+
+
+@needs_tex
+def test_links_are_added_when_the_page_has_room(master, tmp_path):
+    llm = FakeLLM(reply(entry_json(master, "peregrine-technologies", [0, 1])))
+
+    outcome = tailor_to_master(master, JOB, "Acme Robotics", llm, tmp_path, "job", [PORTFOLIO])
+
+    assert outcome.links == [PORTFOLIO]
+    assert outcome.layout.pages == 1
+    assert r"\href{https://portfolio.example.com}{portfolio.example.com}" in outcome.tex_path.read_text()
+
+
+@needs_tex
+def test_links_are_omitted_when_they_would_push_a_full_page_onto_a_second(master, tmp_path):
+    every_bullet = [
+        fill_item(master, entry.id, i)
+        for section in master.sections
+        for entry in section.entries
+        for i in range(len(entry.bullets))
+    ]
+    llm = FakeLLM(reply(entry_json(master, "peregrine-technologies", [0, 1]), fill=every_bullet))
+    wrapping_link = "https://example.com/" + "-".join(["segment"] * 80)
+
+    outcome = tailor_to_master(master, JOB, "Acme Robotics", llm, tmp_path, "job", [wrapping_link])
+
+    assert outcome.status == STATUS_APPROVED
+    assert outcome.layout.pages == 1
+    assert outcome.links == []
+    assert "segment" not in outcome.tex_path.read_text()
+
+
+def test_approved_result_stores_the_included_links_as_json(tmp_db, seed_job):
+    conn = tmp_db()
+    url = seed_job(conn, url_suffix="LK1", fit_score=9, full_description="x" * 300)["url"]
+
+    tailor._mark_tailor_result(conn, url, "approved", "/tmp/r.txt", attempts=1, links=[PORTFOLIO, BLOG])
+    conn.commit()
+
+    stored = conn.execute("SELECT tailored_resume_links FROM jobs WHERE url = ?", (url,)).fetchone()[0]
+    assert json.loads(stored) == [PORTFOLIO, BLOG]
+
+
+def test_approved_result_without_links_stores_an_empty_list(tmp_db, seed_job):
+    conn = tmp_db()
+    url = seed_job(conn, url_suffix="LK2", fit_score=9, full_description="x" * 300)["url"]
+
+    tailor._mark_tailor_result(conn, url, "approved", "/tmp/r.txt", attempts=1)
+    conn.commit()
+
+    assert conn.execute("SELECT tailored_resume_links FROM jobs WHERE url = ?", (url,)).fetchone()[0] == "[]"
