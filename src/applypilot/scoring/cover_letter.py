@@ -189,7 +189,7 @@ def generate_cover_letter(
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
 
-def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "docx") -> dict:
+def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "pdf") -> dict:
     """Generate cover letter for a single job. Safe to call from multiple threads."""
     from applypilot.scoring.tailor import _name_parts, _extract_keywords
     letter, validation = generate_cover_letter(resume_text, job, profile)
@@ -300,14 +300,14 @@ def _mark_cover_result(
 
 
 def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: int = 1,
-                      doc_format: str = "docx", max_age_days: int | None = None) -> dict:
+                      doc_format: str = "pdf", max_age_days: int | None = None) -> dict:
     """Generate cover letters for high-scoring jobs that have tailored resumes.
 
     Args:
         min_score: Minimum fit_score threshold (default from config).
         limit: Maximum jobs to process.
         workers: Parallel LLM threads (default 1 = sequential).
-        doc_format: Output document format — "docx" (default) or "pdf".
+        doc_format: Output document format — "pdf" (default) or "docx".
         max_age_days: Skip jobs older than this (default from config).
 
     Returns:

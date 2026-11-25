@@ -1192,7 +1192,7 @@ def convert_to_pdf(
     text_path: Path,
     output_path: Path | None = None,
     html_only: bool = False,
-    doc_format: str = "docx",
+    doc_format: str = "pdf",
     metadata: dict | None = None,
 ) -> Path:
     """Convert a text resume/cover letter to PDF or DOCX.
@@ -1202,7 +1202,7 @@ def convert_to_pdf(
         output_path: Optional override for the output path. Defaults to same
             name with the appropriate extension.
         html_only: If True, output HTML instead of PDF/DOCX.
-        doc_format: Output format — "docx" (default) or "pdf".
+        doc_format: Output format — "pdf" (default) or "docx".
         metadata: Optional dict to populate DOCX core_properties (ignored for PDF).
             Supported keys: 'title', 'subject', 'keywords', 'author', 'company',
             'category', 'comments', 'description'.
@@ -1241,7 +1241,7 @@ def convert_to_pdf(
     return out
 
 
-def batch_convert(limit: int = 50, doc_format: str = "docx") -> int:
+def batch_convert(limit: int = 50, doc_format: str = "pdf") -> int:
     """Convert .txt files in TAILORED_DIR that don't have corresponding output files.
 
     Scans for .txt files (excluding _JOB.txt and _REPORT.json), checks if a
@@ -1249,7 +1249,7 @@ def batch_convert(limit: int = 50, doc_format: str = "docx") -> int:
 
     Args:
         limit: Maximum number of files to convert.
-        doc_format: Output format — "docx" (default) or "pdf".
+        doc_format: Output format — "pdf" (default) or "docx".
 
     Returns:
         Number of files generated.

@@ -606,7 +606,7 @@ def _extract_keywords(job: dict, profile: dict, limit: int = 12) -> list[str]:
     return result
 
 
-def _tailor_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "docx") -> dict:
+def _tailor_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "pdf") -> dict:
     """Tailor resume for a single job. Safe to call from multiple threads."""
     tailored, report = tailor_resume(resume_text, job, profile)
 
@@ -726,14 +726,14 @@ def _mark_tailor_result(
 
 
 def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 1,
-                  doc_format: str = "docx", max_age_days: int | None = None) -> dict:
+                  doc_format: str = "pdf", max_age_days: int | None = None) -> dict:
     """Generate tailored resumes for high-scoring jobs.
 
     Args:
         min_score: Minimum fit_score to tailor for (default from config).
         limit: Maximum jobs to process.
         workers: Parallel LLM threads (default 1 = sequential).
-        doc_format: Output document format — "docx" (default) or "pdf".
+        doc_format: Output document format — "pdf" (default) or "docx".
         max_age_days: Skip jobs older than this (default from config).
 
     Returns:

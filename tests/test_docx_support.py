@@ -81,16 +81,15 @@ class TestConvertToDocx:
         assert result == custom_out
         assert result.exists()
 
-    def test_default_format_is_docx(self, tmp_path):
-        """convert_to_pdf defaults to DOCX when doc_format is not specified."""
+    def test_default_format_is_pdf(self, tmp_path):
+        """convert_to_pdf defaults to PDF when doc_format is not specified."""
         txt_file = tmp_path / "resume.txt"
         txt_file.write_text(SAMPLE_RESUME, encoding="utf-8")
 
         from applypilot.scoring.pdf import convert_to_pdf
-        # Mock render_docx to avoid needing python-docx
-        with patch("applypilot.scoring.pdf.render_docx") as mock_render:
+        with patch("applypilot.scoring.pdf.render_pdf") as mock_render:
             result = convert_to_pdf(txt_file)
-            assert result.suffix == ".docx"
+            assert result.suffix == ".pdf"
             mock_render.assert_called_once()
 
     def test_invalid_format_raises(self, tmp_path):
