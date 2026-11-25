@@ -248,7 +248,7 @@ Choose:
 
 Rules:
 - Reword each chosen bullet toward the posting's terms. Claim only what the master backs: no new tools, technologies, metrics, numbers, or facts. Every number in your text must appear in the source bullet.
-- Keep the **bold** markers on metrics. Write LaTeX escapes as in the master (\\%, \\&, $\\sim$).
+- Keep the **bold** markers on metrics. Bullet texts are shown JSON-encoded; reuse the same LaTeX escapes with the same JSON encoding (a LaTeX \\% is written \\\\% inside your JSON string).
 - Bullets marked 'pick no more than one' overlap: choose at most one of them per entry.
 - Each included entry must render to {MIN_ENTRY_LINES} to {MAX_ENTRY_LINES} lines of bullet text (about {LINE_CHARS_ESTIMATE} characters per line) and the whole resume must fit on ONE page. Drop low-relevance entries to make room rather than cramming.
 - Never edit entry names, dates, or headings; refer to entries by id.
@@ -267,7 +267,7 @@ def _master_listing(master: Master) -> str:
             lines += [f"  (optional detail: {note})" for note in entry.notes]
             for index, bullet in enumerate(entry.bullets):
                 note = f" | NOTE: {bullet.note}" if bullet.note else ""
-                lines.append(f"  {index}. {bullet.text}\n     skills: {'; '.join(bullet.skills)}{note}")
+                lines.append(f"  {index}. {json.dumps(bullet.text)}\n     skills: {'; '.join(bullet.skills)}{note}")
     lines.append(f"## COURSEWORK\n{json.dumps(master.coursework)}")
     lines.append(f"## TOOLS\n{json.dumps(master.tools)}")
     return "\n".join(lines)
