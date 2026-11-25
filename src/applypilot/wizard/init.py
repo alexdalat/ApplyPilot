@@ -21,6 +21,7 @@ from applypilot.config import (
     APP_DIR,
     ENV_PATH,
     FILES_DIR,
+    MASTER_RESUME_PATH,
     PROFILE_PATH,
     RESUME_PATH,
     RESUME_PDF_PATH,
@@ -37,7 +38,7 @@ console = Console()
 
 def _setup_resume() -> None:
     """Prompt for resume file and copy into APP_DIR."""
-    console.print(Panel("[bold]Step 1: Resume[/bold]\nPoint to your master resume file (.txt or .pdf)."))
+    console.print(Panel("[bold]Step 1: Resume[/bold]\nPoint to your LaTeX master resume (.tex), or a .txt / .pdf resume."))
 
     while True:
         path_str = Prompt.ask("Resume file path")
@@ -48,11 +49,14 @@ def _setup_resume() -> None:
             continue
 
         suffix = src.suffix.lower()
-        if suffix not in (".txt", ".pdf"):
-            console.print("[red]Unsupported format.[/red] Provide a .txt or .pdf file.")
+        if suffix not in (".tex", ".txt", ".pdf"):
+            console.print("[red]Unsupported format.[/red] Provide a .tex, .txt or .pdf file.")
             continue
 
-        if suffix == ".txt":
+        if suffix == ".tex":
+            shutil.copy2(src, MASTER_RESUME_PATH)
+            console.print(f"[green]Copied to {MASTER_RESUME_PATH}[/green]")
+        elif suffix == ".txt":
             shutil.copy2(src, RESUME_PATH)
             console.print(f"[green]Copied to {RESUME_PATH}[/green]")
         elif suffix == ".pdf":

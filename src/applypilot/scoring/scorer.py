@@ -11,9 +11,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
-from applypilot.config import RESUME_PATH, load_profile
+from applypilot.config import MASTER_RESUME_PATH, load_profile
 from applypilot.database import get_connection, get_jobs_by_stage, write_with_retry
 from applypilot.llm import get_client
+from applypilot.scoring.master_resume import load_master, to_plain_text
 
 log = logging.getLogger(__name__)
 
@@ -403,7 +404,7 @@ def run_scoring(limit: int = 0, rescore: bool = False, workers: int = 1,
     Returns:
         {"scored": int, "errors": int, "elapsed": float, "distribution": list}
     """
-    resume_text = RESUME_PATH.read_text(encoding="utf-8")
+    resume_text = to_plain_text(load_master(MASTER_RESUME_PATH))
     conn = get_connection()
 
     if rescore:

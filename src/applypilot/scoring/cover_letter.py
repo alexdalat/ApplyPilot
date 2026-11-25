@@ -11,8 +11,9 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
+from pathlib import Path
 
-from applypilot.config import COVER_LETTER_DIR, RESUME_PATH, load_profile
+from applypilot.config import COVER_LETTER_DIR, load_profile
 from applypilot.database import get_connection, transition_state, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.validator import (
@@ -189,6 +190,11 @@ def generate_cover_letter(
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
 
+def _tailored_resume_text(job: dict) -> str:
+    """Plain text of the resume tailored for this job, so the letter cites what the resume emphasizes."""
+    return Path(job["tailored_resume_path"]).read_text(encoding="utf-8")
+
+
 def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "pdf") -> dict:
     """Generate cover letter for a single job. Safe to call from multiple threads."""
     from applypilot.scoring.tailor import _name_parts, _extract_keywords
@@ -319,7 +325,6 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
         min_score = DEFAULTS["min_score"]
 
     profile = load_profile()
-    resume_text = RESUME_PATH.read_text(encoding="utf-8")
     conn = get_connection()
 
     # Note: get_jobs_by_stage applies a 14-day discovered_at filter by default
@@ -395,7 +400,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
 
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(_cover_one_job, job, resume_text, profile, doc_format): job for job in jobs}
+            futures = {pool.submit(_cover_one_job, job, _tailored_resume_text(job), profile, doc_format): job for job in jobs}
             for future in as_completed(futures):
                 job = futures[future]
                 completed += 1
@@ -419,7 +424,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
         for job in jobs:
             completed += 1
             try:
-                result = _cover_one_job(job, resume_text, profile, doc_format)
+                result = _cover_one_job(job, _tailored_resume_text(job), profile, doc_format)
                 elapsed = time.time() - t0
                 rate = completed / elapsed if elapsed > 0 else 0
                 status = "OK" if result.get("path") else "REJ"
