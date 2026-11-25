@@ -1,0 +1,210 @@
+"""JSON snapshot of the pipeline and skill-match views, written to a dedicated directory the web app (`web/`) reads."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from dataclasses import asdict
+from datetime import UTC, datetime
+from pathlib import Path
+
+from applypilot import config
+from applypilot.database import get_connection, get_stats
+from applypilot.skill_dashboard import (
+    GAP_CLASS,
+    JobView,
+    build_views,
+    gap_ranking,
+    jd_blocks,
+    resume_blocks,
+    skill_classes,
+    tailored_jobs,
+)
+from applypilot.skill_match import ABSENT, DROPPED, IMPLIED, MATCHED, SKILLS_SUFFIX, sibling
+from applypilot.view import _ALWAYS_RENDER_STAGES, STAGE_META, _classify_job
+
+WEB_DATA_DIR_NAME = "web_data"
+PIPELINE_FILE = "pipeline.json"
+SKILL_INDEX_FILE = "skills.json"
+SKILL_JOBS_DIR = "skills"
+JSON_SUFFIX = ".json"
+
+PREVIEW_CHARS = 280
+KEYWORDS_CHARS = 120
+REASONING_CHARS = 200
+
+FUNNEL = (
+    ("Discovered", "total", "#64748b"),
+    ("Enriched", "with_description", "#3b82f6"),
+    ("Scored", "scored", "#f59e0b"),
+    ("Tailored", "tailored", "#14b8a6"),
+    ("Cover Letter", "with_cover_letter", "#06b6d4"),
+    ("Applied", "applied", "#10b981"),
+)
+
+_PIPELINE_COLUMNS = f"""
+    url, title, salary, location, site, company, substr(full_description, 1, {PREVIEW_CHARS}) AS full_description,
+    application_url, detail_error, fit_score, score_reasoning, tailored_resume_path, tailor_attempts,
+    cover_letter_path, applied_at, apply_status, apply_error, discovered_at, tracking_status, apply_category,
+    eligibility
+"""
+
+
+def default_dir() -> Path:
+    return config.APP_DIR / WEB_DATA_DIR_NAME
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _has_skills(tailored_path: str) -> bool:
+    return sibling(Path(tailored_path), SKILLS_SUFFIX).exists()
+
+
+def _skill_stem(tailored_path: str | None) -> str | None:
+    if not tailored_path or not tailored_path.endswith(".txt") or not _has_skills(tailored_path):
+        return None
+    return Path(tailored_path).stem
+
+
+def _job_card(row) -> dict:
+    stage, tab = _classify_job(row)
+    reasoning = (row["score_reasoning"] or "").split("\n")
+    return {
+        "url": row["url"],
+        "title": row["title"] or "Untitled",
+        "company": row["company"] or "",
+        "site": row["site"] or "",
+        "location": row["location"] or "",
+        "salary": row["salary"] or "",
+        "score": row["fit_score"],
+        "stage": stage,
+        "tab": tab,
+        "alwaysShown": stage in _ALWAYS_RENDER_STAGES,
+        "keywords": reasoning[0][:KEYWORDS_CHARS],
+        "reasoning": reasoning[1][:REASONING_CHARS] if len(reasoning) > 1 else "",
+        "preview": row["full_description"] or "",
+        "applicationUrl": row["application_url"] or "",
+        "skillStem": _skill_stem(row["tailored_resume_path"]),
+    }
+
+
+def pipeline_snapshot() -> dict:
+    """Funnel counts plus every job classified into its dashboard stage and tab, best fit first."""
+    conn = get_connection()
+    rows = conn.execute(f"""
+        SELECT {_PIPELINE_COLUMNS} FROM jobs
+        ORDER BY fit_score DESC NULLS LAST, discovered_at DESC
+    """).fetchall()
+    stats = get_stats(conn)
+    return {
+        "generatedAt": _now(),
+        "funnel": [{"label": label, "count": stats[key], "color": color} for label, key, color in FUNNEL],
+        "stages": {key: {"label": label, "bg": bg, "fg": fg} for key, (label, bg, fg) in STAGE_META.items()},
+        "jobs": [_job_card(row) for row in rows],
+    }
+
+
+def _job_header(view: JobView) -> dict:
+    match = view.match
+    return {
+        "stem": view.tailored_txt.stem,
+        "title": view.job["title"],
+        "company": view.company,
+        "score": view.job["fit_score"],
+        "state": view.job["state"] or "",
+        "url": view.job["url"],
+        "matchPercent": match.match_percent,
+        "total": len(match.results),
+        "counts": {status: match.count(status) for status in (MATCHED, IMPLIED, DROPPED, ABSENT)},
+    }
+
+
+def skill_job(view: JobView) -> dict:
+    """Highlighted JD and resume blocks for one tailored job."""
+    classes = skill_classes(view.match)
+    return {
+        **_job_header(view),
+        "skills": [
+            {
+                "name": result.skill.name,
+                "importance": result.skill.importance,
+                "status": result.status,
+                "cls": classes[index],
+                "sources": result.master_sources,
+            }
+            for index, result in enumerate(view.match.results)
+        ],
+        "jd": [asdict(block) for block in jd_blocks(view.jd_text, view.match, classes)],
+        "resume": [asdict(block) for block in resume_blocks(view.match, classes)],
+    }
+
+
+def skill_views() -> tuple[list[JobView], int]:
+    """Views for tailored jobs whose JD skills are cached, and how many still need extraction."""
+    jobs = tailored_jobs()
+    cached = [job for job in jobs if _has_skills(job["tailored_resume_path"])]
+    return build_views(cached), len(jobs) - len(cached)
+
+
+def skill_index(views: list[JobView], pending: int) -> dict:
+    return {
+        "generatedAt": _now(),
+        "pending": pending,
+        "jobs": [_job_header(view) for view in views],
+        "gaps": [
+            {"name": name, **{status: by_status[status] for status in GAP_CLASS}}
+            for name, by_status in gap_ranking(views)
+        ],
+    }
+
+
+def extract_pending_skills(client=None) -> int:
+    """Run the fast-tier LLM extraction for tailored jobs with no cached JD skills; returns how many ran."""
+    pending = [job for job in tailored_jobs() if not _has_skills(job["tailored_resume_path"])]
+    if pending:
+        build_views(pending, client)
+    return len(pending)
+
+
+def _write_json(path: Path, data: dict) -> None:
+    """Write via rename so the web app never reads a half-written file."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def write_snapshot(out_dir: Path) -> None:
+    jobs_dir = out_dir / SKILL_JOBS_DIR
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    views, pending = skill_views()
+    current = set()
+    for view in views:
+        name = view.tailored_txt.stem + JSON_SUFFIX
+        _write_json(jobs_dir / name, skill_job(view))
+        current.add(name)
+    for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
+        if stale.name not in current:
+            stale.unlink()
+    _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending))
+    _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot())
+
+
+def refresh(out_dir: Path, client=None) -> None:
+    """Extract skills for newly tailored jobs, then rewrite the snapshot."""
+    extract_pending_skills(client)
+    write_snapshot(out_dir)
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(prog="python -m applypilot.web_export")
+    parser.add_argument("out_dir", type=Path, nargs="?", default=None)
+    args = parser.parse_args(argv)
+    config.load_env()
+    refresh(args.out_dir or default_dir())
+
+
+if __name__ == "__main__":
+    main()

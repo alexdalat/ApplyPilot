@@ -1,0 +1,202 @@
+"""JSON export behind the web app: pipeline paging and filters, skill-match index and per-job blocks."""
+
+import json
+import shutil
+from pathlib import Path
+
+import pytest
+
+from applypilot import config, web_export
+from applypilot.skill_match import SKILLS_SUFFIX, sibling
+
+FIXTURES = Path(__file__).parent / "fixtures"
+MASTER = FIXTURES / "master_resume_sample.tex"
+TRIO = FIXTURES / "skill_match"
+STEM = "Jane_Doe_Software_Engineer_c2db09a6"
+LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
+PLAIN = {"tailored_resume_path": None, "cover_letter_path": None}
+
+
+class FakeClient:
+    def ask(self, prompt: str, **_) -> str:
+        return LLM_REPLY
+
+
+@pytest.fixture
+def conn(tmp_db, monkeypatch):
+    monkeypatch.setattr(config, "MASTER_RESUME_PATH", MASTER)
+    return tmp_db()
+
+
+def _copy_trio(directory: Path, stem: str, with_skills: bool) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    for path in TRIO.glob(f"{STEM}*"):
+        shutil.copy(path, directory / path.name.replace(STEM, stem))
+    tailored = directory / f"{stem}.txt"
+    if with_skills:
+        sibling(tailored, SKILLS_SUFFIX).write_text(json.dumps(json.loads(LLM_REPLY)), encoding="utf-8")
+    return tailored
+
+
+@pytest.fixture
+def tailored_jobs(conn, seed_job, tmp_path):
+    cached = _copy_trio(tmp_path / "tr", STEM, with_skills=True)
+    uncached = _copy_trio(tmp_path / "tr", "Jane_Doe_Backend_Engineer_0badf00d", with_skills=False)
+    seed_job(conn, url_suffix="cached", title="Software Engineer", company="Grist",
+             tailored_resume_path=str(cached), fit_score=9, state="tailored")
+    seed_job(conn, url_suffix="uncached", title="Backend Engineer", company="Plover",
+             tailored_resume_path=str(uncached), fit_score=8, state="tailored")
+    return cached, uncached
+
+
+def _card(snapshot: dict, title: str) -> dict:
+    return next(job for job in snapshot["jobs"] if job["title"] == title)
+
+
+def test_pipeline_snapshot_lists_jobs_best_fit_first(conn, seed_job):
+    for score in (5, None, 9):
+        seed_job(conn, title=f"Fit {score}", fit_score=score, **PLAIN)
+
+    titles = [job["title"] for job in web_export.pipeline_snapshot()["jobs"]]
+
+    assert titles == ["Fit 9", "Fit 5", "Fit None"]
+
+
+def test_pipeline_snapshot_classifies_stage_and_tab(conn, seed_job):
+    seed_job(conn, title="Strong", fit_score=8, **PLAIN)
+    seed_job(conn, title="Weak", fit_score=4, **PLAIN)
+
+    snapshot = web_export.pipeline_snapshot()
+
+    assert (_card(snapshot, "Strong")["stage"], _card(snapshot, "Strong")["tab"]) == ("scored_high", "active")
+    assert (_card(snapshot, "Weak")["stage"], _card(snapshot, "Weak")["tab"]) == ("scored", "archive")
+
+
+def test_pipeline_snapshot_flags_post_scoring_jobs_as_exempt_from_the_score_gate(conn, seed_job):
+    seed_job(conn, title="Ready", fit_score=2, cover_letter_path="/tmp/cover.pdf")
+    seed_job(conn, title="Scored", fit_score=9, **PLAIN)
+
+    snapshot = web_export.pipeline_snapshot()
+
+    assert _card(snapshot, "Ready")["alwaysShown"] is True
+    assert _card(snapshot, "Scored")["alwaysShown"] is False
+
+
+def test_pipeline_snapshot_splits_reasoning_into_keywords_and_summary(conn, seed_job):
+    seed_job(conn, title="Reasoned", score_reasoning="python, sql\nStrong backend overlap.", **PLAIN)
+
+    card = _card(web_export.pipeline_snapshot(), "Reasoned")
+
+    assert (card["keywords"], card["reasoning"]) == ("python, sql", "Strong backend overlap.")
+
+
+def test_pipeline_snapshot_funnel_counts_stages(conn, seed_job):
+    seed_job(conn, fit_score=8, **PLAIN)
+    seed_job(conn, fit_score=None, full_description=None, **PLAIN)
+
+    funnel = {step["label"]: step["count"] for step in web_export.pipeline_snapshot()["funnel"]}
+
+    assert (funnel["Discovered"], funnel["Enriched"], funnel["Scored"]) == (2, 1, 1)
+
+
+def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_jobs):
+    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
+
+    assert stems == {"Software Engineer": STEM, "Backend Engineer": None}
+
+
+def _skill_job(stem: str = STEM) -> dict:
+    views, _ = web_export.skill_views()
+    return web_export.skill_job(next(v for v in views if v.tailored_txt.stem == stem))
+
+
+def test_skill_index_lists_cached_jobs_and_counts_pending(tailored_jobs):
+    index = web_export.skill_index(*web_export.skill_views())
+
+    assert [job["stem"] for job in index["jobs"]] == [STEM]
+    assert index["pending"] == 1
+    assert "Production support" in {gap["name"] for gap in index["gaps"]}
+
+
+def test_skill_index_counts_add_up_to_total(tailored_jobs):
+    job = web_export.skill_index(*web_export.skill_views())["jobs"][0]
+
+    assert sum(job["counts"].values()) == job["total"]
+    matched = job["counts"]["matched"] + job["counts"]["implied"]
+    assert job["matchPercent"] == round(100 * matched / job["total"])
+
+
+def test_skill_job_resume_blocks_rebuild_the_tailored_resume(tailored_jobs):
+    cached, _ = tailored_jobs
+    data = _skill_job()
+
+    lines = [line.strip() for line in cached.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rebuilt = []
+    for block in data["resume"]:
+        text = "".join(run["text"] for run in block["runs"])
+        prefix = "- " if block["kind"] == "li" else ""
+        suffix = f" | {block['right']}" if block["right"] else ""
+        rebuilt.append(prefix + text + suffix)
+    assert rebuilt == lines
+
+
+def test_skill_job_colours_a_skill_the_same_in_jd_and_resume(tailored_jobs):
+    data = _skill_job()
+    index = next(i for i, s in enumerate(data["skills"]) if s["name"] == "TypeScript")
+
+    def colours(blocks):
+        return {run["cls"] for block in blocks for run in block["runs"] if run["text"] == "TypeScript" and index in run["skills"]}
+
+    assert colours(data["jd"]) == colours(data["resume"]) == {data["skills"][index]["cls"]}
+
+
+def test_skill_job_marks_implied_bullets(tailored_jobs):
+    data = _skill_job()
+    index = next(i for i, s in enumerate(data["skills"]) if s["name"] == "Code review")
+
+    implied = [b for b in data["resume"] if index in b["implied"]]
+    assert any("merging 5 pull requests" in "".join(r["text"] for r in b["runs"]) for b in implied)
+
+
+def test_skill_job_gap_sources_name_master_entries(tailored_jobs):
+    skills = {s["name"]: s for s in _skill_job()["skills"]}
+
+    assert skills["Programming"]["status"] == "dropped"
+    assert skills["Programming"]["sources"]
+    assert skills["Production support"] == {**skills["Production support"], "status": "absent", "sources": []}
+
+
+def test_extract_pending_skills_caches_them_for_the_index(tailored_jobs):
+    _, uncached = tailored_jobs
+
+    assert web_export.extract_pending_skills(FakeClient()) == 1
+    assert sibling(uncached, SKILLS_SUFFIX).exists()
+    assert web_export.skill_views()[1] == 0
+
+
+def _read(path: Path) -> dict:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_refresh_writes_the_snapshot_files(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+
+    web_export.refresh(out, FakeClient())
+
+    index = _read(out / web_export.SKILL_INDEX_FILE)
+    assert index["pending"] == 0
+    assert {job["stem"] for job in index["jobs"]} == {STEM, "Jane_Doe_Backend_Engineer_0badf00d"}
+    assert _read(out / "skills" / f"{STEM}.json")["stem"] == STEM
+    assert len(_read(out / web_export.PIPELINE_FILE)["jobs"]) == 2
+    assert not list(out.rglob("*.tmp"))
+
+
+def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    stale = out / "skills" / "Gone_Job_deadbeef.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("{}", encoding="utf-8")
+
+    web_export.write_snapshot(out)
+
+    assert sorted(p.name for p in (out / "skills").iterdir()) == [f"{STEM}.json"]

@@ -1,15 +1,11 @@
-"""Skill extraction cache, deterministic JD/resume matching, gap classification and the skill dashboard HTML."""
+"""Skill extraction cache, deterministic JD/resume matching and gap classification."""
 
-import json
-import re
 import shutil
 from pathlib import Path
 
 import pytest
 
-from applypilot import config
 from applypilot.scoring.master_resume import load_master
-from applypilot.skill_dashboard import generate_skill_dashboard
 from applypilot.skill_match import (
     ABSENT, DROPPED, IMPLIED, MATCHED, SKILLS_SUFFIX, Skill,
     jd_body, load_or_extract_skills, match_job, parse_skills, segments, sibling, term_pattern,
@@ -142,56 +138,3 @@ def test_match_percent_counts_matched_and_implied(tailored, master):
     ]
     match = match_job(skills, tailored.read_text(encoding="utf-8"), master)
     assert match.match_percent == 50
-
-
-@pytest.fixture
-def dashboard(tmp_db, seed_job, tailored, tmp_path, monkeypatch):
-    monkeypatch.setattr(config, "MASTER_RESUME_PATH", MASTER)
-    seed_job(tmp_db(), title="Software Engineer", company="Grist", site="Wellfound",
-             tailored_resume_path=str(tailored), fit_score=9, state="tailored")
-    seed_job(tmp_db(), title="Legacy docx", tailored_resume_path="/tmp/old.docx")
-    out = tmp_path / "skill_match"
-    index = generate_skill_dashboard(out, client=FakeClient(LLM_REPLY))
-    return index.read_text(encoding="utf-8"), (out / f"{STEM}.html").read_text(encoding="utf-8")
-
-
-def _skill_id(page: str, name: str) -> str:
-    return re.search(rf'data-s="(s\d+)"><span class="sw"></span>{re.escape(name)}<', page).group(1)
-
-
-def test_job_page_highlights_the_skill_in_jd_and_resume_with_one_colour(dashboard):
-    _, page = dashboard
-    sid = _skill_id(page, "TypeScript")
-    jd, resume = page.split('id="resume"')
-    pattern = rf'<mark class="hl (c\d)" data-s="{sid}">TypeScript</mark>'
-
-    jd_colours = set(re.findall(pattern, jd.split('id="jd"')[1]))
-    resume_colours = set(re.findall(pattern, resume.split('class="pane gaps"')[0]))
-    assert len(jd_colours) == 1
-    assert resume_colours == jd_colours
-
-
-def test_job_page_marks_implied_bullets_as_connector_targets(dashboard):
-    _, page = dashboard
-    sid = _skill_id(page, "Code review")
-    assert re.search(rf'<li class="implied" data-s="[^"]*\b{sid}\b[^"]*">.*merging 5 pull requests', page)
-
-
-def test_job_page_lists_gaps_by_kind(dashboard):
-    _, page = dashboard
-    dropped, absent = page.split('class="ga-h"')
-    dropped = dropped.split('class="gd-h"')[1]
-
-    assert '<span class="gap-name">Programming</span>' in dropped
-    assert '<span class="gap-name">Production support</span>' in absent
-    assert '<mark class="hl ga" data-s=' in page
-
-
-def test_index_lists_only_master_tailored_jobs_with_their_match(dashboard):
-    index, page = dashboard
-    percent = re.search(r'<svg class="ring".*?<text[^>]*>(\d+)%</text>', page).group(1)
-
-    assert index.count("<tr data-href=") == 1
-    assert f'data-href="{STEM}.html"' in index
-    assert f'data-match="{percent}"' in index
-    assert '<span class="gname" title="Production support">Production support</span>' in index

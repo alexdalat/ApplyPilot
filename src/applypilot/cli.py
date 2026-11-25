@@ -660,23 +660,21 @@ def track(
 
 @app.command()
 def dashboard(
-    skills: bool = typer.Option(
-        False, "--skills",
-        help="Open the skill-match view for tailored jobs (extracts JD skills once per job with the fast LLM tier).",
+    min_score: int = typer.Option(
+        0, "--min-score",
+        help="Initial minimum fit score for the job list. 0 (default) lists every job.",
     ),
 ) -> None:
-    """Generate and open the HTML dashboard in your browser."""
+    """Refresh the dashboard data and serve the web dashboard on this machine's Tailscale IP."""
     _bootstrap()
 
-    if skills:
-        from applypilot.skill_dashboard import open_skill_dashboard
+    from applypilot.web_app import TailscaleUnavailable, serve
 
-        open_skill_dashboard()
-        return
-
-    from applypilot.view import open_dashboard
-
-    open_dashboard()
+    try:
+        serve(min_score)
+    except TailscaleUnavailable as error:
+        console.print(f"[red]{error}[/red]")
+        raise typer.Exit(code=1) from error
 
 
 # `applypilot human-review` was deleted in plan 5 of the apply UX overhaul.
