@@ -26,39 +26,40 @@ SCORE_PROMPT_TEMPLATE = """You are a job fit evaluator. Given a candidate's resu
 THE CANDIDATE: {candidate_summary}
 
 ⚠️ GEOGRAPHY CHECK — DO THIS FIRST, BEFORE ANYTHING ELSE:
-The candidate is US-based (Seattle, WA). Any role restricted to non-US geography is INELIGIBLE.
-Read the FULL description for buried sentences like "This role will be remote and based in the UK"
-or "Remote — Ontario, BC or Alberta". A perfect tech stack on a non-US role is still INELIGIBLE.
+The candidate is US-based and will relocate anywhere in the US, Canada, or Europe (including the UK).
+A role located in, or restricted to, any other region (Asia, Latin America, Middle East, Africa, Oceania) is INELIGIBLE.
+Read the FULL description for buried sentences like "This role will be remote and based in India".
+A perfect tech stack on an ineligible-region role is still INELIGIBLE.
 
-Output ELIGIBILITY: non_us_only when the role's hiring location is restricted to a non-US country
-even if the role is remote. Output ELIGIBILITY: eligible when the role is open to US workers
-(US-only, US-remote, global-remote, or no restriction).
+Output ELIGIBILITY: non_us_only when the role's hiring location is restricted to a region outside the
+US, Canada and Europe, even if the role is remote. Output ELIGIBILITY: eligible otherwise
+(US, Canada, Europe, global-remote, or no restriction).
 
 Common signals for non_us_only:
-- "based in (UK|Canada|Ireland|Germany|...)"
-- "Remote — (UK|Canada|Europe|EMEA|APAC)"
-- "(m/f/d)" / "(m/w/d)" German title suffix
-- UK/Canada right-to-work questions in the form
-- CET / GMT+N / IST timezone requirement
+- "based in (India|Singapore|Brazil|Australia|...)"
+- "Remote — (APAC|LATAM|India|Australia)"
+- IST / SGT / AEST timezone requirement
+- A required spoken language other than English that the candidate doesn't list
 
 If non_us_only, you MAY still produce a SCORE based on tech-stack fit (for audit), but the
 eligibility tag is what determines whether the application proceeds.
 
 SCORING CRITERIA:
-- 10: Near-perfect IC engineering match. The role is a software/platform/infrastructure engineer position requiring the candidate's exact stack (Go/Kotlin/Python/Java, distributed systems, K8s). Seniority aligns (Senior/Staff/Principal). The candidate would be a top-tier applicant with minimal gaps.
-- 9: Excellent engineering match. Strong alignment on tech stack and seniority, with 1-2 gaps in secondary skills or slightly different domain.
-- 7-8: Good engineering match. Candidate has most required technical skills. Minor gaps in specific frameworks or domain experience, easily bridged.
-- 5-6: Moderate match. The role is engineering but uses a different primary stack, or there's a seniority mismatch (e.g., junior role or executive-only role with no IC component).
-- 3-4: Weak match. Engineering role but wrong specialization (frontend-only, mobile, ML research, data science), or a non-engineering role with some technical overlap.
-- 1-2: Poor match. Non-engineering role (recruiting, design, marketing, product management, sales), completely different field, OR non-US geographic restriction.
+The candidate is EARLY CAREER: a new grad with internship experience. The right roles are new grad, entry level, early career, junior, associate, or level I (e.g. "Software Engineer I", "SDE I"), and untitled roles asking for 0-2 years of experience.
+
+- 10: Near-perfect match. An early-career software, ML, AI or data engineering role whose required skills are on the candidate's resume. The candidate would be a top-tier applicant with minimal gaps.
+- 9: Excellent match. Early-career role with strong skills alignment and 1-2 gaps in secondary skills or a slightly different domain.
+- 7-8: Good match. Early-career role where the candidate has most required skills. Minor gaps in specific frameworks or domain, easily bridged.
+- 5-6: Moderate match. Engineering role with a different primary stack, or one asking for 3-4 years of experience.
+- 3-4: Weak match. Role asking for 5+ years or titled Senior/Staff/Principal/Lead/level II+, a wrong specialization (frontend-only, mobile), or a non-engineering role with some technical overlap.
+- 1-2: Poor match. Non-engineering role (recruiting, design, marketing, product management, sales), completely different field, OR a role restricted to a region outside the US, Canada and Europe.
 
 ADDITIONAL RULES:
 - Non-engineering roles (recruiters, designers, PMs, marketing, sales, executive search) score 1-2 MAX regardless of seniority or domain.
-- Roles requiring a specific language the candidate doesn't know (Rust, C++, Ruby, Scala, Clojure) as the PRIMARY requirement score 4-6 max depending on transferability.
-- "CTO" or "VP Engineering" roles that are purely management with no IC engineering component score 5-6 max.
-- LOCATION is N/A: check the description for any office/city requirement. If the description implies onsite in a specific US city outside Seattle/Bellevue/Kirkland/Redmond, cap at 7.
+- Roles whose PRIMARY requirement is a language that is not on the candidate's resume score 4-6 max depending on transferability.
+- Management, executive, solutions engineer/architect, and consulting roles score 1-3.
 - Distinguish REQUIRED skills from NICE-TO-HAVE. Only penalize for missing required skills.
-- Value transferable experience: workflow orchestration, distributed systems, microservices, developer platforms transfer across domains.
+- Value transferable experience: internships, research, and projects count as real experience for an early-career role.
 
 You MUST include all four lines below. Do not skip REASONING.
 
@@ -79,29 +80,17 @@ REASONING: [2-3 sentences explaining the score, what matched well, and any gaps.
 # Checked against title + location field only (not full description, to avoid
 # false positives from US companies mentioning global offices).
 _INELIGIBLE_TITLE_PATTERNS = re.compile(
-    # Explicit non-US regions in title
-    r'\bEMEA\b'
-    r'|\bAPAC\b'
+    # Regions outside the US, Canada and Europe
+    r'\bAPAC\b'
     r'|\bLATAM\b'
     r'|\bMENA\b'
     r'|\bTOLA\b'                    # sales region: Texas/Oklahoma/Louisiana/Arkansas
     r'|\bANZ\b'                     # Australia/New Zealand
-    r'|\bNordics\b'
-    r'|\bEU[- ]only\b'
-    r'|\bUK[- ]only\b'
-    r'|\bEurope[- ]only\b'
-    r'|\(m/[fw]/d\)'                # German job title suffix (m/f/d) or (m/w/d)
-    r'|\bm/[fw]/d\b'
-    r'|\bOnly hiring in\b'
-    # Seniority mismatches (user is Senior/Staff/Principal level)
-    r'|\bJunior\b'
+    # Seniority mismatches: the candidate is a new grad looking for full-time work.
     r'|\bIntern(ship)?\b'
-    r'|\bFresher\b'
-    r'|\bEntry[- ]?Level\b'
-    r'|\bNew[- ]Grad\b'
-    r'|\bTrainee\b'
-    r'|\bApprentice\b'
-    # Level II and up: the candidate is a new grad.
+    r'|\bCo-?op\b'
+    r'|\b(Senior|Sr\.?|Principal|Lead|Manager|Director|Head of|VP)\b'
+    r'|(?<!Technical )\bStaff\b'
     r'|\b(II|III|IV)\b'
     r'|\b(Engineer|Developer|Scientist|SDE)\s+[2-5]\b'
     # Sales-adjacency and consulting (not IC engineering)
@@ -116,9 +105,6 @@ _INELIGIBLE_TITLE_PATTERNS = re.compile(
     r'|\bStocker\b|\bForklift\b|\bWarehouse Associate\b|\bTruck Driver\b'
     r'|\bBakery Clerk\b|\bDeli Clerk\b|\bProduce Clerk\b|\bMember Service\b'
     r'|\bOptician\b|\bOptical\b'
-    # More seniority — "Graduate Developer"/"Graduate Software Engineer" patterns
-    # Protected: "Graduate School", "Graduate Student" (those don't appear in job titles)
-    r'|\bGraduate\b'
     # Non-engineering roles
     r'|\bRecruiter\b'
     r'|\bTalent Acquisition\b|\bTalent Scout\b|\bTalent Sourcer\b'
@@ -132,19 +118,10 @@ _INELIGIBLE_TITLE_PATTERNS = re.compile(
 )
 
 # Patterns checked against the location field specifically.
-# Location field explicitly lists a non-US country name → ineligible.
+# Location field names a country outside the US, Canada and Europe → ineligible.
 _INELIGIBLE_LOCATION_PATTERNS = re.compile(
-    # Regions
-    r'\bEMEA\b'
-    r'|\bAPAC\b'
-    r'|\bEurope\b'
-    # Europe
-    r'|\bGermany\b|\bNetherlands\b|\bFrance\b|\bSpain\b|\bItaly\b'
-    r'|\bPoland\b|\bUkraine\b|\bCzech\b|\bPortugal\b|\bIreland\b'
-    r'|\bDenmark\b|\bSweden\b|\bNorway\b|\bFinland\b|\bBelgium\b'
-    r'|\bSwitzerland\b|\bAustria\b|\bRomania\b|\bHungary\b|\bCroatia\b'
-    r'|\bGreece\b|\bBulgaria\b|\bSerbia\b|\bSlovakia\b|\bSlovenia\b'
-    r'|\bEstonia\b|\bLatvia\b|\bLithuania\b'
+    # Regions outside the US, Canada and Europe
+    r'\bAPAC\b'
     # Asia
     r'|\bIndia\b|\bSingapore\b|\bJapan\b|\bVietnam\b|\bThailand\b'
     r'|\bPhilippines\b|\bIndonesia\b|\bKorea\b|\bTaiwan\b|\bHong Kong\b'
@@ -160,38 +137,30 @@ _INELIGIBLE_LOCATION_PATTERNS = re.compile(
     re.IGNORECASE,
 )
 
-# Description-level non-US patterns. Scans the full description (capped at
-# 6000 chars by the caller). Patterns intentionally narrow — must explicitly
-# RESTRICT to a non-US country, not merely mention global offices.
-# Tightened 2026-04-30 after Twilio UK/Canada slipped through the 800-char head.
+# Description-level region patterns. Patterns intentionally narrow — must
+# explicitly RESTRICT to a region outside the US, Canada and Europe, not merely
+# mention global offices. The stored eligibility value stays 'non_us_only' so
+# existing rows and downstream filters keep working.
 _INELIGIBLE_DESC_PATTERNS = re.compile(
-    r'Remote\s*[\(\-—–]\s*(EMEA|Europe|EU|UK|United\s+Kingdom|Germany|India|Canada|Ireland|Netherlands|Brazil|Mexico|Argentina|Colombia|Australia|New\s+Zealand)'
-    r'|EMEA\s*(only|region|remote|based)'
-    r'|(Europe|European)\s*(only|Time\s*Zone|timezone|based|remote)'
-    # Belt-and-suspenders: catches "based in (the) UK", "based in Europe", etc.
-    r'|based\s+in\s+(the\s+)?(Europe|EU|UK|United\s+Kingdom|Germany|India|Netherlands|Canada|Ireland|France|Spain|Italy|Brazil|Mexico|Australia|New\s+Zealand|Singapore|Japan|Israel|South\s+Africa|Portugal|Poland|Romania)'
-    r'|will\s+be\s+remote\s+and\s+based\s+in\s+(the\s+)?(UK|United\s+Kingdom|Canada|Ireland|Germany|Europe|EMEA|India)'
-    # Canadian-province patterns (Twilio L3 example)
-    r'|Remote\s+(in|from|—|-)\s*(Ontario|British\s+Columbia|Alberta|Quebec|Manitoba|Nova\s+Scotia|Saskatchewan)'
-    r'|Ontario,\s*British\s+Columbia'
-    # UK/Canada right-to-work questions on the form (often mirrored in JD)
-    r"|right\s+to\s+work\s+in\s+(the\s+)?(UK|United\s+Kingdom|Canada|Ireland|EU|European\s+Union)"
-    r"|requires?\s+(the\s+)?right\s+to\s+work\s+in\s+(the\s+)?(UK|United\s+Kingdom|Canada|Ireland|EU)"
+    r'Remote\s*[\(\-—–]\s*(APAC|LATAM|India|Brazil|Mexico|Argentina|Colombia|Australia|New\s+Zealand|Singapore|Philippines)'
+    r'|APAC\s*(only|region|remote|based)'
+    r'|based\s+in\s+(the\s+)?(India|Brazil|Mexico|Argentina|Colombia|Australia|New\s+Zealand|Singapore|Japan|Israel|South\s+Africa|Philippines|Vietnam|China)'
+    r'|will\s+be\s+remote\s+and\s+based\s+in\s+(the\s+)?(India|Brazil|Mexico|Australia|Singapore|Philippines)'
+    r'|right\s+to\s+work\s+in\s+(India|Australia|New\s+Zealand|Singapore)'
     # Timezone restrictions
-    r'|CET\s+timezone'
-    r'|GMT[+\-]\d+\s+timezone'
-    r'|IST\s+timezone',
+    r'|IST\s+timezone'
+    r'|(SGT|AEST|AEDT)\s+timezone',
     re.IGNORECASE,
 )
 
 # Window scanned for description-level patterns. Bumped from 800 to 6000 chars
-# 2026-04-30 — Twilio buried the UK restriction in a paragraph below the
+# 2026-04-30 — Twilio buried a region restriction in a paragraph below the
 # requirements list, past the 800-char head.
 _DESC_SCAN_CHARS = 6000
 
 
 def _check_ineligible(job: dict) -> str | None:
-    """Return an ineligibility reason if the job is obviously non-US, else None.
+    """Return an ineligibility reason for an obviously out-of-scope title or region, else None.
 
     Checked before the LLM call to save tokens and ensure consistency.
     Scans title, location field, and the first ``_DESC_SCAN_CHARS`` of the
@@ -202,12 +171,12 @@ def _check_ineligible(job: dict) -> str | None:
     desc_head = (job.get("full_description") or "")[:_DESC_SCAN_CHARS]
 
     if _INELIGIBLE_TITLE_PATTERNS.search(title):
-        return f"non-US geography in title: {title}"
+        return f"excluded title: {title}"
     if location and _INELIGIBLE_LOCATION_PATTERNS.search(location):
-        return f"non-US location field: {location}"
+        return f"out-of-region location: {location}"
     m = _INELIGIBLE_DESC_PATTERNS.search(desc_head)
     if m:
-        return f"non-US geography in description: {m.group(0)[:80]}"
+        return f"out-of-region description: {m.group(0)[:80]}"
     return None
 
 
@@ -254,19 +223,14 @@ def _parse_score_response(response: str) -> dict:
 
 def _build_candidate_summary(profile: dict) -> str:
     """Build a candidate summary string from profile for the scoring prompt."""
-    exp = profile.get("experience", {})
-    boundary = profile.get("skills_boundary", {})
-    years = exp.get("years_of_experience_total", "several")
-    current_title = exp.get("current_job_title", "Software Engineer")
-    target = exp.get("target_role", "Software Engineer")
-    languages = boundary.get("languages", [])
-    platforms = boundary.get("platforms", [])
-    parts = [f"{current_title} with {years} years experience."]
-    if languages:
-        parts.append(f"Primary stack: {', '.join(languages[:8])}.")
-    if platforms:
-        parts.append(f"Platforms: {', '.join(platforms[:6])}.")
-    parts.append(f"Targets: {target}.")
+    exp = profile["experience"]
+    boundary = profile["skills_boundary"]
+    parts = [
+        f"New grad ({exp['education_level']}, available {profile['availability']['earliest_start_date']}), "
+        f"most recently {exp['current_title']}, {exp['years_of_experience_total']} year(s) of experience.",
+        f"Languages: {', '.join(boundary['programming_languages'])}.",
+        f"Frameworks: {', '.join(boundary['frameworks'])}.",
+    ]
     return " ".join(parts)
 
 
@@ -292,7 +256,7 @@ def score_job(resume_text: str, job: dict, profile: dict | None = None) -> dict:
         return {
             "score": 2,
             "keywords": "",
-            "reasoning": f"Ineligible: {ineligible_reason}. Candidate is US-based.",
+            "reasoning": f"Ineligible: {ineligible_reason}.",
             "eligibility": "non_us_only",
         }
 

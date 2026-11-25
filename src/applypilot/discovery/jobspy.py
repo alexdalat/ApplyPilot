@@ -289,7 +289,7 @@ def _run_one_search(
         # jobspy validates this param even if Indeed isn't being used, and
         # may auto-detect a non-US country from the exit IP causing failures.
         if "indeed" in other_sites:
-            kwargs["country_indeed"] = defaults.get("country_indeed", "usa")
+            kwargs["country_indeed"] = s.get("country_indeed") or defaults.get("country_indeed", "usa")
         if s.get("remote"):
             kwargs["is_remote"] = True
         if proxy_config:
@@ -466,6 +466,7 @@ def _full_crawl(
                 "location": loc["location"],
                 "remote": loc.get("remote", False),
                 "tier": q.get("tier", 0),
+                "country_indeed": loc.get("country_indeed"),
             })
 
     proxy_config = parse_proxy(proxy) if proxy else None

@@ -151,33 +151,18 @@ def _build_profile_summary(profile: dict) -> str:
     return "\n".join(lines)
 
 
-def _build_location_check(profile: dict, search_config: dict) -> str:
-    """Build the location eligibility check section of the prompt.
-
-    Uses the accept_patterns from search config to determine which cities
-    are acceptable for hybrid/onsite roles.
-    """
-    personal = profile["personal"]
-    location_cfg = search_config.get("location", {})
-    accept_patterns = location_cfg.get("accept_patterns", [])
-    primary_city = personal.get("city", location_cfg.get("primary", "your city"))
-
-    # Build the list of acceptable cities for hybrid/onsite
-    if accept_patterns:
-        city_list = ", ".join(accept_patterns)
-    else:
-        city_list = primary_city
-
+def _build_location_check(profile: dict) -> str:
+    """Build the location eligibility check section of the prompt."""
+    city = profile["personal"]["city"]
     return f"""== LOCATION CHECK (do this FIRST before any form) ==
+The candidate lives in {city} and will relocate anywhere in the US, Canada, or Europe (including the UK).
 Read the job page. Determine the work arrangement. Then decide:
-- "Remote" in the US or "work from anywhere" -> ELIGIBLE. Apply.
-- "Remote" but restricted to a non-US country (e.g. "remote - Germany", "remote - EU only") -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location
-- "Hybrid" or "onsite" in {city_list} -> ELIGIBLE. Apply.
-- "Hybrid" or "onsite" in another US city BUT the posting also says "remote OK" or "remote option available" -> ELIGIBLE. Apply.
-- "Onsite only" or "hybrid only" in any city outside the list above with NO remote option -> NOT ELIGIBLE. Stop immediately. Output RESULT:FAILED:not_eligible_location
-- Job is in a non-US country (Germany, India, UK, Philippines, anywhere in Europe/Asia/etc.) -> NOT ELIGIBLE unless it explicitly says "US remote OK". Output RESULT:FAILED:not_eligible_location
+- Remote, hybrid, or onsite in the US, Canada, or any European country -> ELIGIBLE. Apply.
+- "Work from anywhere" -> ELIGIBLE. Apply.
+- Located in, or remote restricted to, any other region (Asia, Latin America, Middle East, Africa, Oceania) -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location
 - Job requires fluency in a language the candidate doesn't speak (see Languages in profile) -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location
-- Cannot determine location -> Continue applying. If a screening question reveals it's non-local onsite, answer honestly and let the system reject if needed.
+- Cannot determine location -> Continue applying.
+The profile's work authorization covers the US only. For a job in Canada or Europe, answer truthfully that the candidate is not currently authorized to work in that country and will need visa sponsorship.
 Do NOT fill out forms for jobs that are clearly onsite in a non-acceptable location. Check EARLY, save time."""
 
 
@@ -610,7 +595,7 @@ def build_prompt(job: dict, tailored_resume: str,
 
     # --- Build all prompt sections ---
     profile_summary = _build_profile_summary(profile)
-    location_check = _build_location_check(profile, search_config)
+    location_check = _build_location_check(profile)
     salary_section = _build_salary_section(profile)
     screening_section = _build_screening_section(profile)
     hard_rules = _build_hard_rules(profile)
