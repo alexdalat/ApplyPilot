@@ -1,0 +1,226 @@
+\documentclass[11pt]{article}
+
+% ---------- Packages ----------
+\usepackage[margin=0.5in]{geometry}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+\usepackage{setspace}
+\usepackage{xcolor}
+\usepackage[hybrid, tightLists=false]{markdown}
+
+% ---------- Formatting ----------
+% itemsep = vertical space BETWEEN bullets
+% topsep  = space between the list and the text above/below it
+% parsep  = space between paragraphs within a single bullet
+% leftmargin = how far bullets are indented from the left
+% topsep applies above AND below, so it's zeroed and replaced by \listabove / \listbelow
+\newlength{\entryskip}  \setlength{\entryskip}{4pt}  % gap between job/project entries
+\newlength{\listabove}  \setlength{\listabove}{2pt}  % gap above each bullet list
+\newlength{\listbelow}  \setlength{\listbelow}{4pt}  % gap below each bullet list
+\setlist[itemize]{itemsep=2pt, topsep=0pt, partopsep=0pt, parsep=0pt, leftmargin=20pt,
+  before=\vspace{\listabove}, after=\vspace{\listbelow}}
+
+% Removes paragraph indentation (first-line indent)
+\setlength{\parindent}{0pt}
+
+% Hides page numbers
+\pagenumbering{gobble}
+
+\titleformat{\section}
+  {\large\bfseries}
+  {}
+  {0pt}
+  {}
+  [\titlerule]
+
+% Line spacing within a paragraph (1.0 = single, 1.05 = 1.05x)
+% \renewcommand{\baselinestretch}{1.00}
+
+% Space around \section: {left}{above}{below}
+\titlespacing*{\section}{0pt}{6pt}{4pt}
+
+
+% ---------- Document ----------
+\begin{document}
+
+% ---------- Header ----------
+\begin{center}
+    {\LARGE \textbf{Jane Doe}} \\[4pt]
+    
+    \href{mailto:jane.doe@example.com}{jane.doe@example.com} 
+    --- +1(555) 010-0100 
+    --- \href{https://linkedin.com/in/jane-doe}{linkedin.com/in/jane-doe}
+    %--- \href{https://github.com/janedoe}{github.com/janedoe}
+\end{center}
+
+
+% ---------- Education ----------
+\section{EDUCATION}
+
+\textbf{University of Michigan} — Stephen M. Ross School of Business \hfill Ann Arbor, MI \\
+Master of Management \hfill May 2027
+\vspace{\entryskip}
+
+\textbf{University of Michigan} — College of LSA \hfill Ann Arbor, MI \\
+Bachelor of Science in Data Science, Minor in Mathematics \hfill May 2026
+
+\vspace{\entryskip}
+\textit{Coursework}: Big-Data Processing, Machine Learning, Data Mining Methods, Web Systems, Computer Security, Applied Regression Analysis, Data Structures \& Algorithms, Mathematics of Finance
+
+
+% ---------- Experience ----------
+\section{EXPERIENCE}
+
+\textbf{Connected Traffic Intelligence} --- Data Engineer \hfill Ann Arbor, MI \\
+September 2025 -- Present
+\begin{markdown}
+ - Corrected OpenStreetMap signal data across $\sim$430 intersections in Macomb and Oakland Counties, **fixing 340+ errors** (missing signals, misplaced nodes) to build 30+ corridors for signal timing optimization
+% skills: data validation & cleaning; data quality at scale; geospatial data (OpenStreetMap); attention to detail; preparing inputs for downstream optimization; transportation analytics / traffic signal operations
+ - Created a data pipeline on Oakland County's 12 Mile Road signals to **detect traffic anomalies** beyond normal daily patterns, such as accidents and lane closures, enabling counties to dispatch crews in real time
+% skills: time-series analysis; anomaly detection; data pipeline engineering; Jupyter / Python analysis; working with ambiguous requirements; ownership; operational / real-time impact
+ - Communicated with traffic engineers to implement a new visual representation for traffic light variability, now **used by Macomb engineers** to prioritize signal retiming
+% skills: data visualization design; communicating data to domain experts; stakeholder requirements gathering; driving adoption with external users; decision support
+\end{markdown}
+
+\vspace{\entryskip}
+\textbf{Peregrine Technologies} --- Machine Learning Intern \hfill Berlin, Germany \\
+May 2025 -- July 2025
+\begin{markdown}
+ - Retrained an object-detection model that misclassified regional traffic signs, **increasing detection accuracy 16\%** and reducing false-positive driver alerts
+% skills: computer vision; model retraining & evaluation; error analysis / problem diagnosis; generalizing to new regions/markets; measurable model improvement; end-user product impact
+ - Authored team-wide automated test suites and integrated them into existing Python CI/CD pipelines that caught bugs before code reached the on-device AI model
+% skills: software testing; CI/CD; Python; code quality & reliability; building shared team tooling; edge / on-device deployment awareness
+ - Integrated an industry-standard tool, IREE, into internal company workflow, resulting in **faster software compilation and inference** for machine-learning projects
+% skills: evaluating & introducing new technologies; ML tooling / compilers; developer productivity; process improvement; collaboration across a team's workflow
+ - Added a cross-backend (CPU/CUDA/Vulkan) IREE export path to an internal ML library, compiling models to reduce reliance on proprietary vendor frameworks
+% skills: ML compilation & deployment; GPU / accelerator backends (CUDA, Vulkan); hardware-agnostic design; library development; vendor-risk & cost reduction
+ - Took over the project from a predecessor, documented evaluation results in Confluence, and **presented a deployment recommendation to Peregrine's C-suite**
+% skills: project handoff / ramping onto existing codebases; technical documentation (Confluence); Agile workflow (Jira, weekly standups); stakeholder communication; data-driven recommendations; translating model metrics into business decisions; presenting to leadership
+\end{markdown}
+
+\vspace{\entryskip}
+\textbf{Autonomous Vehicles Club (MSU)} --- Co-President \hfill East Lansing, MI \\
+September 2022 -- December 2023
+\begin{markdown}
+ - Presented at campus tech club events targeting underclassmen, **growing club membership 300\% year-over-year**
+% skills: communication & presentation; public speaking; outreach / recruiting; growth with measurable results; leadership; initiative
+ - Brought Tesla and Magna engineers for student engagement by email outreach, and **connected 20+ club members** to potential industry opportunities
+% skills: industry / sponsor relationship building; cold outreach; networking; initiative / ownership; creating opportunities for others
+% note: basically same as F1Tenth workshops, pick no more than one
+ - Launched an onboarding curriculum teaching autonomous vehicle fundamentals through workshops and office hours, **onboarding 10+ members with about half continuing as active contributors**
+% skills: mentorship / talent development; curriculum design & teaching; program management; project-planning & delegation; building for continuity; member retention
+% note: same as F1Tenth RL, pick no more than one
+ - Applied **reinforcement learning** like SAC and PPO to autonomous track navigation, training policies unsupervised in simulation
+% skills: reinforcement learning (SAC, PPO); simulation; autonomous systems / robotics; self-directed learning; applied ML research
+\end{markdown}
+
+\vspace{\entryskip}
+\textbf{CANVAS-MSU Research} --- Junior AI Developer \hfill East Lansing, MI \\
+April 2023 -- December 2023
+\begin{markdown}
+- Integrated a 2D-detection model and stripped unneeded dependencies, **reducing lines of code by over 90\%** while adapting the model to fit the framework's modular standard
+% skills: code refactoring & simplification; dependency management; computer vision (YOLOv5); modular software design; adhering to coding standards; condensing & optimizing code
+- Evaluated current data loader and diagnosed its incompatibility with newer models, driving the decision to adopt an open-source alternative
+% skills: technical evaluation; problem diagnosis; decision-making; adaptability; influencing technical direction; evaluating open-source options
+- Delivered updated model benchmark results in weekly meetings, updating the reported statistics through submission of the published paper
+% skills: model benchmarking; communicating results; research / academic publication; consistent reporting cadence; meeting deadlines
+\end{markdown}
+
+% ---------- Projects ----------
+\section{PROJECTS}
+
+\textbf{PerfAnno-VSCode} --- Creator and Maintainer \\
+May 2024 -- Present
+\begin{markdown}
+% optional: across 10 releases
+- Created a profiling visualization tool that shows software performance bottlenecks directly in source code, simplifying software optimization for developers
+% skills: developer tooling; performance profiling (perf, py-spy); data visualization; TypeScript / VS Code extension API; UX for developers; product ideation
+ - Grew the VSCode extension to **400+ Marketplace** installs over 2 years through consistent updates and maintenance, helping developers in the VSCode community
+% skills: product growth & adoption; long-term ownership & maintenance; developer-facing product development; community engagement; shipping consistently
+ - Maintained open-source codebase alongside outside GitHub contributors, merging 5 pull requests that add new features like multi-language and multi-platform support
+% skills: open-source collaboration; code review; working with external contributors; cross-language & cross-platform support; Git / GitHub workflow
+ - Engineered a cross-platform CI/CD pipeline in GitHub Actions, running automated test suites on Ubuntu, Windows, and macOS and auto-packaging tagged releases for distribution
+% skills: CI/CD (GitHub Actions); cross-platform testing; release automation; testing & deployment; DevOps
+\end{markdown}
+
+% \textbf{Personal F1Tenth} --- Project Lead \hfill East Lansing, MI \\
+% June 2022 -- September 2023
+% \begin{markdown}
+%  - Accessibilized an autonomous 1/10th-scale vehicle for hands-on student learning. Included a simulation environment for algorithm testing and gentler introduction
+% % skills: hands-on education; simulation environments; robotics hardware; making technical work accessible; project leadership
+%  - Applied **reinforcement learning** algorithms to improve track navigation unsupervised
+% % skills: reinforcement learning; autonomous systems / robotics; self-directed learning
+%  - Designed and **directed workshops** to foster student interest in autonomous driving concepts
+% % skills: workshop design & teaching; mentorship; presentation; outreach
+% \end{markdown}
+
+\textbf{SessionMaxxing} --- Creator \\
+September 2026 -- Present
+\begin{markdown}
+ - Built a self-hosted scheduler and dashboard in TypeScript (Fastify, Next.js) that queued Claude Code tasks and ran them in unused 5-hour session windows overnight and on weekends, keeping weekly usage on pace with the plan limit
+% skills: full-stack TypeScript; Fastify / Next.js / React; job scheduling & queueing; AI agent tooling (Claude Code); product ideation; self-hosted software
+ - Designed a dispatch policy that ranked the quietest hours from personal usage history and gated every run on session and weekly headroom, so queued work never cut into interactive use
+% skills: scheduling algorithms; rate-limit / quota management; usage analytics; resource allocation; system design
+ - Shipped an open-source release with Docker Compose deployment and a Claude Code skill that queued tasks from inside a session
+% skills: Docker / containerization; open-source release; developer tooling; documentation; shipping consistently
+\end{markdown}
+
+\textbf{Lidar JEPA World Model} --- Independent Research \\
+June 2026 -- Present
+\begin{markdown}
+ - Trained a JEPA world model in PyTorch on lidar range scans and car state from a racing simulator, **cutting lidar prediction error (MSE) 85\%** below a no-change baseline at 1 step and 65\% at 10 steps across 3 seeds
+% skills: PyTorch; self-supervised learning (JEPA); world models; model training; autonomous systems / robotics; quantitative evaluation
+ - Diagnosed rollout drift and slow data collection in a camera-based predecessor, then replaced rendered frames with a ray-cast lidar observation to shrink the encoder and remove rendering from collection
+% skills: problem diagnosis; ML experiment design; decision-making; simulation environments (Gymnasium / Box2D); sensor modeling (lidar)
+ - Built an evaluation harness with open-loop multi-step rollouts, counterfactual action tests, and confidence intervals over $\sim$2,550 held-out windows
+% skills: ML evaluation methodology; statistical rigor; reproducible research; data pipelines; Weights & Biases
+\end{markdown}
+
+\textbf{iOS Virtual Location} --- Creator \\
+October 2024
+\begin{markdown}
+ - Developed an open-source Python tool that set an iPhone's GPS location over Wi-Fi on iOS 17 and 18 from a browser map, **earning 13 GitHub stars and 3 forks**
+% skills: Python; iOS developer tooling; networking (device tunnels); web UI (HTML / JavaScript maps); open-source release
+ - Added route simulation that moved the device along a realistic path between two points, letting developers test location-based apps without getting up
+% skills: geospatial / routing; GPS & location data; testing tools for mobile apps; product ideation
+\end{markdown}
+
+\textbf{Project Replica} --- Creator \\
+August 2025 -- Present
+\begin{markdown}
+ - Fine-tuned Mistral 7B with LoRA adapters on personal iMessage, Gmail, and Google Docs history to reproduce an individual's writing style, then deployed the model locally through Ollama
+% skills: LLM fine-tuning (LoRA); PyTorch / Hugging Face; local model deployment (Ollama, llama.cpp); NLP; self-directed learning
+ - Built export and dataset pipelines for three data sources and a blind A/B/C evaluation on held-out messages to compare the fine-tuned model against the base model
+% skills: data pipelines; dataset construction; LLM evaluation; human evaluation design; privacy-conscious local ML
+\end{markdown}
+
+\textbf{Path Tracer} --- Creator \\
+January 2020 -- November 2023
+\begin{markdown}
+% optional: rewritten across JavaScript, C++, and CUDA between 2020 and 2023
+ - Wrote a Monte Carlo path tracer in C++ with ray intersection for spheres, planes, and triangles and diffuse, mirror, and emissive materials, **rendering 1024$\times$1024 Cornell-box scenes** with soft shadows and color bleeding
+% skills: C++; computer graphics / rendering; linear algebra & 3D geometry; Monte Carlo methods; self-directed learning
+ - Ported the renderer to the GPU with a CUDA kernel that traced one pixel per thread and displayed frames through OpenGL texture interop, **rendering a 600p Cornell-box scene at 1,000 samples per pixel and 16 bounces in 20 seconds**
+% skills: GPU programming (CUDA); parallel computing; OpenGL; C++; performance
+ - Trained a 4.3M-parameter convolutional encoder-decoder in PyTorch on 450 noisy and reference render pairs with surface-normal buffers, **reaching 0.0009 MSE** on 50 validation renders
+% skills: PyTorch; convolutional neural networks; deep learning for graphics; GPU training; dataset handling
+ - Parallelized rendering across CPU threads, first with Web Workers over image tiles in a JavaScript prototype and then with std::thread over image strips in C++, to produce renders up to 1920$\times$1080
+% skills: multithreading / parallel programming (std::thread, Web Workers); JavaScript; concurrency; systems programming
+ - Implemented an edge-avoiding à-trous denoising filter in C++, adapted from a 2010 research paper, using color, normal, and position buffers to remove render noise while keeping object edges sharp
+% skills: image processing; implementing research papers; denoising; C++ (OpenCV, GLM); CMake / Conan
+ - Rebuilt the renderer as an interactive viewer with GLFW, OpenGL, and Dear ImGui, adding live controls for sample count, bounce depth, and resolution
+% skills: OpenGL / GLFW / Dear ImGui; CMake; refactoring legacy code; developer-facing UI
+\end{markdown}
+
+
+% ---------- Additional ----------
+\section{ADDITIONAL}
+
+\textbf{Tools:} Python (PyTorch, PySpark, uv), TypeScript (pnpm), C++ (CMake, PlatformIO, ROS 2), Docker, PostgreSQL, GitHub Actions
+
+\textbf{Languages:} English (native), French (fluent), Bulgarian (conversational) \\
+\textbf{Hobbies:} Backpacking, Guitar, Volleyball/Soccer, RimWorld, Cooking
+
+
+\end{document}
