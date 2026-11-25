@@ -46,10 +46,6 @@ _TERM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+#]*")
 _PLAIN_CAPITALIZED_RE = re.compile(r"^[A-Z][a-z]+$")
 _SENTENCE_END = ".!?:;"
 EXPERIENCE_TITLE = "EXPERIENCE"
-_HEADER_END = r"\end{center}"
-_SCHEME_RE = re.compile(r"^https?://")
-_HREF_ESCAPES = {"%": r"\%", "#": r"\#"}
-_DISPLAY_ESCAPES = {"%": r"\%", "#": r"\#", "&": r"\&", "_": r"\_"}
 
 
 class SelectionError(ValueError):
@@ -89,7 +85,6 @@ class Draft:
     fill: list[FillBullet] = field(default_factory=list)
     fill_coursework: list[str] = field(default_factory=list)
     fill_notes: list[str] = field(default_factory=list)
-    links: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -103,7 +98,6 @@ class TailorOutcome:
     rounds: int
     issues: list[str] = field(default_factory=list)
     added: list[str] = field(default_factory=list)
-    links: list[str] = field(default_factory=list)
 
 
 def extract_json(raw: str) -> dict:
@@ -454,28 +448,9 @@ def _fit_feedback(master: Master, draft: Draft, layout: Layout, found: list[Viol
     return [f"measured layout: {layout.pages} page(s); lines per entry: {summary}", *messages]
 
 
-def _escape(text: str, escapes: dict[str, str]) -> str:
-    return "".join(escapes.get(char, char) for char in text)
-
-
-def _contact_link(url: str) -> str:
-    display = _SCHEME_RE.sub("", url).rstrip("/")
-    return f"    --- \\href{{{_escape(url, _HREF_ESCAPES)}}}{{{_escape(display, _DISPLAY_ESCAPES)}}}\n"
-
-
-def with_links(master: Master, links: list[str]) -> Master:
-    """Master whose header contact line also lists `links`."""
-    if not links:
-        return master
-    head, end, tail = master.header.rpartition(_HEADER_END)
-    if not end:
-        raise ValueError(f"master header has no {_HEADER_END}")
-    return replace(master, header=head + "".join(_contact_link(url) for url in links) + end + tail)
-
-
 def _render(master: Master, draft: Draft, work_dir: Path, stem: str) -> tuple[Path, Layout, list[Violation]]:
     selection = to_selection(master, draft)
-    pdf = compile_resume(render_resume(with_links(master, draft.links), selection), work_dir, stem)
+    pdf = compile_resume(render_resume(master, selection), work_dir, stem)
     layout = measure(pdf, selection)
     return pdf, layout, violations(layout)
 
@@ -510,15 +485,15 @@ def _conflicts_with_pick_one(master: Master, entry: DraftEntry, index: int) -> b
 
 
 def _fill_page(
-    master: Master, draft: Draft, pdf: Path, layout: Layout, work_dir: Path, stem: str, link_candidates: list[str]
+    master: Master, draft: Draft, pdf: Path, layout: Layout, work_dir: Path, stem: str
 ) -> tuple[Draft, Path, Layout, list[str]]:
     """Greedily add ranked extras, keeping each only if a re-render has zero violations."""
     added: list[str] = []
     renders = 0
 
-    def keep_if_clean(candidate: Draft, label: str, capped: bool = True) -> tuple[Path, Layout] | None:
+    def keep_if_clean(candidate: Draft, label: str) -> tuple[Path, Layout] | None:
         nonlocal renders
-        if capped and renders >= MAX_FILL_RENDERS:
+        if renders >= MAX_FILL_RENDERS:
             return None
         renders += 1
         candidate_pdf, candidate_layout, found = _render(master, candidate, work_dir, f"{stem}_f{renders}")
@@ -565,26 +540,11 @@ def _fill_page(
         kept = keep_if_clean(candidate, "coursework")
         if kept:
             draft, (pdf, layout) = candidate, kept
-
-    for subset in [link_candidates, link_candidates[:1]] if len(link_candidates) > 1 else [link_candidates]:
-        if not subset:
-            continue
-        candidate = copy.deepcopy(draft)
-        candidate.links = list(subset)
-        kept = keep_if_clean(candidate, f"links: {', '.join(subset)}", capped=False)
-        if kept:
-            draft, (pdf, layout) = candidate, kept
-            break
     return draft, pdf, layout, added
 
 
-def tailor_to_master(
-    master: Master, job: dict, company: str, client, work_dir: Path, stem: str, links: list[str] | None = None
-) -> TailorOutcome:
-    """Select, fit to one page with every entry in range, then fill leftover space; or fail with failed_fit.
-
-    `links` are optional URLs added to the header contact line, last, only if the page still fits.
-    """
+def tailor_to_master(master: Master, job: dict, company: str, client, work_dir: Path, stem: str) -> TailorOutcome:
+    """Select, fit to one page with every entry in range, then fill leftover space; or fail with failed_fit."""
     job_text = _job_text(job, company)
     current: Draft | None = None
     feedback: list[str] = []
@@ -598,9 +558,7 @@ def tailor_to_master(
         added: list[str] | None = None,
     ) -> TailorOutcome:
         tex = pdf.with_suffix(".tex") if pdf else None
-        return TailorOutcome(
-            status, current, tex, pdf, layout, llm_calls, rounds, issues, added or [], current.links if current else []
-        )
+        return TailorOutcome(status, current, tex, pdf, layout, llm_calls, rounds, issues, added or [])
 
     while True:
         if current is None or feedback:
@@ -621,7 +579,7 @@ def tailor_to_master(
         rounds += 1
         pdf, layout, found = _render(master, current, work_dir, f"{stem}_r{rounds}")
         if not found:
-            current, pdf, layout, added = _fill_page(master, current, pdf, layout, work_dir, stem, links or [])
+            current, pdf, layout, added = _fill_page(master, current, pdf, layout, work_dir, stem)
             return outcome(STATUS_APPROVED, pdf, layout, added)
         issues.append(f"round {rounds}: " + "; ".join(f"{v.entry_id or 'page'}: {v.message}" for v in found))
         feedback = _fit_feedback(master, current, layout, found)

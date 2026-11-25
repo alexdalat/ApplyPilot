@@ -16,13 +16,7 @@ from applypilot.config import MASTER_RESUME_PATH, TAILORED_DIR, load_profile
 from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.master_resume import Master, load_master, to_plain_text
-from applypilot.scoring.master_tailor import (
-    STATUS_APPROVED,
-    TailorOutcome,
-    tailor_to_master,
-    tailored_master,
-    with_links,
-)
+from applypilot.scoring.master_tailor import STATUS_APPROVED, TailorOutcome, tailor_to_master, tailored_master
 
 log = logging.getLogger(__name__)
 
@@ -186,11 +180,6 @@ def _pdf_metadata(job: dict, profile: dict) -> dict:
     }
 
 
-def _profile_links(profile: dict) -> list[str]:
-    personal = profile.get("personal", {})
-    return [url for url in (personal.get("portfolio_url"), personal.get("blog_url")) if url]
-
-
 def _report(outcome: TailorOutcome) -> dict:
     layout = outcome.layout
     return {
@@ -204,7 +193,6 @@ def _report(outcome: TailorOutcome) -> dict:
             for e in (outcome.draft.entries if outcome.draft else [])
         ],
         "added_by_fill": outcome.added,
-        "links": outcome.links,
         "issues": outcome.issues,
     }
 
@@ -215,14 +203,12 @@ def _tailor_one_job(job: dict, master: Master, profile: dict) -> dict:
 
     prefix = _file_prefix(job, profile)
     with tempfile.TemporaryDirectory(prefix="applypilot_tex_") as work_dir:
-        outcome = tailor_to_master(
-            master, job, display_company(job), get_client(quality=True), Path(work_dir), prefix, _profile_links(profile)
-        )
+        outcome = tailor_to_master(master, job, display_company(job), get_client(quality=True), Path(work_dir), prefix)
 
         txt_path = TAILORED_DIR / f"{prefix}.txt"
         pdf_path = None
         if outcome.draft:
-            txt_path.write_text(to_plain_text(tailored_master(with_links(master, outcome.links), outcome.draft)), encoding="utf-8")
+            txt_path.write_text(to_plain_text(tailored_master(master, outcome.draft)), encoding="utf-8")
         if outcome.status == STATUS_APPROVED:
             shutil.copy(outcome.tex_path, TAILORED_DIR / f"{prefix}.tex")
             pdf_path = TAILORED_DIR / f"{prefix}.pdf"
@@ -249,7 +235,6 @@ def _tailor_one_job(job: dict, master: Master, profile: dict) -> dict:
         "site": job["site"],
         "status": outcome.status,
         "attempts": outcome.llm_calls,
-        "links": outcome.links,
     }
 
 
@@ -261,7 +246,6 @@ def _mark_tailor_result(
     *,
     attempts: int | None = None,
     now: str | None = None,
-    links: list[str] | None = None,
 ) -> None:
     """Persist one tailor result to the DB and emit a state transition.
 
@@ -279,9 +263,9 @@ def _mark_tailor_result(
         # transition_state fires after — if it raises (rare), path+count are
         # already written so state drift is recoverable via backfill.
         conn.execute(
-            "UPDATE jobs SET tailored_resume_path=?, tailored_at=?, tailored_resume_links=?, "
+            "UPDATE jobs SET tailored_resume_path=?, tailored_at=?, "
             "tailor_attempts=COALESCE(tailor_attempts,0)+1 WHERE url=?",
-            (path, now, json.dumps(links or []), url),
+            (path, now, url),
         )
         transition_state(
             conn, url, "tailored",
@@ -465,7 +449,7 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
         for r in results:
             # Apply derives the PDF sibling from this .txt path via with_suffix.
             _mark_tailor_result(
-                conn, r["url"], r["status"], r.get("path"), links=r.get("links"),
+                conn, r["url"], r["status"], r.get("path"),
                 attempts=r.get("attempts"), now=now,
             )
 
