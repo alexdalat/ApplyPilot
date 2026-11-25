@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from applypilot.config import TAILORED_DIR
+from applypilot.config import TAILORED_DIR, tailored_document
 
 # Valid document output formats
 VALID_DOC_FORMATS = ("pdf", "docx")
@@ -1257,7 +1257,6 @@ def batch_convert(limit: int = 50, doc_format: str = "pdf") -> int:
     if doc_format not in VALID_DOC_FORMATS:
         raise ValueError(f"Invalid doc_format '{doc_format}'. Must be one of: {VALID_DOC_FORMATS}")
 
-    ext = f".{doc_format}"
 
     if not TAILORED_DIR.exists():
         log.warning("Tailored directory does not exist: %s", TAILORED_DIR)
@@ -1274,8 +1273,7 @@ def batch_convert(limit: int = 50, doc_format: str = "pdf") -> int:
     # Filter to those without a corresponding output file
     to_convert: list[Path] = []
     for f in candidates:
-        out_path = f.with_suffix(ext)
-        if not out_path.exists():
+        if not tailored_document(f, doc_format).exists():
             to_convert.append(f)
         if len(to_convert) >= limit:
             break
@@ -1288,7 +1286,7 @@ def batch_convert(limit: int = 50, doc_format: str = "pdf") -> int:
     converted = 0
     for f in to_convert:
         try:
-            convert_to_pdf(f, doc_format=doc_format)
+            convert_to_pdf(f, output_path=tailored_document(f, doc_format), doc_format=doc_format)
             converted += 1
         except Exception as e:
             log.error("Failed to convert %s: %s", f.name, e)

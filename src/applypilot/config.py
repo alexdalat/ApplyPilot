@@ -19,6 +19,7 @@ ENV_PATH = APP_DIR / ".env"
 
 # Generated output
 TAILORED_DIR = APP_DIR / "tailored_resumes"
+RESUME_PDF_DIR = APP_DIR / "resumes"
 COVER_LETTER_DIR = APP_DIR / "cover_letters"
 TRACKING_DIR = APP_DIR / "tracking"
 LOG_DIR = APP_DIR / "logs"
@@ -103,9 +104,17 @@ def get_chrome_user_data() -> Path:
         return Path.home() / ".config" / "google-chrome"
 
 
+def tailored_document(resume_path: str | Path, doc_format: str) -> Path:
+    """Upload document for a tailored resume; PDFs live apart from the working files."""
+    resume_path = Path(resume_path)
+    if doc_format == "pdf":
+        return RESUME_PDF_DIR / f"{resume_path.stem}.pdf"
+    return resume_path.with_suffix(f".{doc_format}")
+
+
 def ensure_dirs():
     """Create all required directories."""
-    for d in [APP_DIR, TAILORED_DIR, COVER_LETTER_DIR, TRACKING_DIR, LOG_DIR, CHROME_WORKER_DIR, APPLY_WORKER_DIR, SESSIONS_DIR, FILES_DIR]:
+    for d in [APP_DIR, TAILORED_DIR, RESUME_PDF_DIR, COVER_LETTER_DIR, TRACKING_DIR, LOG_DIR, CHROME_WORKER_DIR, APPLY_WORKER_DIR, SESSIONS_DIR, FILES_DIR]:
         d.mkdir(parents=True, exist_ok=True)
 
 

@@ -80,6 +80,7 @@ def _setup_paths(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "PROFILE_PATH", profile_path)
     monkeypatch.setattr(config, "SEARCH_CONFIG_PATH", search_path)
     monkeypatch.setattr(config, "APPLY_WORKER_DIR", apply_worker_dir)
+    monkeypatch.setattr(config, "RESUME_PDF_DIR", app_dir / "resumes")
 
     return apply_worker_dir
 
@@ -90,7 +91,10 @@ def _make_resume(tmp_path, ext: str) -> Path:
     resume_dir.mkdir()
     txt = resume_dir / "acme_senior_engineer_abc123.txt"
     txt.write_text("Test User\nSenior Software Engineer\n", encoding="utf-8")
-    doc = txt.with_suffix(f".{ext}")
+    from applypilot import config
+
+    doc = config.tailored_document(txt, ext)
+    doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_bytes(b"fake-doc-content")
     return txt
 

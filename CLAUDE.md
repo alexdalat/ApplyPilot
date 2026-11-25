@@ -104,7 +104,8 @@ SQLite with WAL mode. Thread-local connections.
 | Profile | `~/.applypilot/profile.json` |
 | Search config | `~/.applypilot/searches.yaml` |
 | Database | `~/.applypilot/applypilot.db` |
-| Tailored resumes | `~/.applypilot/tailored_resumes/{First}_{Last}_{title}_{hash}.tex` + `.pdf` (compiled) + `.txt` (plain text of the tailored resume, read by apply; stored as `tailored_resume_path`) + `_JOB.txt` + `_REPORT.json` |
+| Tailored resumes | `~/.applypilot/tailored_resumes/{First}_{Last}_{title}_{hash}.tex` + `.txt` (plain text of the tailored resume, read by apply; stored as `tailored_resume_path`) + `_JOB.txt` + `_REPORT.json` |
+| Resume PDFs (upload copies) | `~/.applypilot/resumes/{First}_{Last}_{title}_{hash}.pdf` (`config.tailored_document(txt_path, 'pdf')`) |
 | Cover letters | `~/.applypilot/cover_letters/{site}_{title}_{hash}_CL.txt` (+`.pdf`) |
 | Apply logs | `~/.applypilot/logs/claude_{YYYYMMDD_HHMMSS}_w{N}_{site}.txt` |
 | Dashboard | `~/.applypilot/dashboard.html` |

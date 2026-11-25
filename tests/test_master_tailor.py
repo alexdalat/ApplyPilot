@@ -260,7 +260,10 @@ def test_job_fails_with_failed_fit_when_the_llm_only_returns_invalid_selections(
 
 @needs_tex
 def test_tailoring_one_job_writes_tex_pdf_txt_and_report(master, tmp_path, monkeypatch):
+    from applypilot import config
+
     monkeypatch.setattr(tailor, "TAILORED_DIR", tmp_path)
+    monkeypatch.setattr(config, "RESUME_PDF_DIR", tmp_path / "resumes")
     monkeypatch.setattr(
         tailor,
         "get_client",
@@ -278,7 +281,10 @@ def test_tailoring_one_job_writes_tex_pdf_txt_and_report(master, tmp_path, monke
     assert result["status"] == STATUS_APPROVED
     txt = Path(result["path"])
     assert txt.suffix == ".txt"
-    assert txt.with_suffix(".pdf").exists()
+    pdf = tmp_path / "resumes" / f"{txt.stem}.pdf"
+    assert result["pdf_path"] == str(pdf)
+    assert pdf.exists()
+    assert not txt.with_suffix(".pdf").exists()
     assert txt.with_suffix(".tex").exists()
     assert Path(str(txt.with_suffix("")) + "_REPORT.json").exists()
     assert not list(tmp_path.glob("*.aux"))
@@ -286,7 +292,7 @@ def test_tailoring_one_job_writes_tex_pdf_txt_and_report(master, tmp_path, monke
     assert "PerfAnno" not in txt.read_text()
     from pypdf import PdfReader
 
-    assert PdfReader(txt.with_suffix(".pdf")).metadata["/Author"] == "Jane Doe"
+    assert PdfReader(pdf).metadata["/Author"] == "Jane Doe"
 
 
 def bullet_count(outcome):

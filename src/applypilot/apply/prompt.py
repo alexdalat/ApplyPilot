@@ -575,7 +575,7 @@ def build_prompt(job: dict, tailored_resume: str,
     if not resume_path:
         raise ValueError(f"No tailored resume for job: {job.get('title', 'unknown')}")
 
-    src_doc = Path(resume_path).with_suffix(doc_ext).resolve()
+    src_doc = config.tailored_document(resume_path, doc_format).resolve()
     if not src_doc.exists():
         raise ValueError(f"Resume {doc_format.upper()} not found: {src_doc}")
 
