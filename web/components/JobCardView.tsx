@@ -1,0 +1,82 @@
+import Link from "next/link";
+import type { JobCard, StageMeta } from "@/lib/types";
+
+const HIGH_FIT = 7;
+const MID_FIT = 5;
+
+function scoreColor(score: number): string {
+  if (score >= HIGH_FIT) return "#10b981";
+  if (score >= MID_FIT) return "#f59e0b";
+  return "#ef4444";
+}
+
+function Tag({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded bg-soft px-1.5 py-px text-[11.5px] text-muted">
+      {children}
+    </span>
+  );
+}
+
+export function JobCardView({
+  job,
+  stage,
+}: {
+  job: JobCard;
+  stage: StageMeta;
+}) {
+  return (
+    <article
+      className="flex flex-col gap-1.5 rounded-[10px] border border-line border-l-[3px] bg-panel p-3.5"
+      style={{ borderLeftColor: stage.bg }}
+    >
+      <div className="flex items-start gap-2">
+        {job.score !== null && (
+          <span
+            className="mt-0.5 shrink-0 rounded-full px-2 text-[12px] font-bold text-white"
+            style={{ background: scoreColor(job.score) }}
+          >
+            {job.score}
+          </span>
+        )}
+        <span
+          className="mt-0.5 shrink-0 rounded px-1.5 text-[11px] font-semibold"
+          style={{ background: stage.bg, color: stage.fg }}
+        >
+          {stage.label}
+        </span>
+        <a
+          href={job.url}
+          target="_blank"
+          rel="noopener"
+          className="font-semibold leading-snug text-ink hover:underline"
+        >
+          {job.title}
+        </a>
+      </div>
+      <div className="flex flex-wrap gap-1.5">
+        {job.company && <Tag>{job.company}</Tag>}
+        {job.site && <Tag>{job.site}</Tag>}
+        {job.location && <Tag>{job.location}</Tag>}
+        {job.salary && <Tag>{job.salary}</Tag>}
+      </div>
+      {job.keywords && <p className="text-[12.5px] text-ink">{job.keywords}</p>}
+      {job.reasoning && (
+        <p className="text-[12.5px] text-muted italic">{job.reasoning}</p>
+      )}
+      {job.preview && (
+        <p className="line-clamp-3 text-[12.5px] text-muted">{job.preview}</p>
+      )}
+      <div className="mt-auto flex gap-3 pt-1 text-[12.5px] font-medium">
+        {job.applicationUrl && (
+          <a href={job.applicationUrl} target="_blank" rel="noopener">
+            Apply ↗
+          </a>
+        )}
+        {job.skillStem && (
+          <Link href={`/skills/${job.skillStem}`}>Skill match →</Link>
+        )}
+      </div>
+    </article>
+  );
+}

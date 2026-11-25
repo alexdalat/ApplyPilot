@@ -1,0 +1,61 @@
+import { readFile, stat } from "node:fs/promises";
+import path from "node:path";
+import type { PipelineSnapshot, SkillIndex, SkillJob } from "./types";
+
+const PIPELINE_FILE = "pipeline.json";
+const SKILL_INDEX_FILE = "skills.json";
+const SKILL_JOBS_DIR = "skills";
+// Tailored-resume stems: letters, digits, underscores, dots and dashes, never a path.
+const STEM = /^[A-Za-z0-9][\w.-]*$/;
+
+const parsed = new Map<string, { mtimeMs: number; value: unknown }>();
+
+/** Parsed JSON of `file`, re-read only when the file changes (the pipeline snapshot is tens of MB). */
+export async function readJson<T>(file: string): Promise<T> {
+  const { mtimeMs } = await stat(file);
+  const hit = parsed.get(file);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.value as T;
+  const value = JSON.parse(await readFile(file, "utf-8")) as T;
+  parsed.set(file, { mtimeMs, value });
+  return value;
+}
+
+export function dataDir(): string {
+  const dir = process.env.APPLYPILOT_WEB_DATA;
+  if (!dir)
+    throw new Error(
+      "APPLYPILOT_WEB_DATA is not set; start the app with `applypilot dashboard`",
+    );
+  return dir;
+}
+
+export function getPipeline(): Promise<PipelineSnapshot> {
+  return readJson(path.join(dataDir(), PIPELINE_FILE));
+}
+
+export function getSkillIndex(): Promise<SkillIndex> {
+  return readJson(path.join(dataDir(), SKILL_INDEX_FILE));
+}
+
+export function isStem(value: string): boolean {
+  return STEM.test(value) && !value.includes("..");
+}
+
+export async function getSkillJob(stem: string): Promise<SkillJob | null> {
+  if (!isStem(stem)) return null;
+  try {
+    return await readJson<SkillJob>(
+      path.join(dataDir(), SKILL_JOBS_DIR, `${stem}.json`),
+    );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export function initialMinScore(): number {
+  const raw = process.env.APPLYPILOT_MIN_SCORE;
+  if (raw === undefined || !/^\d+$/.test(raw))
+    throw new Error(`APPLYPILOT_MIN_SCORE must be a whole number, got ${raw}`);
+  return Number(raw);
+}

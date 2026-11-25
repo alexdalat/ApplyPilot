@@ -1,0 +1,1182 @@
+{
+  "stem": "Jane_Doe_Software_Engineer_c2db09a6",
+  "title": "Software Engineer",
+  "company": "Grist",
+  "score": 9,
+  "state": "tailored",
+  "url": "https://example.com/job/grist",
+  "matchPercent": 47,
+  "total": 15,
+  "counts": {
+    "matched": 3,
+    "implied": 4,
+    "dropped": 4,
+    "absent": 4
+  },
+  "skills": [
+    {
+      "name": "Feature development",
+      "importance": "required",
+      "status": "dropped",
+      "cls": "gd",
+      "sources": ["PerfAnno-VSCode"]
+    },
+    {
+      "name": "Product design",
+      "importance": "required",
+      "status": "absent",
+      "cls": "ga",
+      "sources": []
+    },
+    {
+      "name": "Software architecture",
+      "importance": "required",
+      "status": "absent",
+      "cls": "ga",
+      "sources": []
+    },
+    {
+      "name": "Collaboration",
+      "importance": "required",
+      "status": "implied",
+      "cls": "c0",
+      "sources": []
+    },
+    {
+      "name": "Programming",
+      "importance": "required",
+      "status": "dropped",
+      "cls": "gd",
+      "sources": ["CANVAS-MSU Research", "Path Tracer"]
+    },
+    {
+      "name": "Software design",
+      "importance": "required",
+      "status": "dropped",
+      "cls": "gd",
+      "sources": ["CANVAS-MSU Research", "SessionMaxxing"]
+    },
+    {
+      "name": "Software testing",
+      "importance": "required",
+      "status": "implied",
+      "cls": "c1",
+      "sources": []
+    },
+    {
+      "name": "Technical documentation",
+      "importance": "required",
+      "status": "implied",
+      "cls": "c2",
+      "sources": []
+    },
+    {
+      "name": "Code review",
+      "importance": "required",
+      "status": "implied",
+      "cls": "c3",
+      "sources": []
+    },
+    {
+      "name": "Production support",
+      "importance": "required",
+      "status": "absent",
+      "cls": "ga",
+      "sources": []
+    },
+    {
+      "name": "Bachelor of Science",
+      "importance": "required",
+      "status": "matched",
+      "cls": "c4",
+      "sources": []
+    },
+    {
+      "name": "TypeScript",
+      "importance": "required",
+      "status": "matched",
+      "cls": "c5",
+      "sources": []
+    },
+    {
+      "name": "SQL",
+      "importance": "required",
+      "status": "matched",
+      "cls": "c6",
+      "sources": []
+    },
+    {
+      "name": "Node.js",
+      "importance": "required",
+      "status": "dropped",
+      "cls": "gd",
+      "sources": ["Connected Traffic Intelligence"]
+    },
+    {
+      "name": "AI-assisted development",
+      "importance": "required",
+      "status": "absent",
+      "cls": "ga",
+      "sources": []
+    }
+  ],
+  "jd": [
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "We are looking for a friendly, capable software engineer to join our small team.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "This position is remote, in a distributed team.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Do you enjoy a good challenge?",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Try the Frame order puzzle! If you enjoy it, you are likely to enjoy working with us, and we with you.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "Who We Are",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "We are a software startup building Grist, which combines the best ideas of spreadsheets and databases to let individuals and small businesses organize their data better, and make them more productive. Grist is also used by government agencies in France and the Netherlands, and by companies such as Dotphoton, which built its quality control system for the European Space Agency on Grist. The core of Grist is open-source. Grist has AI built in, and a powerful MCP server for outside agents.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "You\u2019ll be joining the unique combination of a small team in early stages of growth, and a well-developed unconventional product with great potential and much work ahead.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "Responsibilities",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "We are looking for a friendly, capable engineer to join our small team. You will work on core areas of the product, with a chance to ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "design, architect, and build",
+          "skills": [2],
+          "cls": "ga"
+        },
+        {
+          "text": " innovative functionality.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Design and implement core product features",
+          "skills": [0],
+          "cls": "gd"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Participate in ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "envisioning and designing the product",
+          "skills": [1],
+          "cls": "ga"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Collaborate efficiently with the rest of the team",
+          "skills": [3],
+          "cls": "c0"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Write clean, ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "tested",
+          "skills": [6],
+          "cls": "c1"
+        },
+        {
+          "text": ", and ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "well-documented code",
+          "skills": [7],
+          "cls": "c2"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Review code",
+          "skills": [8],
+          "cls": "c3"
+        },
+        {
+          "text": " with care, your teammates\u2019 and your AI assistant\u2019s.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Help ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "keep Grist running in production",
+          "skills": [9],
+          "cls": "ga"
+        },
+        {
+          "text": ", and ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "take turns on support",
+          "skills": [9],
+          "cls": "ga"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "Requirements",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Strong foundation in programming",
+          "skills": [4],
+          "cls": "gd"
+        },
+        {
+          "text": " and ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "software design",
+          "skills": [5],
+          "cls": "gd"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "BS or higher in Computer Science, Mathematics, or related field",
+          "skills": [10],
+          "cls": "c4"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Passionate about technology and innovation.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Knowledge of: ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "TypeScript",
+          "skills": [11],
+          "cls": "c5"
+        },
+        {
+          "text": ", ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "SQL",
+          "skills": [12],
+          "cls": "c6"
+        },
+        {
+          "text": ", ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "Node.js",
+          "skills": [13],
+          "cls": "gd"
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Willingness to learn and adopt new technologies.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Skilled at getting work done with ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "AI ",
+          "skills": [14],
+          "cls": "ga"
+        },
+        {
+          "text": "coding",
+          "skills": [4, 14],
+          "cls": "gd"
+        },
+        {
+          "text": " assistants",
+          "skills": [14],
+          "cls": "ga"
+        },
+        {
+          "text": ", and at ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "spotting when they are wrong",
+          "skills": [14],
+          "cls": "ga"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Ability to work well with others",
+          "skills": [3],
+          "cls": "c0"
+        },
+        {
+          "text": ".",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Working hours that overlap with New York\u2019s, give or take 3 hours.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "Benefits",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Salary in the range $100k \u2013 $120k",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Comprehensive health, vision and dental insurance",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Four weeks paid vacation",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Equity",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "401k",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Remote work",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "How to Apply",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Work on the Frame order puzzle! Use whatever tools you like, AI assistants included. The puzzle explains how to send us your solution and your resume.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Optionally, just for yourself, to tell whether you\u2019d like working at Grist, try our bank puzzle too (without AI). No need to submit this one.",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    }
+  ],
+  "resume": [
+    {
+      "kind": "name",
+      "runs": [
+        {
+          "text": "Jane Doe",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "jane.doe@example.com",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "\u2014 +1(555) 010-0100",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "\u2014 linkedin.com/in/jane-doe",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "\u2014 janedoe.dev",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "EDUCATION",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "University of Michigan \u2014 Stephen M. Ross School of Business",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "Ann Arbor, MI",
+      "implied": []
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "Master of Management",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "May 2027",
+      "implied": []
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "University of Michigan \u2014 College of LSA",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "Ann Arbor, MI",
+      "implied": []
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "Bachelor of Science",
+          "skills": [10],
+          "cls": "c4"
+        },
+        {
+          "text": " in Data Science, Minor in ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "Mathematics",
+          "skills": [10],
+          "cls": "c4"
+        }
+      ],
+      "right": "May 2026",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Coursework: Web Systems, Data Structures & Algorithms, Big-Data Processing",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "EXPERIENCE",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "Peregrine Technologies \u2014 Machine Learning Intern",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "Berlin, Germany",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "May 2025 \u2013 July 2025",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Authored team-wide automated test suites and integrated them into Python CI/CD pipelines, catching bugs before code reached the on-device AI model",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": [6]
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Integrated the industry-standard IREE tool into internal workflows, delivering faster software compilation and inference for machine-learning projects",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": [3]
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Took over an existing project, documented evaluation results in Confluence, and presented a deployment recommendation to Peregrine's C-suite",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": [7]
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "PROJECTS",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "PerfAnno-VSCode \u2014 Creator and Maintainer",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "May 2024 \u2013 Present",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Engineered a cross-platform GitHub Actions CI/CD pipeline running automated tests on Ubuntu, Windows, and macOS and auto-packaging tagged releases for distribution",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Created a profiling visualization tool that surfaces software performance bottlenecks directly in source code, simplifying optimization for developers",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": [11]
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Maintained an open-source codebase with outside GitHub contributors, merging 5 pull requests adding multi-language and multi-platform support",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": [3, 8]
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "SessionMaxxing \u2014 Creator",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "September 2026 \u2013 Present",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Developed a ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "TypeScript",
+          "skills": [11],
+          "cls": "c5"
+        },
+        {
+          "text": " REST API with Fastify and a Next.js dashboard with Recharts, releasing it open source as an npm package and Docker Compose stack",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Designed a scheduler that ranked rarely used hours from past activity and started tasks only while session and weekly usage stayed on pace",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Built a queue that filled unused 5-hour Claude session windows with Claude Code tasks overnight and on weekends, leaving finished changes ready for review",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": [11]
+    },
+    {
+      "kind": "row",
+      "runs": [
+        {
+          "text": "Cafe Chronicles \u2014 Creator",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "September 2024 \u2013 Present",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Developed a full-stack ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "TypeScript",
+          "skills": [11],
+          "cls": "c5"
+        },
+        {
+          "text": " application with Next.js, React, ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "PostgreSQL",
+          "skills": [12],
+          "cls": "c6"
+        },
+        {
+          "text": ", and Prisma; self-hosted with Docker Compose and redeployed on every push through GitHub Actions and Watchtower",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "li",
+      "runs": [
+        {
+          "text": "Built a caf\u00e9 rating application that scored Ann Arbor caf\u00e9s by each member's own priorities across 11 attributes, drawing 70 members who rated 76 caf\u00e9s",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "h",
+      "runs": [
+        {
+          "text": "ADDITIONAL",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Languages: English (native), French (fluent), Bulgarian (conversational)",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Hobbies: Backpacking, Guitar, Volleyball/Soccer, RimWorld, Cooking",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    },
+    {
+      "kind": "p",
+      "runs": [
+        {
+          "text": "Tools: ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "TypeScript",
+          "skills": [11],
+          "cls": "c5"
+        },
+        {
+          "text": " (pnpm), ",
+          "skills": [],
+          "cls": null
+        },
+        {
+          "text": "PostgreSQL",
+          "skills": [12],
+          "cls": "c6"
+        },
+        {
+          "text": ", Docker, GitHub Actions, Python (PyTorch, PySpark, uv), JIRA, Confluence",
+          "skills": [],
+          "cls": null
+        }
+      ],
+      "right": "",
+      "implied": []
+    }
+  ]
+}

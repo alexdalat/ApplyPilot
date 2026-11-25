@@ -1,0 +1,241 @@
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Suspense } from "react";
+import { Loading } from "@/components/Loading";
+import { Runs } from "@/components/Runs";
+import { SkillBoard } from "@/components/SkillBoard";
+import { type BlockGroup, groupBlocks } from "@/lib/blocks";
+import { getSkillJob } from "@/lib/snapshot";
+import type { Block, GapStatus, SkillJob, SkillResult } from "@/lib/types";
+import { skillIds } from "@/lib/wires";
+import "../skill.css";
+
+const GAP_CLASS: Record<GapStatus, string> = { dropped: "gd", absent: "ga" };
+const isGap = (result: SkillResult) =>
+  result.status === "dropped" || result.status === "absent";
+
+export default function Page({ params }: PageProps<"/skills/[stem]">) {
+  return (
+    <Suspense fallback={<Loading />}>
+      <JobView params={params} />
+    </Suspense>
+  );
+}
+
+function Groups({
+  groups,
+  render,
+}: {
+  groups: BlockGroup[];
+  render: (block: Block, key: number) => React.ReactNode;
+}) {
+  return groups.map((group, i) =>
+    group.list ? (
+      // biome-ignore lint/suspicious/noArrayIndexKey: block order is fixed for a snapshot
+      <ul key={i}>{group.items.map((block, j) => render(block, j))}</ul>
+    ) : (
+      render(group.block, i)
+    ),
+  );
+}
+
+function JdBlock(block: Block, key: number) {
+  if (block.kind === "li")
+    return (
+      <li key={key}>
+        <Runs runs={block.runs} />
+      </li>
+    );
+  if (block.kind === "h")
+    return (
+      <h4 key={key}>
+        <Runs runs={block.runs} />
+      </h4>
+    );
+  return (
+    <p key={key}>
+      <Runs runs={block.runs} />
+    </p>
+  );
+}
+
+function resumeBlock(skills: SkillResult[]) {
+  return function ResumeBlock(block: Block, key: number) {
+    const body = <Runs runs={block.runs} />;
+    switch (block.kind) {
+      case "name":
+        return (
+          <h3 key={key} className="cv-name">
+            {body}
+          </h3>
+        );
+      case "h":
+        return <h4 key={key}>{body}</h4>;
+      case "row":
+        return (
+          <div key={key} className="row">
+            <span>{body}</span>
+            <span className="r">{block.right}</span>
+          </div>
+        );
+      case "li":
+        return block.implied.length > 0 ? (
+          <li key={key} className="implied" data-s={skillIds(block.implied)}>
+            <span className="dots">
+              {block.implied.map((i) => (
+                <i key={i} className={skills[i].cls} />
+              ))}
+            </span>
+            {body}
+          </li>
+        ) : (
+          <li key={key}>{body}</li>
+        );
+      default:
+        return <p key={key}>{body}</p>;
+    }
+  };
+}
+
+function Importance({ level }: { level: string }) {
+  return <span className={`imp ${level}`}>{level}</span>;
+}
+
+function GapList({ job, status }: { job: SkillJob; status: GapStatus }) {
+  return (
+    <ul>
+      {job.skills.map((result, i) =>
+        result.status === status ? (
+          <li
+            key={result.name}
+            className={`gap ${GAP_CLASS[status]}`}
+            data-s={`s${i}`}
+          >
+            <div className="gap-top">
+              <span className="gap-name">{result.name}</span>
+              <Importance level={result.importance} />
+            </div>
+            {result.sources.length > 0 && (
+              <div className="src">{result.sources.join(" · ")}</div>
+            )}
+          </li>
+        ) : null,
+      )}
+    </ul>
+  );
+}
+
+function Kpi({
+  value,
+  label,
+  cls,
+}: {
+  value: number;
+  label: string;
+  cls: string;
+}) {
+  return (
+    <div className={`kpi ${cls}`}>
+      <b>{value}</b>
+      <span>{label}</span>
+    </div>
+  );
+}
+
+async function JobView({
+  params,
+}: Pick<PageProps<"/skills/[stem]">, "params">) {
+  const { stem } = await params;
+  const job = await getSkillJob(stem);
+  if (!job) notFound();
+
+  return (
+    <SkillBoard>
+      <header className="top">
+        <Link className="back" href="/skills">
+          ← Jobs
+        </Link>
+        <div className="ttl">
+          <h1>{job.title}</h1>
+          <div className="meta">
+            <span>{job.company}</span>
+            <span>Fit {job.score ?? "–"}</span>
+            <span>{job.state}</span>
+            <a href={job.url} target="_blank" rel="noopener">
+              Posting ↗
+            </a>
+          </div>
+        </div>
+        <div className="kpis">
+          <svg
+            className="match-ring"
+            viewBox="0 0 36 36"
+            role="img"
+            aria-label={`${job.matchPercent}% matched`}
+          >
+            <circle className="track" cx="18" cy="18" r="15.9" />
+            <circle
+              className="fill"
+              cx="18"
+              cy="18"
+              r="15.9"
+              pathLength={100}
+              strokeDasharray={`${job.matchPercent} 100`}
+            />
+            <text x="18" y="20.5">
+              {job.matchPercent}%
+            </text>
+          </svg>
+          <Kpi value={job.counts.matched} label="Matched" cls="k-m" />
+          <Kpi value={job.counts.implied} label="Implied" cls="k-i" />
+          <Kpi value={job.counts.dropped} label="Dropped" cls="k-d" />
+          <Kpi value={job.counts.absent} label="Missing" cls="k-a" />
+        </div>
+      </header>
+      <nav className="legend">
+        {job.skills.map((result, i) =>
+          isGap(result) ? null : (
+            <button
+              type="button"
+              key={result.name}
+              className={`chip ${result.cls}${result.status === "implied" ? " implied" : ""}`}
+              data-s={`s${i}`}
+            >
+              <span className="sw" />
+              {result.name}
+              <Importance level={result.importance} />
+            </button>
+          ),
+        )}
+      </nav>
+      <main className="board">
+        <section className="pane jd" id="jd">
+          <h2>Job description</h2>
+          <Groups groups={groupBlocks(job.jd)} render={JdBlock} />
+        </section>
+        <div className="gutter" />
+        <section className="pane cv" id="resume">
+          <h2>Tailored resume</h2>
+          <div className="paper">
+            <Groups
+              groups={groupBlocks(job.resume)}
+              render={resumeBlock(job.skills)}
+            />
+          </div>
+        </section>
+        <aside className="pane gaps">
+          <h2>Gaps</h2>
+          <h3 className="gd-h">
+            Dropped by tailoring <b>{job.counts.dropped}</b>
+          </h3>
+          <GapList job={job} status="dropped" />
+          <h3 className="ga-h">
+            Not in background <b>{job.counts.absent}</b>
+          </h3>
+          <GapList job={job} status="absent" />
+        </aside>
+        <svg className="wires" aria-hidden="true" />
+      </main>
+    </SkillBoard>
+  );
+}
