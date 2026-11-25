@@ -67,8 +67,9 @@ def _build_profile_summary(profile: dict) -> str:
         lines.append(f"Website: {personal['website_url']}")
 
     # Work authorization
-    lines.append(f"Work Auth: {work_auth.get('legally_authorized_to_work', 'See profile')}")
-    lines.append(f"Sponsorship Needed: {work_auth.get('require_sponsorship', 'See profile')}")
+    lines.append(f"US Work Auth: {_yes_no(work_auth['legally_authorized'])}")
+    lines.append(f"US Sponsorship Needed: {_yes_no(work_auth['needs_sponsorship'])}")
+    lines.append(f"Citizenships: {', '.join(work_auth['citizenships'])}")
     if work_auth.get("work_permit_type"):
         lines.append(f"Work Permit: {work_auth['work_permit_type']}")
 
@@ -151,9 +152,14 @@ def _build_profile_summary(profile: dict) -> str:
     return "\n".join(lines)
 
 
+def _yes_no(flag: bool) -> str:
+    return "Yes" if flag else "No"
+
+
 def _build_location_check(profile: dict) -> str:
     """Build the location eligibility check section of the prompt."""
     city = profile["personal"]["city"]
+    citizenships = ", ".join(profile["work_authorization"]["citizenships"])
     return f"""== LOCATION CHECK (do this FIRST before any form) ==
 The candidate lives in {city} and will relocate anywhere in the US, Canada, or Europe (including the UK).
 Read the job page. Determine the work arrangement. Then decide:
@@ -162,7 +168,9 @@ Read the job page. Determine the work arrangement. Then decide:
 - Located in, or remote restricted to, any other region (Asia, Latin America, Middle East, Africa, Oceania) -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location
 - Job requires fluency in a language the candidate doesn't speak (see Languages in profile) -> NOT ELIGIBLE. Output RESULT:FAILED:not_eligible_location
 - Cannot determine location -> Continue applying.
-The profile's work authorization covers the US only. For a job in Canada or Europe, answer truthfully that the candidate is not currently authorized to work in that country and will need visa sponsorship.
+Work authorization outside the US follows citizenship. The candidate's citizenships: {citizenships}.
+Citizenship of an EU member state authorizes work in every EU/EEA country and Switzerland with no sponsorship.
+For a job in a country none of those citizenships covers (e.g. the UK or Canada for a US + EU citizen), answer truthfully that the candidate is not currently authorized to work there and will need visa sponsorship.
 Do NOT fill out forms for jobs that are clearly onsite in a non-acceptable location. Check EARLY, save time."""
 
 
@@ -221,7 +229,7 @@ def _build_screening_section(profile: dict) -> str:
     return f"""== SCREENING QUESTIONS (be strategic) ==
 Hard facts -> answer truthfully from the profile. No guessing. This includes:
   - Location/relocation: lives in {city}, {relocation}
-  - Work authorization: {work_auth.get('legally_authorized_to_work', 'see profile')}
+  - US work authorization: {_yes_no(work_auth['legally_authorized'])}
   - Citizenship, clearance, licenses, certifications: answer from profile only
   - Criminal/background: answer from profile only
   - Languages: ONLY claim proficiency in languages listed in the APPLICANT PROFILE above. If asked about ANY other language (German, Mandarin, Japanese, etc.), answer NO / Not proficient. Never fabricate language skills.
@@ -244,12 +252,11 @@ def _build_hard_rules(profile: dict) -> str:
     display_name = f"{preferred_name} {preferred_last}".strip() if preferred_last else preferred_name
 
     # Build work auth rule dynamically
-    sponsorship = work_auth.get("require_sponsorship", "")
-    permit_type = work_auth.get("work_permit_type", "")
-
-    work_auth_rule = "Work auth: Answer truthfully from profile."
-    if permit_type:
-        work_auth_rule = f"Work auth: {permit_type}. Sponsorship needed: {sponsorship}."
+    work_auth_rule = (
+        f"US work auth: {_yes_no(work_auth['legally_authorized'])}. "
+        f"US sponsorship needed: {_yes_no(work_auth['needs_sponsorship'])}. "
+        "Outside the US, follow the LOCATION CHECK citizenship rules."
+    )
 
     name_rule = f'Name: Legal name = {full_name}.'
     if preferred_name and preferred_name != full_name.split()[0]:

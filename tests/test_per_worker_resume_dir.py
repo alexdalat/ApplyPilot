@@ -31,8 +31,9 @@ _MINIMAL_PROFILE = {
         "postal_code": "98101",
     },
     "work_authorization": {
-        "legally_authorized_to_work": "Yes",
-        "require_sponsorship": "No",
+        "legally_authorized": True,
+        "needs_sponsorship": False,
+        "citizenships": ["United States"],
     },
     "availability": {"earliest_start_date": "Immediately"},
     "compensation": {"salary_expectation": "150000", "salary_currency": "USD"},

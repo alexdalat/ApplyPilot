@@ -105,6 +105,9 @@ def _setup_profile() -> dict:
     profile["work_authorization"] = {
         "legally_authorized": Confirm.ask("Are you legally authorized to work in your target country?"),
         "needs_sponsorship": Confirm.ask("Will you now or in the future need sponsorship?"),
+        "citizenships": [
+            c.strip() for c in Prompt.ask("Citizenships (comma-separated)", default="United States").split(",") if c.strip()
+        ],
     }
 
     # -- Compensation --
