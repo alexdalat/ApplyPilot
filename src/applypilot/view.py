@@ -69,6 +69,17 @@ _BLOCKED_CATEGORIES = {
     "blocked_auth", "blocked_technical",
 }
 
+DEFAULT_MIN_SCORE = 0
+
+# Stages past scoring are always rendered regardless of --min-score: they are
+# either actionable now or a record of an attempt, and dropping them would make
+# the Applied/Tracking tabs silently empty.
+_ALWAYS_RENDER_STAGES = {
+    "needs_human", "applied", "tailored", "cover_ready",
+    "blocked_auth", "blocked_technical", "apply_failed", "apply_retry",
+    "tailor_failed", "manual_only",
+} | {s for s in STAGE_META if s.startswith("track_")}
+
 # Apply error human-readable descriptions
 _APPLY_ERROR_LABELS = {
     "expired": "Job posting expired",
@@ -399,11 +410,13 @@ def _build_tracking_html(row) -> str:
     return '<div class="tracking-info">' + "".join(parts) + "</div>"
 
 
-def generate_dashboard(output_path: str | None = None) -> str:
+def generate_dashboard(output_path: str | None = None, min_score: int = DEFAULT_MIN_SCORE) -> str:
     """Generate an HTML dashboard of all jobs with pipeline awareness.
 
     Args:
         output_path: Where to write the HTML file. Defaults to ~/.applypilot/dashboard.html.
+        min_score: Drop job cards below this fit_score (and unscored ones) from the
+            HTML entirely. 0 renders every job.
 
     Returns:
         Absolute path to the generated HTML file.
@@ -431,12 +444,19 @@ def generate_dashboard(output_path: str | None = None) -> str:
         ORDER BY fit_score DESC NULLS LAST, discovered_at DESC
     """).fetchall()
 
-    # Classify each job
+    # Classify each job. Cards below min_score are dropped here rather than
+    # hidden with CSS — at five figures of backlog the DOM itself is what locks
+    # the browser up, so a hidden card costs as much as a visible one.
     tab_counts = {"active": 0, "archive": 0, "applied": 0, "tracking": 0}
     stage_counts: dict[str, int] = {}
     classified: list[tuple] = []
+    omitted = 0
     for row in jobs:
         stage, tab = _classify_job(row)
+        score = row["fit_score"]
+        if min_score > 0 and stage not in _ALWAYS_RENDER_STAGES and (score is None or score < min_score):
+            omitted += 1
+            continue
         classified.append((row, stage, tab))
         tab_counts[tab] = tab_counts.get(tab, 0) + 1
         stage_counts[stage] = stage_counts.get(stage, 0) + 1
@@ -587,6 +607,8 @@ def generate_dashboard(output_path: str | None = None) -> str:
         funnel_html=funnel_html,
         stage_btns_html=stage_btns_html,
         job_cards=job_cards,
+        min_score=min_score,
+        omitted=omitted,
     )
 
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -614,8 +636,16 @@ def _build_html(
     funnel_html: str,
     stage_btns_html: str,
     job_cards: str,
+    min_score: int,
+    omitted: int,
 ) -> str:
     total = stats["total"]
+    omitted_note = (
+        f'<div class="omitted-note">{omitted:,} jobs scoring below {min_score} (or not yet scored) '
+        f'are not in this page. Run <code>applypilot dashboard --min-score 0</code> to include them.</div>'
+        if omitted
+        else ""
+    )
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -667,6 +697,8 @@ def _build_html(
   /* Job grid */
   .job-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1rem; }}
   .job-count {{ color: #94a3b8; font-size: 0.85rem; margin-bottom: 1rem; }}
+  .omitted-note {{ background: #1e293b; border-left: 3px solid #f59e0b; color: #94a3b8; font-size: 0.85rem; padding: 0.6rem 0.9rem; border-radius: 6px; margin-bottom: 0.75rem; }}
+  .omitted-note code {{ color: #e2e8f0; background: #0f172a; padding: 0.1rem 0.35rem; border-radius: 4px; }}
 
   .job-card {{ background: #1e293b; border-radius: 10px; padding: 1rem; border-left: 3px solid #334155; transition: all 0.15s; }}
   .job-card:hover {{ transform: translateY(-2px); box-shadow: 0 4px 12px #00000044; }}
@@ -784,6 +816,7 @@ def _build_html(
   <input type="text" class="search-input" placeholder="Filter by title, site, location..." oninput="filterText(this.value)">
 </div>
 
+{omitted_note}
 <div id="job-count" class="job-count"></div>
 <div class="job-grid" id="job-grid">
 {job_cards}
@@ -880,8 +913,8 @@ applyFilters();
 </html>"""
 
 
-def open_dashboard(output_path: str | None = None) -> None:
+def open_dashboard(output_path: str | None = None, min_score: int = DEFAULT_MIN_SCORE) -> None:
     """Generate the dashboard and open it in the default browser."""
-    path = generate_dashboard(output_path)
+    path = generate_dashboard(output_path, min_score=min_score)
     console.print("[dim]Opening in browser...[/dim]")
     webbrowser.open(f"file:///{path}")
