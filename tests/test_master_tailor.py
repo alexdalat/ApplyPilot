@@ -58,8 +58,18 @@ def entry_json(master, entry_id, indices, relevance=8, rewrite=None):
     }
 
 
-def reply(*entries, coursework=(), tools=("Python (PyTorch, PySpark, uv)", "Docker")):
-    return {"entries": list(entries), "coursework": list(coursework), "tools": list(tools)}
+def reply(*entries, coursework=(), tools=("Python (PyTorch, PySpark, uv)", "Docker"), fill=(), coursework_if_room=()):
+    return {
+        "entries": list(entries),
+        "coursework": list(coursework),
+        "tools": list(tools),
+        "fill": list(fill),
+        "coursework_if_room": list(coursework_if_room),
+    }
+
+
+def fill_item(master, entry_id, index, text=None):
+    return {"id": entry_id, "index": index, "text": text or master.entry(entry_id).bullets[index].text}
 
 
 def test_selection_json_maps_to_a_selection_in_master_section_order(master):
@@ -112,7 +122,7 @@ def test_rewording_that_drops_bold_metrics_is_rejected(master):
     source = master.entry("peregrine-technologies").bullets[0].text
     data = reply(entry_json(master, "peregrine-technologies", [0], rewrite={0: source.replace("**", "")}))
 
-    with pytest.raises(SelectionError, match="keep the bold"):
+    with pytest.raises(SelectionError, match="keep them bold"):
         parse_draft(master, data)
 
 
@@ -277,3 +287,80 @@ def test_tailoring_one_job_writes_tex_pdf_txt_and_report(master, tmp_path, monke
     from pypdf import PdfReader
 
     assert PdfReader(txt.with_suffix(".pdf")).metadata["/Author"] == "Jane Doe"
+
+
+def bullet_count(outcome):
+    return sum(len(e.bullets) for e in outcome.draft.entries)
+
+
+@needs_tex
+def test_fill_pass_adds_a_ranked_bullet_and_a_new_entry_while_staying_on_one_page(master, tmp_path):
+    llm = FakeLLM(
+        reply(
+            entry_json(master, "peregrine-technologies", [0, 1]),
+            entry_json(master, "path-tracer", [0, 1]),
+            fill=[
+                fill_item(master, "peregrine-technologies", 2),
+                fill_item(master, "ios-virtual-location", 0),
+                fill_item(master, "ios-virtual-location", 1),
+            ],
+        )
+    )
+
+    outcome = tailor_to_master(master, JOB, "Acme Robotics", llm, tmp_path, "job")
+
+    assert outcome.status == STATUS_APPROVED
+    assert outcome.layout.pages == 1
+    assert line_counts_in_range(outcome)
+    assert [
+        b.index for b in next(e for e in outcome.draft.entries if e.entry_id == "peregrine-technologies").bullets
+    ] == [0, 1, 2]
+    assert "ios-virtual-location" in outcome.layout.entry_lines
+    assert len(llm.prompts) == 1
+
+
+@needs_tex
+def test_fill_pass_stops_adding_once_the_page_is_full(master, tmp_path):
+    every_bullet = [
+        fill_item(master, entry.id, i)
+        for section in master.sections
+        for entry in section.entries
+        for i in range(len(entry.bullets))
+    ]
+    base = [entry_json(master, "peregrine-technologies", [0, 1]), entry_json(master, "path-tracer", [0, 1])]
+    chosen = {("peregrine-technologies", 0), ("peregrine-technologies", 1), ("path-tracer", 0), ("path-tracer", 1)}
+    fill = [f for f in every_bullet if (f["id"], f["index"]) not in chosen]
+    llm = FakeLLM(reply(*base, fill=fill))
+
+    outcome = tailor_to_master(master, JOB, "Acme Robotics", llm, tmp_path, "job")
+
+    assert outcome.status == STATUS_APPROVED
+    assert outcome.layout.pages == 1
+    assert line_counts_in_range(outcome)
+    assert 4 < bullet_count(outcome) < len(every_bullet)
+    assert outcome.added
+
+
+@needs_tex
+def test_fill_pass_shows_coursework_when_it_fits(master, tmp_path):
+    llm = FakeLLM(reply(entry_json(master, "peregrine-technologies", [0, 1]), coursework_if_room=["Machine Learning"]))
+
+    outcome = tailor_to_master(master, JOB, "Acme Robotics", llm, tmp_path, "job")
+
+    assert outcome.draft.coursework == ["Machine Learning"]
+    assert "coursework" in outcome.added
+
+
+def test_fill_candidate_with_an_invented_number_is_dropped_and_noted(master):
+    bad = fill_item(master, "peregrine-technologies", 0, "Raised accuracy **99\\%**")
+    draft = parse_draft(master, reply(entry_json(master, "path-tracer", [0]), fill=[bad]))
+
+    assert draft.fill == []
+    assert "peregrine-technologies[0] dropped" in draft.fill_notes[0]
+
+
+def test_bold_on_a_span_without_numbers_may_be_dropped(master):
+    source = master.entry("autonomous-vehicles-club-msu").bullets[3].text
+    assert "**reinforcement learning**" in source
+    reworded = source.replace("**", "")
+    parse_draft(master, reply(entry_json(master, "autonomous-vehicles-club-msu", [3], rewrite={3: reworded})))

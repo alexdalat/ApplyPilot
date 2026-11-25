@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import json
 import logging
 import math
@@ -29,7 +30,8 @@ STATUS_FAILED_FIT = "failed_fit"
 
 MAX_LLM_CALLS = 6
 MAX_FIT_ROUNDS = 12
-LLM_MAX_TOKENS = 8192
+MAX_FILL_RENDERS = 12
+LLM_MAX_TOKENS = 16384
 LLM_TEMPERATURE = 0.3
 JOB_DESCRIPTION_CHARS = 6000
 LINE_CHARS_ESTIMATE = 100
@@ -37,11 +39,13 @@ MIN_RELEVANCE = 1
 MAX_RELEVANCE = 10
 
 _PICK_ONE_RE = re.compile(r"pick no more than one", re.IGNORECASE)
+_BOLD_SPAN_RE = re.compile(r"\*\*(.+?)\*\*")
 _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3})")
 _TERM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+#]*")
 _PLAIN_CAPITALIZED_RE = re.compile(r"^[A-Z][a-z]+$")
 _SENTENCE_END = ".!?:;"
+EXPERIENCE_TITLE = "EXPERIENCE"
 
 
 class SelectionError(ValueError):
@@ -62,12 +66,25 @@ class DraftEntry:
 
 
 @dataclass
+class FillBullet:
+    entry_id: str
+    index: int
+    text: str
+
+
+@dataclass
 class Draft:
-    """LLM-chosen content. Entries and bullets are ordered; the last bullet is the least relevant."""
+    """LLM-chosen content. Entries and bullets are ordered; the last bullet is the least relevant.
+
+    `fill` and `fill_coursework` are extras ranked best first, added only while the page has room.
+    """
 
     entries: list[DraftEntry]
     coursework: list[str]
     tools: list[str]
+    fill: list[FillBullet] = field(default_factory=list)
+    fill_coursework: list[str] = field(default_factory=list)
+    fill_notes: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -80,6 +97,7 @@ class TailorOutcome:
     llm_calls: int
     rounds: int
     issues: list[str] = field(default_factory=list)
+    added: list[str] = field(default_factory=list)
 
 
 def extract_json(raw: str) -> dict:
@@ -106,6 +124,10 @@ def extract_json(raw: str) -> dict:
 
 def _numbers(text: str) -> set[str]:
     return set(_NUMBER_RE.findall(_THOUSANDS_RE.sub("", text)))
+
+
+def _bold_numbers(text: str) -> set[str]:
+    return {n for span in _BOLD_SPAN_RE.findall(text) for n in _numbers(span)}
 
 
 def _vocabulary(master: Master) -> set[str]:
@@ -142,8 +164,9 @@ def _check_rewording(source: Bullet, text: str, vocabulary: set[str]) -> list[st
     invented = _numbers(text) - _numbers(source.text)
     if invented:
         problems.append(f"numbers {sorted(invented)} are not in the source bullet")
-    if "**" in source.text and "**" not in text:
-        problems.append("source bullet has **bold** metrics; keep the bold")
+    unbolded = (_bold_numbers(source.text) & _numbers(text)) - _bold_numbers(text)
+    if unbolded:
+        problems.append(f"metrics {sorted(unbolded)} are **bold** in the source bullet; keep them bold")
     unbacked = _unbacked_terms(text, vocabulary)
     if unbacked:
         problems.append(f"terms {unbacked} appear nowhere in the master")
@@ -205,7 +228,30 @@ def parse_draft(master: Master, data: dict) -> Draft:
         problems.append("no entries selected")
     if problems:
         raise SelectionError("\n".join(problems))
-    return Draft(entries, list(coursework), list(tools))
+    fill, fill_notes = _parse_fill(master, data, vocabulary)
+    fill_coursework = [c for c in data.get("coursework_if_room", []) if c in master.coursework]
+    return Draft(entries, list(coursework), list(tools), fill, fill_coursework, fill_notes)
+
+
+def _parse_fill(master: Master, data: dict, vocabulary: set[str]) -> tuple[list[FillBullet], list[str]]:
+    """Optional extras: a bad candidate is dropped and noted rather than failing the whole selection."""
+    fill: list[FillBullet] = []
+    notes: list[str] = []
+    seen: set[tuple[str, int]] = set()
+    for raw in data.get("fill", []):
+        entry_id, index, text = raw.get("id"), raw.get("index"), raw.get("text")
+        try:
+            source = master.entry(entry_id).bullets[index]
+        except (KeyError, IndexError, TypeError):
+            notes.append(f"fill candidate dropped, no such bullet: {raw!r}")
+            continue
+        problems = _check_rewording(source, text, vocabulary) if isinstance(text, str) else ["text is not a string"]
+        if problems or (entry_id, index) in seen:
+            notes.append(f"fill candidate {entry_id}[{index}] dropped: {'; '.join(problems) or 'listed twice'}")
+            continue
+        seen.add((entry_id, index))
+        fill.append(FillBullet(entry_id, index, text))
+    return fill, notes
 
 
 def to_selection(master: Master, draft: Draft) -> Selection:
@@ -253,8 +299,12 @@ Rules:
 - Each included entry must render to {MIN_ENTRY_LINES} to {MAX_ENTRY_LINES} lines of bullet text (about {LINE_CHARS_ESTIMATE} characters per line) and the whole resume must fit on ONE page. Drop low-relevance entries to make room rather than cramming.
 - Never edit entry names, dates, or headings; refer to entries by id.
 
+Fill the page. Code adds extras after your main selection, in your order, keeping each only if the page still fits:
+- fill: EVERY master bullet you did not select (including bullets of entries you left out), reworded under the same rules, ranked most worth adding first. Bullets of an entry you left out are added together once the entry is tried.
+- coursework_if_room: courses worth showing if space remains (may be []).
+
 Return ONLY JSON, no fences, no commentary:
-{{"entries":[{{"id":"entry-id","relevance":8,"bullets":[{{"index":0,"text":"reworded bullet"}}]}}],"coursework":["course"],"tools":["tool"]}}"""
+{{"entries":[{{"id":"entry-id","relevance":8,"bullets":[{{"index":0,"text":"reworded bullet"}}]}}],"coursework":["course"],"tools":["tool"],"fill":[{{"id":"entry-id","index":2,"text":"reworded bullet"}}],"coursework_if_room":["course"]}}"""
 
 
 def _master_listing(master: Master) -> str:
@@ -398,8 +448,103 @@ def _fit_feedback(master: Master, draft: Draft, layout: Layout, found: list[Viol
     return [f"measured layout: {layout.pages} page(s); lines per entry: {summary}", *messages]
 
 
+def _render(master: Master, draft: Draft, work_dir: Path, stem: str) -> tuple[Path, Layout, list[Violation]]:
+    selection = to_selection(master, draft)
+    pdf = compile_resume(render_resume(master, selection), work_dir, stem)
+    layout = measure(pdf, selection)
+    return pdf, layout, violations(layout)
+
+
+def _section_title(master: Master, entry_id: str) -> str:
+    return next(section.title for section in master.sections if any(e.id == entry_id for e in section.entries))
+
+
+def _insert_entry(master: Master, draft: Draft, entry: DraftEntry) -> None:
+    """EXPERIENCE stays in master (chronological) order; other sections take new entries last."""
+    if _section_title(master, entry.entry_id) != EXPERIENCE_TITLE:
+        draft.entries.append(entry)
+        return
+    order = {e.id: i for section in master.sections for i, e in enumerate(section.entries)}
+    position = next(
+        (
+            i
+            for i, other in enumerate(draft.entries)
+            if _section_title(master, other.entry_id) == EXPERIENCE_TITLE
+            and order[other.entry_id] > order[entry.entry_id]
+        ),
+        len(draft.entries),
+    )
+    draft.entries.insert(position, entry)
+
+
+def _conflicts_with_pick_one(master: Master, entry: DraftEntry, index: int) -> bool:
+    bullets = master.entry(entry.entry_id).bullets
+    if not _PICK_ONE_RE.search(bullets[index].note or ""):
+        return False
+    return any(_PICK_ONE_RE.search(bullets[b.index].note or "") for b in entry.bullets)
+
+
+def _fill_page(
+    master: Master, draft: Draft, pdf: Path, layout: Layout, work_dir: Path, stem: str
+) -> tuple[Draft, Path, Layout, list[str]]:
+    """Greedily add ranked extras, keeping each only if a re-render has zero violations."""
+    added: list[str] = []
+    renders = 0
+
+    def keep_if_clean(candidate: Draft, label: str) -> tuple[Path, Layout] | None:
+        nonlocal renders
+        if renders >= MAX_FILL_RENDERS:
+            return None
+        renders += 1
+        candidate_pdf, candidate_layout, found = _render(master, candidate, work_dir, f"{stem}_f{renders}")
+        if found:
+            return None
+        added.append(label)
+        return candidate_pdf, candidate_layout
+
+    tried_new: set[str] = set()
+    for item in list(draft.fill):
+        entry = next((e for e in draft.entries if e.entry_id == item.entry_id), None)
+        candidate = copy.deepcopy(draft)
+        if entry is not None:
+            if (
+                any(b.index == item.index for b in entry.bullets)
+                or layout.entry_lines[entry.entry_id] >= MAX_ENTRY_LINES
+                or _conflicts_with_pick_one(master, entry, item.index)
+            ):
+                continue
+            next(e for e in candidate.entries if e.entry_id == item.entry_id).bullets.append(
+                DraftBullet(item.index, item.text)
+            )
+            label = f"{item.entry_id}[{item.index}]"
+        else:
+            if item.entry_id in tried_new:
+                continue
+            tried_new.add(item.entry_id)
+            fresh = DraftEntry(item.entry_id, MIN_RELEVANCE, [])
+            for extra in (f for f in draft.fill if f.entry_id == item.entry_id):
+                if _conflicts_with_pick_one(master, fresh, extra.index):
+                    continue
+                fresh.bullets.append(DraftBullet(extra.index, extra.text))
+                if sum(_estimated_lines(b.text) for b in fresh.bullets) >= MIN_ENTRY_LINES:
+                    break
+            _insert_entry(master, candidate, fresh)
+            label = f"{item.entry_id} (new, {len(fresh.bullets)} bullets)"
+        kept = keep_if_clean(candidate, label)
+        if kept:
+            draft, (pdf, layout) = candidate, kept
+
+    if not draft.coursework and draft.fill_coursework:
+        candidate = copy.deepcopy(draft)
+        candidate.coursework = list(draft.fill_coursework)
+        kept = keep_if_clean(candidate, "coursework")
+        if kept:
+            draft, (pdf, layout) = candidate, kept
+    return draft, pdf, layout, added
+
+
 def tailor_to_master(master: Master, job: dict, company: str, client, work_dir: Path, stem: str) -> TailorOutcome:
-    """Select, render, compile, and measure until the resume is one page with every entry in range, or give up."""
+    """Select, fit to one page with every entry in range, then fill leftover space; or fail with failed_fit."""
     job_text = _job_text(job, company)
     current: Draft | None = None
     feedback: list[str] = []
@@ -407,9 +552,13 @@ def tailor_to_master(master: Master, job: dict, company: str, client, work_dir: 
     llm_calls = rounds = 0
 
     def outcome(
-        status: str, tex: Path | None = None, pdf: Path | None = None, layout: Layout | None = None
+        status: str,
+        pdf: Path | None = None,
+        layout: Layout | None = None,
+        added: list[str] | None = None,
     ) -> TailorOutcome:
-        return TailorOutcome(status, current, tex, pdf, layout, llm_calls, rounds, issues)
+        tex = pdf.with_suffix(".tex") if pdf else None
+        return TailorOutcome(status, current, tex, pdf, layout, llm_calls, rounds, issues, added or [])
 
     while True:
         if current is None or feedback:
@@ -419,6 +568,7 @@ def tailor_to_master(master: Master, job: dict, company: str, client, work_dir: 
             try:
                 current = _propose(client, master, job_text, current, feedback)
                 feedback = []
+                issues += current.fill_notes
             except (SelectionError, ValueError) as error:
                 feedback = str(error).splitlines()
                 issues.append(f"call {llm_calls}: {error}")
@@ -427,12 +577,9 @@ def tailor_to_master(master: Master, job: dict, company: str, client, work_dir: 
         if rounds >= MAX_FIT_ROUNDS:
             return outcome(STATUS_FAILED_FIT)
         rounds += 1
-        selection = to_selection(master, current)
-        round_stem = f"{stem}_r{rounds}"
-        pdf = compile_resume(render_resume(master, selection), work_dir, round_stem)
-        layout = measure(pdf, selection)
-        found = violations(layout)
+        pdf, layout, found = _render(master, current, work_dir, f"{stem}_r{rounds}")
         if not found:
-            return outcome(STATUS_APPROVED, work_dir / f"{round_stem}.tex", pdf, layout)
+            current, pdf, layout, added = _fill_page(master, current, pdf, layout, work_dir, stem)
+            return outcome(STATUS_APPROVED, pdf, layout, added)
         issues.append(f"round {rounds}: " + "; ".join(f"{v.entry_id or 'page'}: {v.message}" for v in found))
         feedback = _fit_feedback(master, current, layout, found)

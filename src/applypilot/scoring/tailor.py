@@ -192,6 +192,7 @@ def _report(outcome: TailorOutcome) -> dict:
             {"id": e.entry_id, "relevance": e.relevance, "bullets": [b.index for b in e.bullets]}
             for e in (outcome.draft.entries if outcome.draft else [])
         ],
+        "added_by_fill": outcome.added,
         "issues": outcome.issues,
     }
 
