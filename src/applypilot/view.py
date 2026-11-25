@@ -749,7 +749,7 @@ def _build_html(
 <body>
 
 <h1>ApplyPilot Dashboard</h1>
-<p class="subtitle">{total:,} jobs &middot; {scored_total} scored &middot; {high_fit} strong matches (7+)</p>
+<p class="subtitle">{total:,} jobs &middot; {scored_total} scored &middot; {high_fit} strong matches (7+) &middot; <a href="skill_match/index.html" style="color:#60a5fa">Skill match</a></p>
 
 <div class="summary">
   <div class="stat-card"><div class="stat-num" style="color:#e2e8f0">{total:,}</div><div class="stat-label">Total Jobs</div></div>

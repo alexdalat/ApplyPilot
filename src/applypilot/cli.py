@@ -659,9 +659,20 @@ def track(
 
 
 @app.command()
-def dashboard() -> None:
+def dashboard(
+    skills: bool = typer.Option(
+        False, "--skills",
+        help="Open the skill-match view for tailored jobs (extracts JD skills once per job with the fast LLM tier).",
+    ),
+) -> None:
     """Generate and open the HTML dashboard in your browser."""
     _bootstrap()
+
+    if skills:
+        from applypilot.skill_dashboard import open_skill_dashboard
+
+        open_skill_dashboard()
+        return
 
     from applypilot.view import open_dashboard
 

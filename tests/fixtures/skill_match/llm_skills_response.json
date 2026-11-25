@@ -1,0 +1,175 @@
+{
+  "skills": [
+    {
+      "name": "Feature development",
+      "importance": "required",
+      "jd_phrases": [
+        "Design and implement core product features"
+      ],
+      "aliases": [
+        "Feature implementation",
+        "Product development"
+      ]
+    },
+    {
+      "name": "Product design",
+      "importance": "required",
+      "jd_phrases": [
+        "envisioning and designing the product"
+      ],
+      "aliases": [
+        "Product planning",
+        "Product strategy"
+      ]
+    },
+    {
+      "name": "Software architecture",
+      "importance": "required",
+      "jd_phrases": [
+        "design, architect, and build"
+      ],
+      "aliases": [
+        "System architecture",
+        "Application architecture"
+      ]
+    },
+    {
+      "name": "Collaboration",
+      "importance": "required",
+      "jd_phrases": [
+        "Collaborate efficiently with the rest of the team",
+        "Ability to work well with others"
+      ],
+      "aliases": [
+        "Cross-functional collaboration",
+        "Interpersonal collaboration"
+      ]
+    },
+    {
+      "name": "Programming",
+      "importance": "required",
+      "jd_phrases": [
+        "Strong foundation in programming"
+      ],
+      "aliases": [
+        "Coding",
+        "Software development"
+      ]
+    },
+    {
+      "name": "Software design",
+      "importance": "required",
+      "jd_phrases": [
+        "software design"
+      ],
+      "aliases": [
+        "System design",
+        "Object-oriented design"
+      ]
+    },
+    {
+      "name": "Software testing",
+      "importance": "required",
+      "jd_phrases": [
+        "tested"
+      ],
+      "aliases": [
+        "Automated testing",
+        "Unit testing",
+        "Integration testing"
+      ]
+    },
+    {
+      "name": "Technical documentation",
+      "importance": "required",
+      "jd_phrases": [
+        "well-documented code"
+      ],
+      "aliases": [
+        "Code documentation",
+        "API documentation"
+      ]
+    },
+    {
+      "name": "Code review",
+      "importance": "required",
+      "jd_phrases": [
+        "Review code"
+      ],
+      "aliases": [
+        "Peer review",
+        "Pull request review"
+      ]
+    },
+    {
+      "name": "Production support",
+      "importance": "required",
+      "jd_phrases": [
+        "keep Grist running in production",
+        "take turns on support"
+      ],
+      "aliases": [
+        "Production operations",
+        "Incident response",
+        "Technical support"
+      ]
+    },
+    {
+      "name": "Bachelor of Science",
+      "importance": "required",
+      "jd_phrases": [
+        "BS or higher in Computer Science, Mathematics, or related field"
+      ],
+      "aliases": [
+        "Computer Science",
+        "Mathematics",
+        "Related field"
+      ]
+    },
+    {
+      "name": "TypeScript",
+      "importance": "required",
+      "jd_phrases": [
+        "TypeScript"
+      ],
+      "aliases": [
+        "TS"
+      ]
+    },
+    {
+      "name": "SQL",
+      "importance": "required",
+      "jd_phrases": [
+        "SQL"
+      ],
+      "aliases": [
+        "PostgreSQL",
+        "MySQL",
+        "SQLite"
+      ]
+    },
+    {
+      "name": "Node.js",
+      "importance": "required",
+      "jd_phrases": [
+        "Node.js"
+      ],
+      "aliases": [
+        "Node"
+      ]
+    },
+    {
+      "name": "AI-assisted development",
+      "importance": "required",
+      "jd_phrases": [
+        "AI coding assistants",
+        "spotting when they are wrong"
+      ],
+      "aliases": [
+        "AI pair programming",
+        "GitHub Copilot",
+        "Cursor"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,41 @@
+Title: Software Engineer
+Company: unknown
+Source: Wellfound
+Location: None
+Score: 8
+URL: https://wellfound.com/jobs/5137127-software-engineer
+
+We are looking for a friendly, capable software engineer to join our small team.
+This position is remote, in a distributed team.
+Do you enjoy a good challenge?
+Try the Frame order puzzle! If you enjoy it, you are likely to enjoy working with us, and we with you.
+Who We Are
+We are a software startup building Grist, which combines the best ideas of spreadsheets and databases to let individuals and small businesses organize their data better, and make them more productive. Grist is also used by government agencies in France and the Netherlands, and by companies such as Dotphoton, which built its quality control system for the European Space Agency on Grist. The core of Grist is open-source. Grist has AI built in, and a powerful MCP server for outside agents.
+You’ll be joining the unique combination of a small team in early stages of growth, and a well-developed unconventional product with great potential and much work ahead.
+Responsibilities
+We are looking for a friendly, capable engineer to join our small team. You will work on core areas of the product, with a chance to design, architect, and build innovative functionality.
+- Design and implement core product features.
+- Participate in envisioning and designing the product.
+- Collaborate efficiently with the rest of the team.
+- Write clean, tested, and well-documented code.
+- Review code with care, your teammates’ and your AI assistant’s.
+- Help keep Grist running in production, and take turns on support.
+Requirements
+- Strong foundation in programming and software design.
+- BS or higher in Computer Science, Mathematics, or related field.
+- Passionate about technology and innovation.
+- Knowledge of: TypeScript, SQL, Node.js
+- Willingness to learn and adopt new technologies.
+- Skilled at getting work done with AI coding assistants, and at spotting when they are wrong.
+- Ability to work well with others.
+- Working hours that overlap with New York’s, give or take 3 hours.
+Benefits
+- Salary in the range $100k – $120k
+- Comprehensive health, vision and dental insurance
+- Four weeks paid vacation
+- Equity
+- 401k
+- Remote work
+How to Apply
+Work on the Frame order puzzle! Use whatever tools you like, AI assistants included. The puzzle explains how to send us your solution and your resume.
+Optionally, just for yourself, to tell whether you’d like working at Grist, try our bank puzzle too (without AI). No need to submit this one.

@@ -1,0 +1,48 @@
+Jane Doe
+jane.doe@example.com
+— +1(555) 010-0100
+— linkedin.com/in/jane-doe
+— janedoe.dev
+
+EDUCATION
+
+University of Michigan — Stephen M. Ross School of Business | Ann Arbor, MI
+Master of Management | May 2027
+University of Michigan — College of LSA | Ann Arbor, MI
+Bachelor of Science in Data Science, Minor in Mathematics | May 2026
+
+Coursework: Web Systems, Data Structures & Algorithms, Big-Data Processing
+
+EXPERIENCE
+
+Peregrine Technologies — Machine Learning Intern | Berlin, Germany
+May 2025 – July 2025
+- Authored team-wide automated test suites and integrated them into Python CI/CD pipelines, catching bugs before code reached the on-device AI model
+- Integrated the industry-standard IREE tool into internal workflows, delivering faster software compilation and inference for machine-learning projects
+- Took over an existing project, documented evaluation results in Confluence, and presented a deployment recommendation to Peregrine's C-suite
+
+PROJECTS
+
+PerfAnno-VSCode — Creator and Maintainer
+May 2024 – Present
+- Engineered a cross-platform GitHub Actions CI/CD pipeline running automated tests on Ubuntu, Windows, and macOS and auto-packaging tagged releases for distribution
+- Created a profiling visualization tool that surfaces software performance bottlenecks directly in source code, simplifying optimization for developers
+- Maintained an open-source codebase with outside GitHub contributors, merging 5 pull requests adding multi-language and multi-platform support
+
+SessionMaxxing — Creator
+September 2026 – Present
+- Developed a TypeScript REST API with Fastify and a Next.js dashboard with Recharts, releasing it open source as an npm package and Docker Compose stack
+- Designed a scheduler that ranked rarely used hours from past activity and started tasks only while session and weekly usage stayed on pace
+- Built a queue that filled unused 5-hour Claude session windows with Claude Code tasks overnight and on weekends, leaving finished changes ready for review
+
+Cafe Chronicles — Creator
+September 2024 – Present
+- Developed a full-stack TypeScript application with Next.js, React, PostgreSQL, and Prisma; self-hosted with Docker Compose and redeployed on every push through GitHub Actions and Watchtower
+- Built a café rating application that scored Ann Arbor cafés by each member's own priorities across 11 attributes, drawing 70 members who rated 76 cafés
+
+ADDITIONAL
+
+Languages: English (native), French (fluent), Bulgarian (conversational)
+Hobbies: Backpacking, Guitar, Volleyball/Soccer, RimWorld, Cooking
+
+Tools: TypeScript (pnpm), PostgreSQL, Docker, GitHub Actions, Python (PyTorch, PySpark, uv), JIRA, Confluence
