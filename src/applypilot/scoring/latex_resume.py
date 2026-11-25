@@ -110,7 +110,7 @@ def _render_entry(master: Master, item: EntrySelection) -> str:
 
 def _render_additional(master: Master, tools: list[str]) -> str:
     if tools:
-        return _TOOLS_RE.sub(lambda _: f"\\textbf{{Tools:}} {', '.join(tools)}", master.additional)
+        return _TOOLS_RE.sub(lambda m: f"{m.group(1)} {', '.join(tools)}", master.additional)
     return _TOOLS_RE.sub("", master.additional).lstrip("\n")
 
 

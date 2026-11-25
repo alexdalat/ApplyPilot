@@ -13,7 +13,7 @@ _END_DOCUMENT = r"\end{document}"
 _SECTION_RE = re.compile(r"^\\section\{(.+)\}\s*$")
 _COURSEWORK_RE = re.compile(r"^%?\s*\\textit\{Coursework\}:\s*(.*)$")
 _ENTRY_SEPARATOR_RE = re.compile(r"^%?\s*\\vspace\{\\entryskip\}\s*$")
-_TOOLS_RE = re.compile(r"^\\textbf\{Tools:\}\s*(.*)$", re.MULTILINE)
+_TOOLS_RE = re.compile(r"^(\\textbf\{Tools[^}]*:\})\s*(.*)$", re.MULTILINE)
 _ANNOTATION_RE = re.compile(r"^%\s*(skills|note|optional):\s*(.*)$")
 _BULLET_RE = re.compile(r"^-\s+(.*)$")
 _SKILL_DELIMITER = ";"
@@ -151,8 +151,8 @@ def _split_top_level(text: str, delimiter: str) -> list[str]:
 def _parse_tools(additional: str) -> list[str]:
     match = _TOOLS_RE.search(additional)
     if not match:
-        raise ValueError(r"ADDITIONAL has no \textbf{Tools:} line")
-    return _split_top_level(match.group(1), ",")
+        raise ValueError(r"ADDITIONAL has no \textbf{Tools...:} line")
+    return _split_top_level(match.group(2), ",")
 
 
 def _slug(name: str) -> str:

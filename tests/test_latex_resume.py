@@ -16,7 +16,7 @@ from applypilot.scoring.latex_resume import (
     render_resume,
     violations,
 )
-from applypilot.scoring.master_resume import load_master
+from applypilot.scoring.master_resume import load_master, parse_master
 
 FIXTURE = Path(__file__).parent / "fixtures" / "master_resume_sample.tex"
 needs_tex = pytest.mark.skipif(shutil.which("latexmk") is None, reason="latexmk (TeX Live) not installed")
@@ -213,3 +213,10 @@ def test_measures_each_entry_separately_and_flags_short_entries(master, tmp_path
     layout = measure(compile_resume(render_resume(master, selection), tmp_path, "multi"), selection)
     assert layout.entry_lines == {"connected-traffic-intelligence": 3, "sessionmaxxing": 3, "path-tracer": 1}
     assert [v.entry_id for v in violations(layout)] == ["path-tracer"]
+
+
+def test_render_keeps_a_custom_tools_label():
+    tex = FIXTURE.read_text(encoding="utf-8").replace(r"\textbf{Tools:}", r"\textbf{Tools/Skills:}")
+    master = parse_master(tex)
+    rendered = render_resume(master, selection_of(EntrySelection("sessionmaxxing", ["One"]), tools=["Docker"]))
+    assert r"\textbf{Tools/Skills:} Docker" + "\n" in rendered
