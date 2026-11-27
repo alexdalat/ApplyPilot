@@ -78,6 +78,16 @@ def test_bare_latex_specials_raise(bad):
         bullet_to_latex(bad)
 
 
+@pytest.mark.parametrize("bad", [r"Built \textbf{fast pipelines", r"Cut cost} by half", r"Shipped {a}}"])
+def test_unbalanced_braces_raise(bad):
+    with pytest.raises(ValueError, match="unbalanced"):
+        bullet_to_latex(bad)
+
+
+def test_escaped_braces_do_not_count_toward_balance():
+    assert bullet_to_latex(r"Parsed \{json\} keys") == r"Parsed \{json\} keys"
+
+
 def test_render_reuses_preamble_and_header_and_drops_markdown_package(master):
     tex = render_resume(master, selection_of(EntrySelection("sessionmaxxing", ["One"])))
     assert r"\usepackage[margin=0.5in]{geometry}" in tex

@@ -31,6 +31,7 @@ _MARKDOWN_PACKAGE_RE = re.compile(r"^\\usepackage(\[[^\]]*\])?\{markdown\}[ \t]*
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _MATH_RE = re.compile(r"\$[^$]*\$")
 _BARE_SPECIAL_RE = re.compile(r"(?<!\\)[&%#_*]")
+_ESCAPED_BRACE_RE = re.compile(r"\\[{}]")
 _LOG_ERROR_RE = re.compile(r"^\S+\.tex:\d+:")
 
 
@@ -71,7 +72,18 @@ def bullet_to_latex(text: str) -> str:
     bare = _BARE_SPECIAL_RE.findall(_MATH_RE.sub("", converted))
     if bare:
         raise ValueError(f"unescaped LaTeX special character {bare[0]!r} in bullet: {text!r}")
+    if not _braces_balanced(_ESCAPED_BRACE_RE.sub("", converted)):
+        raise ValueError(f"unbalanced braces in bullet: {text!r}")
     return converted
+
+
+def _braces_balanced(text: str) -> bool:
+    depth = 0
+    for char in text:
+        depth += {"{": 1, "}": -1}.get(char, 0)
+        if depth < 0:
+            return False
+    return depth == 0
 
 
 def render_resume(master: Master, selection: Selection) -> str:
