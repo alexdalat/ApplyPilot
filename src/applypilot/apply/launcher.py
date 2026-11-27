@@ -1505,7 +1505,7 @@ def acquire_job(target_url: str | None = None,
                 FROM jobs
                 WHERE (url = ? OR application_url = ? OR application_url LIKE ? OR url LIKE ?)
                   AND tailored_resume_path IS NOT NULL
-                  AND (apply_status IS NULL OR apply_status != 'in_progress')
+                  AND (apply_status IS NULL OR apply_status NOT IN ('in_progress', 'applied'))
                 ORDER BY
                     CASE WHEN url = ? OR application_url = ? THEN 0 ELSE 1 END
                 LIMIT 1

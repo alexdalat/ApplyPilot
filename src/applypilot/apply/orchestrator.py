@@ -653,6 +653,10 @@ def main(limit: int = 1, target_url: str | None = None,
         effective_limit = limit
         mode_label = f"{limit} jobs"
 
+    if target_url:
+        # Every worker would acquire the same target; extra workers only re-apply.
+        workers = 1
+
     # Initialize dashboard for all workers
     for i in range(workers):
         init_worker(i)

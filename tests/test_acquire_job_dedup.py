@@ -252,3 +252,17 @@ def test_acquire_falls_back_to_higher_score_when_in_flight_tied(
     job = acquire_job(min_score=8, max_age_days=0)
     assert job is not None
     assert job["url"].endswith("/beta-10")
+
+
+def test_target_url_does_not_reacquire_an_applied_job(tmp_db, seed_job, monkeypatch):
+    """`apply --url` runs every worker against the same target; once one
+    worker submits, the others must not pick the job up again."""
+    _setup_apply_env(monkeypatch)
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    target = "https://amazon.jobs/en/jobs/10513110/sde-early-career"
+    seed_job(conn, url_suffix="amzn", url=target, application_url=target,
+             apply_status="applied", fit_score=9, company="amazon")
+
+    assert acquire_job(target_url=target) is None
