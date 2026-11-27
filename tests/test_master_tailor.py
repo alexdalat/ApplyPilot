@@ -267,8 +267,8 @@ def test_tailoring_one_job_writes_tex_pdf_txt_and_report(master, tmp_path, monke
     monkeypatch.setattr(config, "RESUME_PDF_DIR", tmp_path / "resumes")
     monkeypatch.setattr(
         tailor,
-        "get_client",
-        lambda quality=False: FakeLLM(
+        "ClaudeCliClient",
+        lambda: FakeLLM(
             reply(
                 entry_json(master, "peregrine-technologies", [0, 1, 2]),
                 entry_json(master, "path-tracer", [0, 1]),

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from applypilot.config import MASTER_RESUME_PATH, TAILORED_DIR, load_profile, tailored_document
 from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
-from applypilot.llm import get_client
+from applypilot.claude_cli import ClaudeCliClient
 from applypilot.scoring.master_resume import Master, load_master, to_plain_text
 from applypilot.scoring.master_tailor import (
     STATUS_APPROVED,
@@ -216,7 +216,7 @@ def _tailor_one_job(job: dict, master: Master, profile: dict) -> dict:
     prefix = _file_prefix(job, profile)
     with tempfile.TemporaryDirectory(prefix="applypilot_tex_") as work_dir:
         outcome = tailor_to_master(
-            master, job, display_company(job), get_client(quality=True), Path(work_dir), prefix, _profile_links(profile)
+            master, job, display_company(job), ClaudeCliClient(), Path(work_dir), prefix, _profile_links(profile)
         )
 
         txt_path = TAILORED_DIR / f"{prefix}.txt"
