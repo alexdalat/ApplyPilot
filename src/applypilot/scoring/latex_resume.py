@@ -30,7 +30,8 @@ LINE_Y_TOLERANCE_PT = 2.0
 _MARKDOWN_PACKAGE_RE = re.compile(r"^\\usepackage(\[[^\]]*\])?\{markdown\}[ \t]*\n", re.MULTILINE)
 _BOLD_RE = re.compile(r"\*\*(.+?)\*\*")
 _MATH_RE = re.compile(r"\$[^$]*\$")
-_BARE_SPECIAL_RE = re.compile(r"(?<!\\)[&%#_*]")
+# An even run of backslashes escapes nothing: `\\%` is a line break followed by a comment.
+_BARE_SPECIAL_RE = re.compile(r"(?<!\\)(?:\\\\)*[&%#_*]")
 _ESCAPED_BRACE_RE = re.compile(r"\\[{}]")
 _LOG_ERROR_RE = re.compile(r"^\S+\.tex:\d+:")
 

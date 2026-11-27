@@ -72,7 +72,7 @@ def test_math_and_escaped_characters_pass_through():
     assert bullet_to_latex(text) == text
 
 
-@pytest.mark.parametrize("bad", ["R&D", "50% faster", "snake_case", "issue #4", "*italic*"])
+@pytest.mark.parametrize("bad", ["R&D", "50% faster", "snake_case", "issue #4", "*italic*", r"accuracy 16\\%", r"R\\&D"])
 def test_bare_latex_specials_raise(bad):
     with pytest.raises(ValueError, match="unescaped"):
         bullet_to_latex(bad)
