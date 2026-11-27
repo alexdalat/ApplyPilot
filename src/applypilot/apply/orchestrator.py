@@ -175,7 +175,9 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
 
     applied = 0
     failed = 0
-    continuous = limit == 0 and target_url is None
+    if target_url:
+        limit = 1
+    continuous = limit == 0
     jobs_done = 0
     empty_polls = 0
     port = BASE_CDP_PORT + worker_id
