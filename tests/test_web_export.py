@@ -7,19 +7,27 @@ from pathlib import Path
 import pytest
 
 from applypilot import config, web_export
-from applypilot.skill_match import SKILLS_SUFFIX, sibling
+from applypilot.scoring.master_tailor import extract_json
+from applypilot.skill_match import SKILLS_SUFFIX, parse_skills, sibling, skills_to_json
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MASTER = FIXTURES / "master_resume_sample.tex"
 TRIO = FIXTURES / "skill_match"
 STEM = "Jane_Doe_Software_Engineer_c2db09a6"
 LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
+JUDGE_REPLY = (TRIO / "llm_judge_response.json").read_text(encoding="utf-8")
+GAP_NAMES = ("Software architecture", "Product design", "Cross-functional collaboration",
+             "Technical documentation", "Production support", "Problem solving")
+CANON_REPLY = json.dumps({"labels": {name: name for name in GAP_NAMES}})
 PLAIN = {"tailored_resume_path": None, "cover_letter_path": None}
+REPLY_BY_PROMPT_START = {"Decide which job-description skills": JUDGE_REPLY, "Group skill names": CANON_REPLY}
 
 
 class FakeClient:
+    """Answers extraction, judge and gap-grouping prompts with the fixture reply for that prompt."""
+
     def ask(self, prompt: str, **_) -> str:
-        return LLM_REPLY
+        return next((reply for start, reply in REPLY_BY_PROMPT_START.items() if prompt.startswith(start)), LLM_REPLY)
 
 
 @pytest.fixture
@@ -34,7 +42,8 @@ def _copy_trio(directory: Path, stem: str, with_skills: bool) -> Path:
         shutil.copy(path, directory / path.name.replace(STEM, stem))
     tailored = directory / f"{stem}.txt"
     if with_skills:
-        sibling(tailored, SKILLS_SUFFIX).write_text(json.dumps(json.loads(LLM_REPLY)), encoding="utf-8")
+        skills = skills_to_json(parse_skills(extract_json(LLM_REPLY)))
+        sibling(tailored, SKILLS_SUFFIX).write_text(json.dumps(skills), encoding="utf-8")
     return tailored
 
 
@@ -106,20 +115,30 @@ def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_job
 
 
 def _skill_job(stem: str = STEM) -> dict:
-    views, _ = web_export.skill_views()
+    views, _ = web_export.skill_views(FakeClient())
     return web_export.skill_job(next(v for v in views if v.tailored_txt.stem == stem))
 
 
 def test_skill_index_lists_cached_jobs_and_counts_pending(tailored_jobs):
-    index = web_export.skill_index(*web_export.skill_views())
+    index = web_export.skill_index(*web_export.skill_views(FakeClient()), FakeClient())
 
     assert [job["stem"] for job in index["jobs"]] == [STEM]
     assert index["pending"] == 1
-    assert "Production support" in {gap["name"] for gap in index["gaps"]}
+    assert {gap["name"] for gap in index["gaps"]} == set(GAP_NAMES)
+
+
+def test_skill_index_gap_rows_follow_the_web_contract(tailored_jobs):
+    gaps = web_export.skill_index(*web_export.skill_views(FakeClient()), FakeClient())["gaps"]
+
+    collaboration = next(gap for gap in gaps if gap["name"] == "Cross-functional collaboration")
+    assert collaboration == {
+        "name": "Cross-functional collaboration", "kind": "soft", "dropped": 1, "absent": 0,
+        "required": 1, "variants": ["Cross-functional collaboration"],
+    }
 
 
 def test_skill_index_counts_add_up_to_total(tailored_jobs):
-    job = web_export.skill_index(*web_export.skill_views())["jobs"][0]
+    job = web_export.skill_index(*web_export.skill_views(FakeClient()), FakeClient())["jobs"][0]
 
     assert sum(job["counts"].values()) == job["total"]
     matched = job["counts"]["matched"] + job["counts"]["implied"]
@@ -161,9 +180,21 @@ def test_skill_job_marks_implied_bullets(tailored_jobs):
 def test_skill_job_gap_sources_name_master_entries(tailored_jobs):
     skills = {s["name"]: s for s in _skill_job()["skills"]}
 
-    assert skills["Programming"]["status"] == "dropped"
-    assert skills["Programming"]["sources"]
+    assert skills["Cross-functional collaboration"]["status"] == "dropped"
+    assert skills["Cross-functional collaboration"]["sources"] == ["Connected Traffic Intelligence"]
     assert skills["Production support"] == {**skills["Production support"], "status": "absent", "sources": []}
+
+
+def test_skill_job_entries_carry_kind_evidence_and_note(tailored_jobs):
+    skills = {s["name"]: s for s in _skill_job()["skills"]}
+
+    assert {k: skills["TypeScript"][k] for k in ("kind", "status", "evidence", "note")} == {
+        "kind": "technical", "status": "matched", "evidence": [], "note": "",
+    }
+    assert {k: skills["Software testing"][k] for k in ("status", "evidence", "note")} == {
+        "status": "implied", "evidence": [14, 20], "note": "Authored automated test suites run in CI",
+    }
+    assert skills["Cross-functional collaboration"]["kind"] == "soft"
 
 
 def test_extract_pending_skills_caches_them_for_the_index(tailored_jobs):
@@ -171,7 +202,14 @@ def test_extract_pending_skills_caches_them_for_the_index(tailored_jobs):
 
     assert web_export.extract_pending_skills(FakeClient()) == 1
     assert sibling(uncached, SKILLS_SUFFIX).exists()
-    assert web_export.skill_views()[1] == 0
+    assert web_export.skill_views(FakeClient())[1] == 0
+
+
+def test_stale_skills_cache_counts_as_pending(tailored_jobs):
+    cached, _ = tailored_jobs
+    sibling(cached, SKILLS_SUFFIX).write_text(json.dumps({"skills": []}), encoding="utf-8")
+
+    assert web_export.skill_views(FakeClient())[1] == 2
 
 
 def _read(path: Path) -> dict:
@@ -197,6 +235,6 @@ def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, 
     stale.parent.mkdir(parents=True)
     stale.write_text("{}", encoding="utf-8")
 
-    web_export.write_snapshot(out)
+    web_export.write_snapshot(out, FakeClient())
 
     assert sorted(p.name for p in (out / "skills").iterdir()) == [f"{STEM}.json"]

@@ -1,0 +1,17 @@
+```json
+{"verdicts": [
+  {"id": 0, "status": "tailored", "evidence": [22, 30], "sources": [], "note": "Built a full-stack app and merged feature pull requests"},
+  {"id": 1, "status": "absent", "evidence": [], "sources": [], "note": "No system architecture work described in either resume"},
+  {"id": 2, "status": "absent", "evidence": [], "sources": [], "note": "No product envisioning or product design work shown"},
+  {"id": 3, "status": "master", "evidence": [], "sources": ["Connected Traffic Intelligence"], "note": "Worked with traffic engineers; tailored lines show no cross-team work"},
+  {"id": 4, "status": "tailored", "evidence": [14, 22], "sources": [], "note": "Automated test suites and merged pull requests guard code quality"},
+  {"id": 5, "status": "tailored", "evidence": [14, 20], "sources": [], "note": "Authored automated test suites run in CI"},
+  {"id": 6, "status": "absent", "evidence": [], "sources": [], "note": "Documented evaluation results, not code or APIs"},
+  {"id": 7, "status": "tailored", "evidence": [22], "sources": [], "note": "Merged pull requests from outside contributors"},
+  {"id": 8, "status": "absent", "evidence": [], "sources": [], "note": "No on-call or production support duty anywhere"},
+  {"id": 9, "status": "tailored", "evidence": [25, 30], "sources": [], "note": "Wrote TypeScript applications and APIs"},
+  {"id": 10, "status": "tailored", "evidence": [26], "sources": [], "note": "Designed a scheduler's ranking and gating logic"},
+  {"id": 15, "status": "tailored", "evidence": [27], "sources": [], "note": "Ran Claude Code tasks as part of the workflow"},
+  {"id": 16, "status": "master", "evidence": [], "sources": ["Lidar JEPA World Model"], "note": "Diagnosed rollout drift in the master; not in tailored"}
+]}
+```

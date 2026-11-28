@@ -1,5 +1,6 @@
-"""Skill extraction cache, deterministic JD/resume matching and gap classification."""
+"""Skill extraction cache, literal JD/resume matching and the LLM judge for the skills the regex misses."""
 
+import json
 import shutil
 from pathlib import Path
 
@@ -7,8 +8,26 @@ import pytest
 
 from applypilot.scoring.master_resume import load_master
 from applypilot.skill_match import (
-    ABSENT, DROPPED, EXTRACT_ATTEMPTS, IMPLIED, MATCHED, SKILLS_SUFFIX, Skill,
-    jd_body, load_or_extract_skills, match_job, parse_skills, segments, sibling, term_pattern,
+    ABSENT,
+    DROPPED,
+    EXTRACT_ATTEMPTS,
+    IMPLIED,
+    JUDGE_ATTEMPTS,
+    MATCH_SUFFIX,
+    MATCHED,
+    SKILLS_SCHEMA_VERSION,
+    SKILLS_SUFFIX,
+    Skill,
+    Verdict,
+    jd_body,
+    load_or_extract_skills,
+    load_or_judge,
+    match_job,
+    parse_skills,
+    segments,
+    sibling,
+    skills_current,
+    term_pattern,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -16,6 +35,11 @@ MASTER = FIXTURES / "master_resume_sample.tex"
 TRIO = FIXTURES / "skill_match"
 STEM = "Jane_Doe_Software_Engineer_c2db09a6"
 LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
+JUDGE_REPLY = (TRIO / "llm_judge_response.json").read_text(encoding="utf-8")
+JUDGE_DATA = json.loads(JUDGE_REPLY.strip().removeprefix("```json").removesuffix("```"))
+SQL = Skill("SQL", "required", "technical", ("relational databases", "PostgreSQL", "MySQL", "database queries"), ("SQL",))
+# A `_SKILLS.json` written before skills had a kind or the sidecar had a version.
+OLD_CACHE = {"skills": [{"name": "SQL", "importance": "required", "jd_phrases": ["SQL"], "aliases": ["PostgreSQL"]}]}
 
 
 class FakeClient:
@@ -28,8 +52,18 @@ class FakeClient:
         return self.reply
 
 
+class SequenceClient:
+    def __init__(self, replies: list[str]):
+        self.replies = list(replies)
+        self.prompts: list[str] = []
+
+    def ask(self, prompt: str, **_) -> str:
+        self.prompts.append(prompt)
+        return self.replies.pop(0)
+
+
 def _no_client():
-    raise AssertionError("LLM must not be called when the skills cache exists")
+    raise AssertionError("LLM must not be called when the cache is current")
 
 
 @pytest.fixture
@@ -42,6 +76,11 @@ def tailored(tmp_path) -> Path:
 @pytest.fixture
 def master():
     return load_master(MASTER)
+
+
+@pytest.fixture
+def skills(tailored):
+    return load_or_extract_skills(tailored, lambda: FakeClient(LLM_REPLY))
 
 
 def _found(term: str, text: str) -> list[str]:
@@ -82,7 +121,12 @@ def test_jd_body_drops_the_header_block(tailored):
 
 def test_parse_skills_rejects_unknown_importance():
     with pytest.raises(ValueError, match="importance"):
-        parse_skills({"skills": [{"name": "SQL", "importance": "critical"}]})
+        parse_skills({"skills": [{"name": "SQL", "importance": "critical", "kind": "technical"}]})
+
+
+def test_parse_skills_rejects_a_missing_kind():
+    with pytest.raises(ValueError, match="kind None"):
+        parse_skills(OLD_CACHE)
 
 
 def test_extraction_is_cached_next_to_the_tailored_resume(tailored):
@@ -91,24 +135,34 @@ def test_extraction_is_cached_next_to_the_tailored_resume(tailored):
     second = load_or_extract_skills(tailored, _no_client)
 
     assert "Knowledge of: TypeScript, SQL, Node.js" in client.prompts[0]
-    assert sibling(tailored, SKILLS_SUFFIX).exists()
+    assert json.loads(sibling(tailored, SKILLS_SUFFIX).read_text())["version"] == SKILLS_SCHEMA_VERSION
     assert second == first
-    assert Skill("SQL", "required", ("PostgreSQL", "MySQL", "SQLite"), ("SQL",)) in first
+    assert SQL in first
 
 
-class SequenceClient:
-    def __init__(self, replies: list[str]):
-        self.replies = list(replies)
+def test_extraction_separates_soft_skills(skills):
+    kinds = {s.name: s.kind for s in skills}
+    assert kinds["Cross-functional collaboration"] == "soft"
+    assert kinds["TypeScript"] == "technical"
 
-    def ask(self, prompt: str, **_) -> str:
-        return self.replies.pop(0)
+
+def test_unversioned_skills_cache_is_re_extracted(tailored):
+    sibling(tailored, SKILLS_SUFFIX).write_text(json.dumps(OLD_CACHE), encoding="utf-8")
+    assert not skills_current(tailored)
+
+    client = FakeClient(LLM_REPLY)
+    skills = load_or_extract_skills(tailored, lambda: client)
+
+    assert len(client.prompts) == 1
+    assert SQL in skills
+    assert skills_current(tailored)
 
 
 def test_extraction_reasks_after_an_empty_skills_list(tailored):
     client = SequenceClient(['{"skills": []}', LLM_REPLY])
     skills = load_or_extract_skills(tailored, lambda: client)
 
-    assert Skill("SQL", "required", ("PostgreSQL", "MySQL", "SQLite"), ("SQL",)) in skills
+    assert SQL in skills
 
 
 def test_extraction_failure_names_the_job_and_writes_no_cache(tailored):
@@ -118,45 +172,112 @@ def test_extraction_failure_names_the_job_and_writes_no_cache(tailored):
     assert not sibling(tailored, SKILLS_SUFFIX).exists()
 
 
-def _status(match, name: str) -> str:
-    return next(r.status for r in match.results if r.skill.name == name)
+def _judged(tailored, skills, master, client):
+    verdicts = load_or_judge(tailored, skills, master, lambda: client)
+    return match_job(skills, tailored.read_text(encoding="utf-8"), verdicts)
 
 
-def test_alias_in_resume_counts_as_a_match(tailored, master):
-    skills = [Skill("SQL", "required", aliases=("PostgreSQL",))]
-    match = match_job(skills, tailored.read_text(encoding="utf-8"), master)
-    assert _status(match, "SQL") == MATCHED
+def _result(match, name: str):
+    return next(r for r in match.results if r.skill.name == name)
 
 
-def test_master_skill_tag_of_a_reworded_bullet_implies_the_skill(tailored, master):
-    match = match_job([Skill("Code review", "required")], tailored.read_text(encoding="utf-8"), master)
-
-    implied_lines = [match.resume_lines[i] for i, skills in match.implied.items() if 0 in skills]
-    assert _status(match, "Code review") == IMPLIED
-    assert implied_lines == ["- Maintained an open-source codebase with outside GitHub contributors, "
-                             "merging 5 pull requests adding multi-language and multi-platform support"]
+def _reply_with(edit) -> str:
+    """The judge fixture after `edit` mutates its verdict list."""
+    verdicts = json.loads(json.dumps(JUDGE_DATA["verdicts"]))
+    edit(verdicts)
+    return json.dumps({"verdicts": verdicts})
 
 
-def test_skill_in_master_but_not_tailored_resume_is_dropped(tailored, master):
-    match = match_job([Skill("Reinforcement learning", "preferred")], tailored.read_text(encoding="utf-8"), master)
-
-    result = match.results[0]
-    assert result.status == DROPPED
-    assert "Autonomous Vehicles Club (MSU)" in result.master_sources
+def _verdict(verdicts: list[dict], skill_id: int) -> dict:
+    return next(v for v in verdicts if v["id"] == skill_id)
 
 
-def test_skill_nowhere_in_background_is_absent(tailored, master):
-    match = match_job([Skill("Kubernetes", "required", aliases=("k8s",))], tailored.read_text(encoding="utf-8"), master)
-    assert match.results[0].status == ABSENT
-    assert match.results[0].master_sources == []
+def test_literal_hits_are_matched_and_never_sent_to_the_judge(tailored, skills, master):
+    client = FakeClient(JUDGE_REPLY)
+    match = _judged(tailored, skills, master, client)
+
+    skill_lines = client.prompts[0].split("SKILLS (")[1].split("TAILORED RESUME")[0]
+    assert "0. Feature development [technical, required]" in skill_lines
+    assert "TypeScript [" not in skill_lines and "Bachelor's degree [" not in skill_lines
+    assert (_result(match, "TypeScript").status, _result(match, "TypeScript").note) == (MATCHED, "")
 
 
-def test_match_percent_counts_matched_and_implied(tailored, master):
-    skills = [
-        Skill("TypeScript", "required"),
-        Skill("Code review", "required"),
-        Skill("Reinforcement learning", "preferred"),
-        Skill("Kubernetes", "required"),
-    ]
-    match = match_job(skills, tailored.read_text(encoding="utf-8"), master)
-    assert match.match_percent == 50
+def test_judge_marks_meaning_matches_implied_with_evidence_lines(tailored, skills, master):
+    match = _judged(tailored, skills, master, FakeClient(JUDGE_REPLY))
+
+    review = _result(match, "Code review")
+    assert review.status == IMPLIED
+    cited = [match.resume_lines[i] for i in review.evidence]
+    assert cited == [(
+        "- Maintained an open-source codebase with outside GitHub contributors, merging 5 pull requests "
+        "adding multi-language and multi-platform support"
+    )]
+    assert skills.index(review.skill) in match.implied[22]
+
+
+def test_judge_marks_master_only_skills_dropped_with_their_entries(tailored, skills, master):
+    match = _judged(tailored, skills, master, FakeClient(JUDGE_REPLY))
+
+    collaboration = _result(match, "Cross-functional collaboration")
+    assert collaboration.status == DROPPED
+    assert collaboration.master_sources == ["Connected Traffic Intelligence"]
+    assert collaboration.note.startswith("Worked with traffic engineers")
+
+
+def test_judge_marks_skills_missing_everywhere_absent(tailored, skills, master):
+    match = _judged(tailored, skills, master, FakeClient(JUDGE_REPLY))
+
+    support = _result(match, "Production support")
+    assert (support.status, support.master_sources, support.evidence) == (ABSENT, [], [])
+
+
+def test_match_percent_counts_literal_and_meaning_matches(tailored, skills, master):
+    match = _judged(tailored, skills, master, FakeClient(JUDGE_REPLY))
+    # 4 literal hits + 7 judged "tailored" out of 17 skills.
+    assert (match.count(MATCHED), match.count(IMPLIED), match.match_percent) == (4, 7, 65)
+
+
+@pytest.mark.parametrize(("bad_reply", "reason"), [
+    (_reply_with(lambda vs: _verdict(vs, 0).update(evidence=[99])), "evidence lines [99] are outside 0-35"),
+    (_reply_with(lambda vs: _verdict(vs, 3).update(sources=["Google"])),
+     "sources ['Google'] are not among the allowed labels"),
+    (_reply_with(lambda vs: vs.remove(_verdict(vs, 8))), "ids [8] have no verdict"),
+    (_reply_with(lambda vs: vs.append({**_verdict(vs, 8), "id": 12})), "id 12 is not one of the asked skill ids"),
+    (_reply_with(lambda vs: vs.append(_verdict(vs, 8))), "id 8 is answered more than once"),
+])
+def test_invalid_judge_reply_is_reasked_with_the_reason(tailored, skills, master, bad_reply, reason):
+    client = SequenceClient([bad_reply, JUDGE_REPLY])
+    match = _judged(tailored, skills, master, client)
+
+    assert reason in client.prompts[1]
+    assert _result(match, "Production support").status == ABSENT
+
+
+def test_judge_gives_up_naming_the_job_and_writes_no_cache(tailored, skills, master):
+    client = SequenceClient([_reply_with(lambda vs: vs.remove(_verdict(vs, 8)))] * JUDGE_ATTEMPTS)
+    with pytest.raises(ValueError, match=rf"{STEM}\.txt: skill judge: ids \[8\] have no verdict"):
+        load_or_judge(tailored, skills, master, lambda: client)
+    assert not sibling(tailored, MATCH_SUFFIX).exists()
+
+
+def test_judge_cache_hit_makes_no_llm_call(tailored, skills, master):
+    first = load_or_judge(tailored, skills, master, lambda: FakeClient(JUDGE_REPLY))
+    second = load_or_judge(tailored, skills, master, _no_client)
+    assert second == first
+
+
+def test_changed_resume_invalidates_the_judge_cache(tailored, skills, master):
+    load_or_judge(tailored, skills, master, lambda: FakeClient(JUDGE_REPLY))
+    tailored.write_text(tailored.read_text(encoding="utf-8") + "- Mentored two new interns\n", encoding="utf-8")
+
+    client = FakeClient(JUDGE_REPLY)
+    load_or_judge(tailored, skills, master, lambda: client)
+
+    assert len(client.prompts) == 1
+    assert "[36] - Mentored two new interns" in client.prompts[0]
+
+
+def test_match_job_rejects_verdicts_for_the_wrong_skills():
+    skills = [Skill("SQL", "required", "technical"), Skill("Kubernetes", "required", "technical")]
+    with pytest.raises(ValueError, match="expected the unmatched"):
+        match_job(skills, "Jane Doe\n- Wrote SQL", {0: Verdict(ABSENT, (), (), "no")})

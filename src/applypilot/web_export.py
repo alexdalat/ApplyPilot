@@ -12,7 +12,6 @@ from pathlib import Path
 from applypilot import config
 from applypilot.database import get_connection, get_stats
 from applypilot.skill_dashboard import (
-    GAP_CLASS,
     JobView,
     build_views,
     gap_ranking,
@@ -21,7 +20,7 @@ from applypilot.skill_dashboard import (
     skill_classes,
     tailored_jobs,
 )
-from applypilot.skill_match import ABSENT, DROPPED, IMPLIED, MATCHED, SKILLS_SUFFIX, sibling
+from applypilot.skill_match import ABSENT, DROPPED, IMPLIED, MATCHED, skills_current
 from applypilot.view import _ALWAYS_RENDER_STAGES, STAGE_META, _classify_job
 
 WEB_DATA_DIR_NAME = "web_data"
@@ -60,7 +59,7 @@ def _now() -> str:
 
 
 def _has_skills(tailored_path: str) -> bool:
-    return sibling(Path(tailored_path), SKILLS_SUFFIX).exists()
+    return skills_current(Path(tailored_path))
 
 
 def _skill_stem(tailored_path: str | None) -> str | None:
@@ -130,10 +129,13 @@ def skill_job(view: JobView) -> dict:
         "skills": [
             {
                 "name": result.skill.name,
+                "kind": result.skill.kind,
                 "importance": result.skill.importance,
                 "status": result.status,
                 "cls": classes[index],
                 "sources": result.master_sources,
+                "evidence": result.evidence,
+                "note": result.note,
             }
             for index, result in enumerate(view.match.results)
         ],
@@ -142,22 +144,19 @@ def skill_job(view: JobView) -> dict:
     }
 
 
-def skill_views() -> tuple[list[JobView], int]:
+def skill_views(client=None) -> tuple[list[JobView], int]:
     """Views for tailored jobs whose JD skills are cached, and how many still need extraction."""
     jobs = tailored_jobs()
     cached = [job for job in jobs if _has_skills(job["tailored_resume_path"])]
-    return build_views(cached), len(jobs) - len(cached)
+    return build_views(cached, client), len(jobs) - len(cached)
 
 
-def skill_index(views: list[JobView], pending: int) -> dict:
+def skill_index(views: list[JobView], pending: int, client=None) -> dict:
     return {
         "generatedAt": _now(),
         "pending": pending,
         "jobs": [_job_header(view) for view in views],
-        "gaps": [
-            {"name": name, **{status: by_status[status] for status in GAP_CLASS}}
-            for name, by_status in gap_ranking(views)
-        ],
+        "gaps": [asdict(gap) for gap in gap_ranking(views, client)],
     }
 
 
@@ -176,10 +175,10 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def write_snapshot(out_dir: Path) -> None:
+def write_snapshot(out_dir: Path, client=None) -> None:
     jobs_dir = out_dir / SKILL_JOBS_DIR
     jobs_dir.mkdir(parents=True, exist_ok=True)
-    views, pending = skill_views()
+    views, pending = skill_views(client)
     current = set()
     for view in views:
         name = view.tailored_txt.stem + JSON_SUFFIX
@@ -188,14 +187,14 @@ def write_snapshot(out_dir: Path) -> None:
     for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
         if stale.name not in current:
             stale.unlink()
-    _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending))
+    _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending, client))
     _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot())
 
 
 def refresh(out_dir: Path, client=None) -> None:
-    """Extract skills for newly tailored jobs, then rewrite the snapshot."""
+    """Extract skills for newly tailored jobs, judge and group gaps where uncached, then rewrite the snapshot."""
     extract_pending_skills(client)
-    write_snapshot(out_dir)
+    write_snapshot(out_dir, client)
 
 
 def main(argv: list[str] | None = None) -> None:
