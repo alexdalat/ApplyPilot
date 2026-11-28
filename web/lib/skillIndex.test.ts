@@ -3,9 +3,11 @@ import {
   averageMatch,
   firstDirection,
   gapBarWidths,
+  gapsByKind,
   sortJobs,
+  variantsTitle,
 } from "./skillIndex";
-import type { SkillJobHeader } from "./types";
+import type { GapRank, SkillJobHeader } from "./types";
 
 function header(
   company: string,
@@ -70,15 +72,60 @@ describe("averageMatch", () => {
   });
 });
 
+function gap(
+  name: string,
+  kind: GapRank["kind"],
+  dropped: number,
+  absent: number,
+  variants: string[] = [name],
+): GapRank {
+  return { name, kind, dropped, absent, required: 1, variants };
+}
+
 describe("gapBarWidths", () => {
   it("scales each status against the most frequent gap", () => {
     const widths = gapBarWidths([
-      { name: "Kubernetes", dropped: 1, absent: 3 },
-      { name: "Go", dropped: 2, absent: 0 },
+      gap("Kubernetes", "technical", 1, 3),
+      gap("Go", "technical", 2, 0),
     ]);
     expect(widths).toEqual([
       { dropped: 25, absent: 75 },
       { dropped: 50, absent: 0 },
     ]);
+  });
+});
+
+describe("gapsByKind", () => {
+  it("splits by kind and keeps each kind's order", () => {
+    const grouped = gapsByKind([
+      gap("Go", "technical", 2, 0),
+      gap("Mentoring", "soft", 1, 1),
+      gap("Rust", "technical", 1, 0),
+    ]);
+    expect(grouped.technical.map((g) => g.name)).toEqual(["Go", "Rust"]);
+    expect(grouped.soft.map((g) => g.name)).toEqual(["Mentoring"]);
+  });
+
+  it("returns empty lists when a kind has no gaps", () => {
+    expect(gapsByKind([])).toEqual({ technical: [], soft: [] });
+  });
+
+  it("throws on an unknown kind", () => {
+    const bad = gap("Go", "technical", 1, 0);
+    expect(() => gapsByKind([{ ...bad, kind: "other" as never }])).toThrow(
+      /unknown kind/,
+    );
+  });
+});
+
+describe("variantsTitle", () => {
+  it("lists merged names", () => {
+    expect(
+      variantsTitle(gap("CI/CD", "technical", 1, 0, ["CI/CD", "CI", "CD"])),
+    ).toBe("CI/CD, CI, CD");
+  });
+
+  it("is empty for a single name", () => {
+    expect(variantsTitle(gap("Go", "technical", 1, 0))).toBe("");
   });
 });

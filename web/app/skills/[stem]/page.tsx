@@ -1,16 +1,31 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { Loading } from "@/components/Loading";
 import { Runs } from "@/components/Runs";
 import { SkillBoard } from "@/components/SkillBoard";
 import { type BlockGroup, groupBlocks } from "@/lib/blocks";
+import { withEvidence } from "@/lib/evidence";
 import { getSkillJob } from "@/lib/snapshot";
-import type { Block, GapStatus, SkillJob, SkillResult } from "@/lib/types";
+import {
+  type Block,
+  type GapStatus,
+  SKILL_KINDS,
+  type SkillJob,
+  type SkillResult,
+  type SkillStatus,
+} from "@/lib/types";
 import { skillIds } from "@/lib/wires";
 import "../skill.css";
 
 const GAP_CLASS: Record<GapStatus, string> = { dropped: "gd", absent: "ga" };
+const STATUS_LABEL: Record<SkillStatus, string> = {
+  matched: "matched",
+  implied: "by meaning",
+  dropped: "dropped",
+  absent: "absent",
+};
+const KIND_LABEL = { technical: "Technical", soft: "Soft" } as const;
 const isGap = (result: SkillResult) =>
   result.status === "dropped" || result.status === "absent";
 
@@ -110,6 +125,7 @@ function GapList({ job, status }: { job: SkillJob; status: GapStatus }) {
             key={result.name}
             className={`gap ${GAP_CLASS[status]}`}
             data-s={`s${i}`}
+            title={result.note}
           >
             <div className="gap-top">
               <span className="gap-name">{result.name}</span>
@@ -148,6 +164,7 @@ async function JobView({
   const { stem } = await params;
   const job = await getSkillJob(stem);
   if (!job) notFound();
+  const resume = withEvidence(job.resume, job.skills);
 
   return (
     <SkillBoard>
@@ -187,27 +204,56 @@ async function JobView({
             </text>
           </svg>
           <Kpi value={job.counts.matched} label="Matched" cls="k-m" />
-          <Kpi value={job.counts.implied} label="Implied" cls="k-i" />
+          <Kpi value={job.counts.implied} label="By meaning" cls="k-i" />
           <Kpi value={job.counts.dropped} label="Dropped" cls="k-d" />
           <Kpi value={job.counts.absent} label="Missing" cls="k-a" />
         </div>
       </header>
       <nav className="legend">
-        {job.skills.map((result, i) =>
-          isGap(result) ? null : (
-            <button
-              type="button"
-              key={result.name}
-              className={`chip ${result.cls}${result.status === "implied" ? " implied" : ""}`}
-              data-s={`s${i}`}
-            >
-              <span className="sw" />
-              {result.name}
-              <Importance level={result.importance} />
-            </button>
-          ),
-        )}
+        {SKILL_KINDS.map((kind) => (
+          <Fragment key={kind}>
+            <span className="kind-h">{KIND_LABEL[kind]}</span>
+            {job.skills.map((result, i) =>
+              isGap(result) || result.kind !== kind ? null : (
+                <button
+                  type="button"
+                  key={result.name}
+                  className={`chip ${result.cls}${result.status === "implied" ? " implied" : ""}`}
+                  data-s={`s${i}`}
+                  title={result.note || STATUS_LABEL[result.status]}
+                >
+                  <span className="sw" />
+                  {result.name}
+                  <Importance level={result.importance} />
+                </button>
+              ),
+            )}
+          </Fragment>
+        ))}
       </nav>
+      <div className="key">
+        <span>
+          <mark className="hl c3">skill</mark> Matched
+        </span>
+        <span>
+          <span className="chip implied c3">
+            <span className="sw" />
+          </span>
+          By meaning
+        </span>
+        <span>
+          <span className="dots">
+            <i className="c3" />
+          </span>
+          Bullet shows skill by meaning
+        </span>
+        <span>
+          <mark className="gd">skill</mark> Dropped by tailoring
+        </span>
+        <span>
+          <mark className="ga">skill</mark> Not in background
+        </span>
+      </div>
       <main className="board">
         <section className="pane jd" id="jd">
           <h2>Job description</h2>
@@ -218,7 +264,7 @@ async function JobView({
           <h2>Tailored resume</h2>
           <div className="paper">
             <Groups
-              groups={groupBlocks(job.resume)}
+              groups={groupBlocks(resume)}
               render={resumeBlock(job.skills)}
             />
           </div>

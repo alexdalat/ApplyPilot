@@ -1,4 +1,9 @@
-import type { GapRank, SkillJobHeader } from "./types";
+import {
+  type GapRank,
+  SKILL_KINDS,
+  type SkillJobHeader,
+  type SkillKind,
+} from "./types";
 
 export const SORT_KEYS = [
   "company",
@@ -72,4 +77,20 @@ export function gapBarWidths(
     dropped: (100 * gap.dropped) / peak,
     absent: (100 * gap.absent) / peak,
   }));
+}
+
+/** Gaps per kind, each keeping the exporter's best-target-first order. */
+export function gapsByKind(gaps: GapRank[]): Record<SkillKind, GapRank[]> {
+  const grouped: Record<SkillKind, GapRank[]> = { technical: [], soft: [] };
+  for (const gap of gaps) {
+    if (!SKILL_KINDS.includes(gap.kind))
+      throw new Error(`gap "${gap.name}" has unknown kind "${gap.kind}"`);
+    grouped[gap.kind].push(gap);
+  }
+  return grouped;
+}
+
+/** Hover text listing the merged names, empty when nothing was merged. */
+export function variantsTitle(gap: GapRank): string {
+  return gap.variants.length > 1 ? gap.variants.join(", ") : "";
 }

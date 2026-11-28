@@ -2,8 +2,14 @@ import { connection } from "next/server";
 import { Suspense } from "react";
 import { Loading } from "@/components/Loading";
 import { SkillTable } from "@/components/SkillTable";
-import { averageMatch, gapBarWidths } from "@/lib/skillIndex";
+import {
+  averageMatch,
+  gapBarWidths,
+  gapsByKind,
+  variantsTitle,
+} from "@/lib/skillIndex";
 import { getSkillIndex } from "@/lib/snapshot";
+import { type GapRank, SKILL_KINDS, type SkillKind } from "@/lib/types";
 import "./skill.css";
 
 export default function Page() {
@@ -17,7 +23,7 @@ export default function Page() {
 async function SkillIndexView() {
   await connection();
   const index = await getSkillIndex();
-  const widths = gapBarWidths(index.gaps);
+  const grouped = gapsByKind(index.gaps);
   return (
     <div className="sm skillindex">
       <header className="top idx">
@@ -48,32 +54,51 @@ async function SkillIndexView() {
               Not in background
             </span>
           </div>
-          <ol className="granks">
-            {index.gaps.map((gap, i) => (
-              <li key={gap.name}>
-                <span className="gname" title={gap.name}>
-                  {gap.name}
-                </span>
-                <span className="gbar">
-                  {gap.dropped > 0 && (
-                    <i
-                      className="gd"
-                      style={{ width: `${widths[i].dropped}%` }}
-                    />
-                  )}
-                  {gap.absent > 0 && (
-                    <i
-                      className="ga"
-                      style={{ width: `${widths[i].absent}%` }}
-                    />
-                  )}
-                </span>
-                <b>{gap.dropped + gap.absent}</b>
-              </li>
-            ))}
-          </ol>
+          {SKILL_KINDS.map((kind) => (
+            <GapSection key={kind} kind={kind} gaps={grouped[kind]} />
+          ))}
         </aside>
       </main>
     </div>
+  );
+}
+
+const KIND_LABEL: Record<SkillKind, string> = {
+  technical: "Technical",
+  soft: "Soft",
+};
+
+function GapSection({ kind, gaps }: { kind: SkillKind; gaps: GapRank[] }) {
+  const widths = gapBarWidths(gaps);
+  return (
+    <>
+      <h3 className="gkind">{KIND_LABEL[kind]}</h3>
+      <ol className="granks">
+        {gaps.map((gap, i) => (
+          <li key={gap.name} title={variantsTitle(gap)}>
+            <span className="gname">
+              {gap.name}
+              {gap.variants.length > 1 && (
+                <small>{gap.variants.slice(1).join(", ")}</small>
+              )}
+            </span>
+            <span className="gbar">
+              {gap.dropped > 0 && (
+                <i className="gd" style={{ width: `${widths[i].dropped}%` }} />
+              )}
+              {gap.absent > 0 && (
+                <i className="ga" style={{ width: `${widths[i].absent}%` }} />
+              )}
+            </span>
+            <b
+              title={`${gap.dropped} dropped, ${gap.absent} not in background`}
+            >
+              {gap.dropped}/{gap.absent}
+            </b>
+            <em title="Jobs requiring it">{gap.required} req</em>
+          </li>
+        ))}
+      </ol>
+    </>
   );
 }

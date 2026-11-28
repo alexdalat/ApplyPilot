@@ -19,105 +19,150 @@
       "importance": "required",
       "status": "dropped",
       "cls": "gd",
-      "sources": ["PerfAnno-VSCode"]
+      "sources": ["PerfAnno-VSCode"],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Product design",
       "importance": "required",
       "status": "absent",
       "cls": "ga",
-      "sources": []
+      "sources": [],
+      "kind": "soft",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Software architecture",
       "importance": "required",
       "status": "absent",
       "cls": "ga",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Collaboration",
       "importance": "required",
       "status": "implied",
       "cls": "c0",
-      "sources": []
+      "sources": [],
+      "kind": "soft",
+      "evidence": [15, 22],
+      "note": "Shown by the described work, not the word"
     },
     {
       "name": "Programming",
       "importance": "required",
       "status": "dropped",
       "cls": "gd",
-      "sources": ["CANVAS-MSU Research", "Path Tracer"]
+      "sources": ["CANVAS-MSU Research", "Path Tracer"],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Software design",
       "importance": "required",
       "status": "dropped",
       "cls": "gd",
-      "sources": ["CANVAS-MSU Research", "SessionMaxxing"]
+      "sources": ["CANVAS-MSU Research", "SessionMaxxing"],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Software testing",
       "importance": "required",
       "status": "implied",
       "cls": "c1",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [14],
+      "note": "Shown by the described work, not the word"
     },
     {
       "name": "Technical documentation",
       "importance": "required",
       "status": "implied",
       "cls": "c2",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [16],
+      "note": "Shown by the described work, not the word"
     },
     {
       "name": "Code review",
       "importance": "required",
       "status": "implied",
       "cls": "c3",
-      "sources": []
+      "sources": [],
+      "kind": "soft",
+      "evidence": [22],
+      "note": "Shown by the described work, not the word"
     },
     {
       "name": "Production support",
       "importance": "required",
       "status": "absent",
       "cls": "ga",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Bachelor of Science",
       "importance": "required",
       "status": "matched",
       "cls": "c4",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "TypeScript",
       "importance": "required",
       "status": "matched",
       "cls": "c5",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "SQL",
       "importance": "required",
       "status": "matched",
       "cls": "c6",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "Node.js",
       "importance": "required",
       "status": "dropped",
       "cls": "gd",
-      "sources": ["Connected Traffic Intelligence"]
+      "sources": ["Connected Traffic Intelligence"],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     },
     {
       "name": "AI-assisted development",
       "importance": "required",
       "status": "absent",
       "cls": "ga",
-      "sources": []
+      "sources": [],
+      "kind": "technical",
+      "evidence": [],
+      "note": ""
     }
   ],
   "jd": [
@@ -197,7 +242,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "You\u2019ll be joining the unique combination of a small team in early stages of growth, and a well-developed unconventional product with great potential and much work ahead.",
+          "text": "You’ll be joining the unique combination of a small team in early stages of growth, and a well-developed unconventional product with great potential and much work ahead.",
           "skills": [],
           "cls": null
         }
@@ -336,7 +381,7 @@
           "cls": "c3"
         },
         {
-          "text": " with care, your teammates\u2019 and your AI assistant\u2019s.",
+          "text": " with care, your teammates’ and your AI assistant’s.",
           "skills": [],
           "cls": null
         }
@@ -556,7 +601,7 @@
       "kind": "li",
       "runs": [
         {
-          "text": "Working hours that overlap with New York\u2019s, give or take 3 hours.",
+          "text": "Working hours that overlap with New York’s, give or take 3 hours.",
           "skills": [],
           "cls": null
         }
@@ -580,7 +625,7 @@
       "kind": "li",
       "runs": [
         {
-          "text": "Salary in the range $100k \u2013 $120k",
+          "text": "Salary in the range $100k – $120k",
           "skills": [],
           "cls": null
         }
@@ -676,7 +721,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "Optionally, just for yourself, to tell whether you\u2019d like working at Grist, try our bank puzzle too (without AI). No need to submit this one.",
+          "text": "Optionally, just for yourself, to tell whether you’d like working at Grist, try our bank puzzle too (without AI). No need to submit this one.",
           "skills": [],
           "cls": null
         }
@@ -714,7 +759,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "\u2014 +1(555) 010-0100",
+          "text": "— +1(555) 010-0100",
           "skills": [],
           "cls": null
         }
@@ -726,7 +771,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "\u2014 linkedin.com/in/jane-doe",
+          "text": "— linkedin.com/in/jane-doe",
           "skills": [],
           "cls": null
         }
@@ -738,7 +783,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "\u2014 janedoe.dev",
+          "text": "— janedoe.dev",
           "skills": [],
           "cls": null
         }
@@ -762,7 +807,7 @@
       "kind": "row",
       "runs": [
         {
-          "text": "University of Michigan \u2014 Stephen M. Ross School of Business",
+          "text": "University of Michigan — Stephen M. Ross School of Business",
           "skills": [],
           "cls": null
         }
@@ -786,7 +831,7 @@
       "kind": "row",
       "runs": [
         {
-          "text": "University of Michigan \u2014 College of LSA",
+          "text": "University of Michigan — College of LSA",
           "skills": [],
           "cls": null
         }
@@ -844,7 +889,7 @@
       "kind": "row",
       "runs": [
         {
-          "text": "Peregrine Technologies \u2014 Machine Learning Intern",
+          "text": "Peregrine Technologies — Machine Learning Intern",
           "skills": [],
           "cls": null
         }
@@ -856,7 +901,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "May 2025 \u2013 July 2025",
+          "text": "May 2025 – July 2025",
           "skills": [],
           "cls": null
         }
@@ -916,7 +961,7 @@
       "kind": "row",
       "runs": [
         {
-          "text": "PerfAnno-VSCode \u2014 Creator and Maintainer",
+          "text": "PerfAnno-VSCode — Creator and Maintainer",
           "skills": [],
           "cls": null
         }
@@ -928,7 +973,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "May 2024 \u2013 Present",
+          "text": "May 2024 – Present",
           "skills": [],
           "cls": null
         }
@@ -976,7 +1021,7 @@
       "kind": "row",
       "runs": [
         {
-          "text": "SessionMaxxing \u2014 Creator",
+          "text": "SessionMaxxing — Creator",
           "skills": [],
           "cls": null
         }
@@ -988,7 +1033,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "September 2026 \u2013 Present",
+          "text": "September 2026 – Present",
           "skills": [],
           "cls": null
         }
@@ -1046,7 +1091,7 @@
       "kind": "row",
       "runs": [
         {
-          "text": "Cafe Chronicles \u2014 Creator",
+          "text": "Cafe Chronicles — Creator",
           "skills": [],
           "cls": null
         }
@@ -1058,7 +1103,7 @@
       "kind": "p",
       "runs": [
         {
-          "text": "September 2024 \u2013 Present",
+          "text": "September 2024 – Present",
           "skills": [],
           "cls": null
         }
@@ -1102,7 +1147,7 @@
       "kind": "li",
       "runs": [
         {
-          "text": "Built a caf\u00e9 rating application that scored Ann Arbor caf\u00e9s by each member's own priorities across 11 attributes, drawing 70 members who rated 76 caf\u00e9s",
+          "text": "Built a café rating application that scored Ann Arbor cafés by each member's own priorities across 11 attributes, drawing 70 members who rated 76 cafés",
           "skills": [],
           "cls": null
         }

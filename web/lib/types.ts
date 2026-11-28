@@ -3,6 +3,8 @@ export type Tab = (typeof TABS)[number];
 
 export type SkillStatus = "matched" | "implied" | "dropped" | "absent";
 export type GapStatus = "dropped" | "absent";
+export const SKILL_KINDS = ["technical", "soft"] as const;
+export type SkillKind = (typeof SKILL_KINDS)[number];
 
 export interface FunnelStep {
   label: string;
@@ -53,7 +55,12 @@ export interface SkillJobHeader {
   counts: Record<SkillStatus, number>;
 }
 
-export type GapRank = { name: string } & Record<GapStatus, number>;
+export interface GapRank extends Record<GapStatus, number> {
+  name: string;
+  kind: SkillKind;
+  required: number;
+  variants: string[];
+}
 
 export interface SkillIndex {
   generatedAt: string;
@@ -77,10 +84,13 @@ export interface Block {
 
 export interface SkillResult {
   name: string;
+  kind: SkillKind;
   importance: "required" | "preferred";
   status: SkillStatus;
   cls: string;
   sources: string[];
+  evidence: number[];
+  note: string;
 }
 
 export interface SkillJob extends SkillJobHeader {

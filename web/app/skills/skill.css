@@ -137,6 +137,29 @@
     border-bottom: 1px solid var(--line);
     background: var(--panel);
   }
+  .key {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 18px;
+    padding: 6px 24px;
+    font-size: 12px;
+    color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  .key > span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .key .chip {
+    padding: 2px 4px;
+    cursor: default;
+  }
+  .key .dots {
+    position: static;
+    display: inline-flex;
+  }
   .chip {
     display: inline-flex;
     align-items: center;
@@ -592,7 +615,7 @@
   }
   .granks li {
     display: grid;
-    grid-template-columns: 170px 1fr 24px;
+    grid-template-columns: 150px 1fr 34px 40px;
     align-items: center;
     gap: 10px;
     font-size: 12.5px;
@@ -616,5 +639,36 @@
   .granks b {
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+  .gkind {
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin: 14px 0 4px;
+  }
+  .gname small {
+    display: block;
+    font-size: 10.5px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .gname {
+    white-space: normal;
+  }
+  .granks em {
+    font-style: normal;
+    font-size: 11px;
+    color: var(--muted);
+    text-align: right;
+  }
+  .kind-h {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    align-self: center;
+    margin-left: 8px;
   }
 }
