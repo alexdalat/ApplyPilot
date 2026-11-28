@@ -399,7 +399,10 @@ def _worker_loop_body(
                         nh_detail = nh_detail.strip()
 
                     # --- Screening Q&A: interactive TUI answers + relaunch ---
-                    if nh_reason == "screening_questions" and screening_qs:
+                    # In no_hitl mode nobody answers the prompt (stdin is often
+                    # not a TTY), so the Q&A relaunch would loop on blank
+                    # answers; fall through to _run_hitl, which parks the job.
+                    if nh_reason == "screening_questions" and screening_qs and not no_hitl:
                         add_event(f"[W{worker_id}] Q&A: {len(screening_qs)} question(s) — waiting for answers")
                         update_state(worker_id, status="waiting_answer",
                                      last_action=f"Q&A: {len(screening_qs)} question(s)")
