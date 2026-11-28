@@ -7,7 +7,7 @@ import pytest
 
 from applypilot.scoring.master_resume import load_master
 from applypilot.skill_match import (
-    ABSENT, DROPPED, IMPLIED, MATCHED, SKILLS_SUFFIX, Skill,
+    ABSENT, DROPPED, EXTRACT_ATTEMPTS, IMPLIED, MATCHED, SKILLS_SUFFIX, Skill,
     jd_body, load_or_extract_skills, match_job, parse_skills, segments, sibling, term_pattern,
 )
 
@@ -94,6 +94,28 @@ def test_extraction_is_cached_next_to_the_tailored_resume(tailored):
     assert sibling(tailored, SKILLS_SUFFIX).exists()
     assert second == first
     assert Skill("SQL", "required", ("PostgreSQL", "MySQL", "SQLite"), ("SQL",)) in first
+
+
+class SequenceClient:
+    def __init__(self, replies: list[str]):
+        self.replies = list(replies)
+
+    def ask(self, prompt: str, **_) -> str:
+        return self.replies.pop(0)
+
+
+def test_extraction_reasks_after_an_empty_skills_list(tailored):
+    client = SequenceClient(['{"skills": []}', LLM_REPLY])
+    skills = load_or_extract_skills(tailored, lambda: client)
+
+    assert Skill("SQL", "required", ("PostgreSQL", "MySQL", "SQLite"), ("SQL",)) in skills
+
+
+def test_extraction_failure_names_the_job_and_writes_no_cache(tailored):
+    client = SequenceClient(['{"skills": []}'] * EXTRACT_ATTEMPTS)
+    with pytest.raises(ValueError, match=rf"{STEM}\.txt: expected a non-empty 'skills' list"):
+        load_or_extract_skills(tailored, lambda: client)
+    assert not sibling(tailored, SKILLS_SUFFIX).exists()
 
 
 def _status(match, name: str) -> str:

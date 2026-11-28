@@ -14,6 +14,9 @@ JOB_SUFFIX = "_JOB.txt"
 SKILLS_SUFFIX = "_SKILLS.json"
 IMPORTANCE_LEVELS = ("required", "preferred")
 EXTRACT_MAX_TOKENS = 8192
+# Fallback models occasionally answer with an empty skills list; a fresh ask usually succeeds.
+EXTRACT_ATTEMPTS = 3
+REPLY_EXCERPT_CHARS = 300
 
 # Terms this short ("Go", "R", "C") are ordinary words in other casings.
 CASE_SENSITIVE_MAX_LEN = 2
@@ -138,8 +141,16 @@ def skills_to_json(skills: list[Skill]) -> dict:
 
 
 def extract_skills(client, description: str) -> list[Skill]:
-    raw = client.ask(EXTRACT_PROMPT.format(description=description), max_tokens=EXTRACT_MAX_TOKENS)
-    return parse_skills(extract_json(raw))
+    prompt = EXTRACT_PROMPT.format(description=description)
+    for _ in range(EXTRACT_ATTEMPTS):
+        raw = client.ask(prompt, max_tokens=EXTRACT_MAX_TOKENS)
+        try:
+            return parse_skills(extract_json(raw))
+        except ValueError as error:
+            last_error = error
+    raise ValueError(
+        f"{last_error} after {EXTRACT_ATTEMPTS} attempts; last reply: {raw[:REPLY_EXCERPT_CHARS]!r}"
+    ) from last_error
 
 
 def load_or_extract_skills(tailored_txt: Path, client_factory) -> list[Skill]:
@@ -148,7 +159,10 @@ def load_or_extract_skills(tailored_txt: Path, client_factory) -> list[Skill]:
     if cache.exists():
         return parse_skills(json.loads(cache.read_text(encoding="utf-8")))
     description = jd_body(sibling(tailored_txt, JOB_SUFFIX).read_text(encoding="utf-8"))
-    skills = extract_skills(client_factory(), description)
+    try:
+        skills = extract_skills(client_factory(), description)
+    except ValueError as error:
+        raise ValueError(f"{tailored_txt.name}: {error}") from error
     cache.write_text(json.dumps(skills_to_json(skills), indent=2), encoding="utf-8")
     return skills
 
