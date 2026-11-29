@@ -69,6 +69,16 @@ def test_a_named_job_is_retailored_even_when_tailored_after_the_master(env, tail
     assert [job["url"] for job in tailor._retailor_jobs(env, [url])] == [url]
 
 
+def test_legacy_docx_tailoring_is_not_retailored(env, tailored, seed_job, tmp_path):
+    tailored(url_suffix="master-era")
+    legacy = seed_job(env, url_suffix="legacy", state="ready_to_apply", tailored_at=BEFORE_MASTER,
+                      tailored_resume_path=str(tmp_path / "Jane_Doe_old.docx"))["url"]
+
+    assert legacy not in [job["url"] for job in tailor._retailor_jobs(env, None)]
+    with pytest.raises(ValueError, match="Not re-tailorable"):
+        tailor.run_retailoring([legacy])
+
+
 def test_naming_an_applied_job_raises(env, tailored):
     url = tailored(url_suffix="sent", state="applied")["url"]
 

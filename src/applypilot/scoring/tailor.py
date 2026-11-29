@@ -514,7 +514,8 @@ def master_changed_at(master_path: Path) -> str:
 
 def _retailor_jobs(conn, urls: list[str] | None) -> list[dict]:
     states = ",".join("?" * len(RETAILOR_STATES))
-    base = f"SELECT * FROM jobs WHERE tailored_resume_path IS NOT NULL AND state IN ({states})"
+    # Only master-era resumes (.txt); older .docx tailoring predates the master and has no plain text to restore.
+    base = f"SELECT * FROM jobs WHERE tailored_resume_path LIKE '%.txt' AND state IN ({states})"
     if urls is None:
         rows = conn.execute(f"{base} AND tailored_at < ? ORDER BY fit_score DESC",
                             (*RETAILOR_STATES, master_changed_at(MASTER_RESUME_PATH))).fetchall()
@@ -524,7 +525,8 @@ def _retailor_jobs(conn, urls: list[str] | None) -> list[dict]:
     missing = set(urls) - {r["url"] for r in rows}
     if missing:
         raise ValueError(
-            f"Not re-tailorable (untailored, or state not in {', '.join(RETAILOR_STATES)}): {', '.join(sorted(missing))}"
+            f"Not re-tailorable (no master-tailored .txt resume, or state not in {', '.join(RETAILOR_STATES)}): "
+            f"{', '.join(sorted(missing))}"
         )
     return rows
 
