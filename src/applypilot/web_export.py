@@ -46,6 +46,8 @@ FUNNEL = (
     ("Applied", "applied", "#10b981"),
 )
 
+LEGACY_COVER_SUFFIX = ".docx"
+
 _PIPELINE_COLUMNS = f"""
     url, title, salary, location, site, company, substr(full_description, 1, {PREVIEW_CHARS}) AS full_description,
     application_url, detail_error, fit_score, score_reasoning, tailored_resume_path, tailor_attempts,
@@ -78,6 +80,13 @@ def _skill_stem(row) -> str | None:
     return preview_stem(row["url"])
 
 
+def _cover_letter_text(path: str | None) -> str | None:
+    """Plain text of the job's cover letter; None when it has none or it is a pre-master .docx with no .txt copy."""
+    if not path or path.endswith(LEGACY_COVER_SUFFIX):
+        return None
+    return Path(path).with_suffix(".txt").read_text(encoding="utf-8")
+
+
 def _job_card(row) -> dict:
     stage, tab = _classify_job(row)
     reasoning = (row["score_reasoning"] or "").split("\n")
@@ -97,6 +106,7 @@ def _job_card(row) -> dict:
         "preview": row["full_description"] or "",
         "applicationUrl": row["application_url"] or "",
         "skillStem": _skill_stem(row),
+        "coverLetter": _cover_letter_text(row["cover_letter_path"]),
     }
 
 
@@ -149,6 +159,9 @@ def skill_job(view: JobView, master_at: str) -> dict:
         **_job_header(view),
         "resumeSource": view.resume_source,
         "tailoring": _tailoring(view, master_at),
+        "coverLetter": (
+            _cover_letter_text(view.job["cover_letter_path"]) if view.resume_source == TAILORED_SOURCE else None
+        ),
         "skills": [
             {
                 "name": result.skill.name,

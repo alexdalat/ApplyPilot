@@ -1,0 +1,9 @@
+Dear Grist hiring team,
+
+I'm applying for the Software Engineer role. At Peregrine Technologies I built the ingestion service that moved sensor data into the analytics warehouse, and the job description's focus on reliable data pipelines is the work I want to keep doing.
+
+On the path tracer project I wrote the Monte Carlo renderer in C++ and profiled it until frame times dropped enough to iterate on scenes interactively. That habit of measuring before changing code is what I'd bring to Grist's backend.
+
+I'd like to talk about how the ingestion work maps onto Grist's import pipeline.
+
+Jane Doe

@@ -34,6 +34,7 @@ export interface JobCard {
   preview: string;
   applicationUrl: string;
   skillStem: string | null;
+  coverLetter: string | null;
 }
 
 export interface PipelineSnapshot {
@@ -104,6 +105,7 @@ export interface Tailoring {
 export interface SkillJob extends SkillJobHeader {
   resumeSource: ResumeSource;
   tailoring: Tailoring | null;
+  coverLetter: string | null;
   skills: SkillResult[];
   jd: Block[];
   resume: Block[];

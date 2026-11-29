@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { CoverLetter } from "@/components/CoverLetter";
 import type { JobCard, StageMeta } from "@/lib/types";
 
 const HIGH_FIT = 7;
@@ -75,6 +76,9 @@ export function JobCardView({
         )}
         {job.skillStem && (
           <Link href={`/skills/${job.skillStem}`}>Skill match →</Link>
+        )}
+        {job.coverLetter && (
+          <CoverLetter title={job.title} text={job.coverLetter} />
         )}
       </div>
     </article>

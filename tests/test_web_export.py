@@ -27,6 +27,7 @@ STEM = "Jane_Doe_Software_Engineer_c2db09a6"
 LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
 JUDGE_REPLY = (TRIO / "llm_judge_response.json").read_text(encoding="utf-8")
 MASTER_JUDGE_REPLY = (TRIO / "llm_master_judge_response.json").read_text(encoding="utf-8")
+COVER_LETTER = (TRIO / f"{STEM}_CL.txt").read_text(encoding="utf-8")
 JD_TEXT = (TRIO / f"{STEM}_JOB.txt").read_text(encoding="utf-8").partition("\n\n")[2].strip()
 GAP_NAMES = ("Software architecture", "Product design", "Cross-functional collaboration",
              "Technical documentation", "Production support", "Problem solving")
@@ -77,9 +78,11 @@ def tailored_jobs(conn, seed_job, tmp_path):
     cached = _copy_trio(tmp_path / "tr", STEM, with_skills=True)
     uncached = _copy_trio(tmp_path / "tr", "Jane_Doe_Backend_Engineer_0badf00d", with_skills=False)
     seed_job(conn, url_suffix="cached", title="Software Engineer", company="Grist",
-             tailored_resume_path=str(cached), tailored_at=AFTER_MASTER, fit_score=9, state="tailored")
+             tailored_resume_path=str(cached), tailored_at=AFTER_MASTER, fit_score=9, state="ready_to_apply",
+             cover_letter_path=str(cached.parent / f"{STEM}_CL.pdf"))
     seed_job(conn, url_suffix="uncached", title="Backend Engineer", company="Plover",
-             tailored_resume_path=str(uncached), tailored_at=AFTER_MASTER, fit_score=8, state="tailored")
+             tailored_resume_path=str(uncached), tailored_at=AFTER_MASTER, fit_score=8, state="tailored",
+             cover_letter_path=None)
     return cached, uncached
 
 
@@ -107,7 +110,7 @@ def test_pipeline_snapshot_classifies_stage_and_tab(conn, seed_job):
 
 
 def test_pipeline_snapshot_flags_post_scoring_jobs_as_exempt_from_the_score_gate(conn, seed_job):
-    seed_job(conn, title="Ready", fit_score=2, cover_letter_path="/tmp/cover.pdf")
+    seed_job(conn, title="Ready", fit_score=2, cover_letter_path=str(TRIO / f"{STEM}_CL.pdf"))
     seed_job(conn, title="Scored", fit_score=9, **PLAIN)
 
     snapshot = web_export.pipeline_snapshot()
@@ -142,6 +145,23 @@ def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_job
 def _skill_job(stem: str = STEM) -> dict:
     views, _ = web_export.skill_views(FakeClient())
     return web_export.skill_job(next(v for v in views if v.stem == stem), web_export.master_changed_at(config.MASTER_RESUME_PATH))
+
+
+def test_pipeline_card_carries_the_cover_letter_text(tailored_jobs):
+    snapshot = web_export.pipeline_snapshot()
+
+    assert _card(snapshot, "Software Engineer")["coverLetter"] == COVER_LETTER
+    assert _card(snapshot, "Backend Engineer")["coverLetter"] is None
+
+
+def test_pipeline_card_of_a_legacy_docx_cover_letter_has_no_text(conn, seed_job):
+    seed_job(conn, title="Old", fit_score=8, tailored_resume_path=None, cover_letter_path="/gone/Old_CL.docx")
+
+    assert _card(web_export.pipeline_snapshot(), "Old")["coverLetter"] is None
+
+
+def test_skill_job_carries_the_cover_letter_text(tailored_jobs):
+    assert _skill_job()["coverLetter"] == COVER_LETTER
 
 
 def test_skill_job_carries_when_it_was_tailored(tailored_jobs):

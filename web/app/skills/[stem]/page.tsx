@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment, Suspense } from "react";
+import { CoverLetter } from "@/components/CoverLetter";
 import { Loading } from "@/components/Loading";
 import { RetailorButton } from "@/components/RetailorButton";
 import { Runs } from "@/components/Runs";
@@ -205,6 +206,9 @@ async function JobView({
             <a href={job.url} target="_blank" rel="noopener">
               Posting ↗
             </a>
+            {job.coverLetter && (
+              <CoverLetter title={job.title} text={job.coverLetter} />
+            )}
             {job.tailoring?.retailorable && <RetailorButton url={job.url} />}
           </div>
         </div>

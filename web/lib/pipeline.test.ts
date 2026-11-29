@@ -20,6 +20,7 @@ function job(title: string, overrides: Partial<JobCard>): JobCard {
     preview: "",
     applicationUrl: "",
     skillStem: null,
+    coverLetter: null,
     ...overrides,
   };
 }
