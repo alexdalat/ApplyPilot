@@ -93,7 +93,10 @@ export interface SkillResult {
   note: string;
 }
 
+export type ResumeSource = "tailored" | "master";
+
 export interface SkillJob extends SkillJobHeader {
+  resumeSource: ResumeSource;
   skills: SkillResult[];
   jd: Block[];
   resume: Block[];

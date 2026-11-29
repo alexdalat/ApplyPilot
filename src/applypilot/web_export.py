@@ -13,9 +13,11 @@ from applypilot import config
 from applypilot.database import get_connection, get_stats
 from applypilot.skill_dashboard import (
     JobView,
+    build_preview,
     build_views,
     gap_ranking,
     jd_blocks,
+    preview_stem,
     resume_blocks,
     skill_classes,
     tailored_jobs,
@@ -62,10 +64,16 @@ def _has_skills(tailored_path: str) -> bool:
     return skills_current(Path(tailored_path))
 
 
-def _skill_stem(tailored_path: str | None) -> str | None:
-    if not tailored_path or not tailored_path.endswith(".txt") or not _has_skills(tailored_path):
+def _skill_stem(row) -> str | None:
+    """Tailored jobs link once their JD skills are cached; untailored scored jobs link to a master-resume preview."""
+    tailored_path = row["tailored_resume_path"]
+    if tailored_path:
+        if not tailored_path.endswith(".txt") or not _has_skills(tailored_path):
+            return None
+        return Path(tailored_path).stem
+    if row["fit_score"] is None or not (row["full_description"] or "").strip():
         return None
-    return Path(tailored_path).stem
+    return preview_stem(row["url"])
 
 
 def _job_card(row) -> dict:
@@ -86,7 +94,7 @@ def _job_card(row) -> dict:
         "reasoning": reasoning[1][:REASONING_CHARS] if len(reasoning) > 1 else "",
         "preview": row["full_description"] or "",
         "applicationUrl": row["application_url"] or "",
-        "skillStem": _skill_stem(row["tailored_resume_path"]),
+        "skillStem": _skill_stem(row),
     }
 
 
@@ -109,7 +117,7 @@ def pipeline_snapshot() -> dict:
 def _job_header(view: JobView) -> dict:
     match = view.match
     return {
-        "stem": view.tailored_txt.stem,
+        "stem": view.stem,
         "title": view.job["title"],
         "company": view.company,
         "score": view.job["fit_score"],
@@ -122,10 +130,11 @@ def _job_header(view: JobView) -> dict:
 
 
 def skill_job(view: JobView) -> dict:
-    """Highlighted JD and resume blocks for one tailored job."""
+    """Highlighted JD and resume blocks for one job."""
     classes = skill_classes(view.match)
     return {
         **_job_header(view),
+        "resumeSource": view.resume_source,
         "skills": [
             {
                 "name": result.skill.name,
@@ -181,9 +190,10 @@ def write_snapshot(out_dir: Path, client=None) -> None:
     views, pending = skill_views(client)
     current = set()
     for view in views:
-        name = view.tailored_txt.stem + JSON_SUFFIX
+        name = view.stem + JSON_SUFFIX
         _write_json(jobs_dir / name, skill_job(view))
         current.add(name)
+    # Preview pages go too: the page rebuilds them from their sidecars, re-judging if the master changed.
     for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
         if stale.name not in current:
             stale.unlink()
@@ -197,12 +207,27 @@ def refresh(out_dir: Path, client=None) -> None:
     write_snapshot(out_dir, client)
 
 
+def write_skill_preview(out_dir: Path, url: str, client=None) -> Path:
+    """Match one job against the master resume and write its skill page; returns the page path."""
+    view = build_preview(url, client)
+    jobs_dir = out_dir / SKILL_JOBS_DIR
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    path = jobs_dir / (view.stem + JSON_SUFFIX)
+    _write_json(path, skill_job(view))
+    return path
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m applypilot.web_export")
     parser.add_argument("out_dir", type=Path, nargs="?", default=None)
+    parser.add_argument("--skill-job", metavar="URL", help="write the master-resume skill page for one job")
     args = parser.parse_args(argv)
     config.load_env()
-    refresh(args.out_dir or default_dir())
+    out_dir = args.out_dir or default_dir()
+    if args.skill_job:
+        write_skill_preview(out_dir, args.skill_job)
+    else:
+        refresh(out_dir)
 
 
 if __name__ == "__main__":

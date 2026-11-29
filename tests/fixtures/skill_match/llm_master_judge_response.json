@@ -1,0 +1,17 @@
+```json
+{"verdicts": [
+  {"id": 0, "status": "resume", "evidence": [39, 43], "sources": [], "note": "Merged feature pull requests and built a scheduler app"},
+  {"id": 1, "status": "absent", "evidence": [], "sources": [], "note": "No system architecture work described"},
+  {"id": 2, "status": "absent", "evidence": [], "sources": [], "note": "No product envisioning or product design work shown"},
+  {"id": 3, "status": "resume", "evidence": [15], "sources": [], "note": "Worked with traffic engineers to ship a new visualization"},
+  {"id": 4, "status": "resume", "evidence": [19, 39], "sources": [], "note": "Automated test suites and merged pull requests guard code quality"},
+  {"id": 5, "status": "resume", "evidence": [19, 40], "sources": [], "note": "Authored automated test suites run in CI"},
+  {"id": 6, "status": "absent", "evidence": [], "sources": [], "note": "Documented evaluation results, not code or APIs"},
+  {"id": 7, "status": "resume", "evidence": [39], "sources": [], "note": "Merged pull requests from outside contributors"},
+  {"id": 8, "status": "absent", "evidence": [], "sources": [], "note": "No on-call or production support duty anywhere"},
+  {"id": 9, "status": "resume", "evidence": [43, 61], "sources": [], "note": "Wrote TypeScript and C++ software"},
+  {"id": 10, "status": "resume", "evidence": [44], "sources": [], "note": "Designed a scheduler's ranking and gating logic"},
+  {"id": 15, "status": "resume", "evidence": [45], "sources": [], "note": "Shipped a Claude Code skill used in the workflow"},
+  {"id": 16, "status": "resume", "evidence": [49], "sources": [], "note": "Diagnosed rollout drift in a predecessor model"}
+]}
+```

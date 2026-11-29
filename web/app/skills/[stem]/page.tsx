@@ -6,10 +6,12 @@ import { Runs } from "@/components/Runs";
 import { SkillBoard } from "@/components/SkillBoard";
 import { type BlockGroup, groupBlocks } from "@/lib/blocks";
 import { withEvidence } from "@/lib/evidence";
+import { buildPreview, isPreviewStem } from "@/lib/preview";
 import { getSkillJob } from "@/lib/snapshot";
 import {
   type Block,
   type GapStatus,
+  type ResumeSource,
   SKILL_KINDS,
   type SkillJob,
   type SkillResult,
@@ -26,6 +28,10 @@ const STATUS_LABEL: Record<SkillStatus, string> = {
   absent: "absent",
 };
 const KIND_LABEL = { technical: "Technical", soft: "Soft" } as const;
+const RESUME_HEADING: Record<ResumeSource, string> = {
+  tailored: "Tailored resume",
+  master: "Master resume",
+};
 const isGap = (result: SkillResult) =>
   result.status === "dropped" || result.status === "absent";
 
@@ -162,9 +168,14 @@ async function JobView({
   params,
 }: Pick<PageProps<"/skills/[stem]">, "params">) {
   const { stem } = await params;
-  const job = await getSkillJob(stem);
+  let job = await getSkillJob(stem);
+  if (!job && isPreviewStem(stem)) {
+    await buildPreview(stem);
+    job = await getSkillJob(stem);
+  }
   if (!job) notFound();
   const resume = withEvidence(job.resume, job.skills);
+  const tailored = job.resumeSource === "tailored";
 
   return (
     <SkillBoard>
@@ -205,7 +216,9 @@ async function JobView({
           </svg>
           <Kpi value={job.counts.matched} label="Matched" cls="k-m" />
           <Kpi value={job.counts.implied} label="By meaning" cls="k-i" />
-          <Kpi value={job.counts.dropped} label="Dropped" cls="k-d" />
+          {tailored && (
+            <Kpi value={job.counts.dropped} label="Dropped" cls="k-d" />
+          )}
           <Kpi value={job.counts.absent} label="Missing" cls="k-a" />
         </div>
       </header>
@@ -247,9 +260,11 @@ async function JobView({
           </span>
           Bullet shows skill by meaning
         </span>
-        <span>
-          <mark className="gd">skill</mark> Dropped by tailoring
-        </span>
+        {tailored && (
+          <span>
+            <mark className="gd">skill</mark> Dropped by tailoring
+          </span>
+        )}
         <span>
           <mark className="ga">skill</mark> Not in background
         </span>
@@ -261,7 +276,7 @@ async function JobView({
         </section>
         <div className="gutter" />
         <section className="pane cv" id="resume">
-          <h2>Tailored resume</h2>
+          <h2>{RESUME_HEADING[job.resumeSource]}</h2>
           <div className="paper">
             <Groups
               groups={groupBlocks(resume)}
@@ -271,10 +286,14 @@ async function JobView({
         </section>
         <aside className="pane gaps">
           <h2>Gaps</h2>
-          <h3 className="gd-h">
-            Dropped by tailoring <b>{job.counts.dropped}</b>
-          </h3>
-          <GapList job={job} status="dropped" />
+          {tailored && (
+            <>
+              <h3 className="gd-h">
+                Dropped by tailoring <b>{job.counts.dropped}</b>
+              </h3>
+              <GapList job={job} status="dropped" />
+            </>
+          )}
           <h3 className="ga-h">
             Not in background <b>{job.counts.absent}</b>
           </h3>

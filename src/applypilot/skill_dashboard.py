@@ -1,7 +1,8 @@
-"""Skill-match view data: per tailored job, the JD and resume split into skill-highlighted runs, plus gap rankings."""
+"""Skill-match view data: per job, the JD and resume split into skill-highlighted runs, plus gap rankings."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,7 @@ from rich.console import Console
 
 from applypilot import config
 from applypilot.database import get_connection
-from applypilot.scoring.master_resume import load_master
+from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
 from applypilot.scoring.tailor import display_company
 from applypilot.skill_match import (
@@ -23,12 +24,17 @@ from applypilot.skill_match import (
     DROPPED,
     JOB_SUFFIX,
     KINDS,
+    MASTER_JUDGE,
+    MATCH_SUFFIX,
     REASK_SUFFIX,
     REPLY_EXCERPT_CHARS,
+    SKILLS_SUFFIX,
     JobMatch,
     jd_body,
+    load_or_extract,
     load_or_extract_skills,
     load_or_judge,
+    load_or_judge_cached,
     match_current,
     match_job,
     segments,
@@ -70,6 +76,12 @@ NAMES:
 {names}
 """
 
+TAILORED_SOURCE, MASTER_SOURCE = "tailored", "master"
+PREVIEW_DIR_NAME = "skill_previews"
+# Tailored stems start with the candidate's name, so this prefix cannot collide with them.
+PREVIEW_PREFIX = "job_"
+PREVIEW_HASH_CHARS = 16
+
 _SECTION_RE = re.compile(r"^[A-Z][A-Z &/]+$")
 _ROW_SEPARATOR = " | "
 _ENTRY_DASH = " — "
@@ -78,9 +90,10 @@ _ENTRY_DASH = " — "
 @dataclass
 class JobView:
     job: dict
-    tailored_txt: Path
+    stem: str
     jd_text: str
     match: JobMatch
+    resume_source: str = TAILORED_SOURCE
 
     @property
     def company(self) -> str:
@@ -327,5 +340,44 @@ def build_views(jobs: list[dict], client=None) -> list[JobView]:
     for job, path, skills, verdicts in zip(jobs, paths, skill_lists, verdict_maps):
         jd_text = jd_body(sibling(path, JOB_SUFFIX).read_text(encoding="utf-8"))
         match = match_job(skills, path.read_text(encoding="utf-8"), verdicts)
-        views.append(JobView(job=job, tailored_txt=path, jd_text=jd_text, match=match))
+        views.append(JobView(job=job, stem=path.stem, jd_text=jd_text, match=match))
     return views
+
+
+def preview_stem(url: str) -> str:
+    """Stable page stem for a job matched against the master resume."""
+    return PREVIEW_PREFIX + hashlib.sha256(url.encode("utf-8")).hexdigest()[:PREVIEW_HASH_CHARS]
+
+
+def preview_dir() -> Path:
+    return config.APP_DIR / PREVIEW_DIR_NAME
+
+
+def _preview_job(url: str) -> dict:
+    row = get_connection().execute("""
+        SELECT url, title, company, site, strategy, application_url, fit_score, state, full_description
+        FROM jobs WHERE url = ?
+    """, (url,)).fetchone()
+    if row is None:
+        raise LookupError(f"no job with url {url!r}")
+    if not (row["full_description"] or "").strip():
+        raise ValueError(f"job {url!r} has no description to extract skills from")
+    return dict(row)
+
+
+def build_preview(url: str, client=None) -> JobView:
+    """Match one job's JD against the master resume, extracting and judging on a cache miss."""
+    job = _preview_job(url)
+    stem = preview_stem(url)
+    directory = preview_dir()
+    directory.mkdir(parents=True, exist_ok=True)
+    master = load_master(config.MASTER_RESUME_PATH)
+    resume_text = to_plain_text(master)
+    description = job["full_description"].strip()
+    factory = _client_factory(client)
+    skills = load_or_extract(directory / f"{stem}{SKILLS_SUFFIX}", lambda: description, factory, stem)
+    verdicts = load_or_judge_cached(
+        directory / f"{stem}{MATCH_SUFFIX}", skills, resume_text, master, factory, MASTER_JUDGE, stem,
+    )
+    match = match_job(skills, resume_text, verdicts)
+    return JobView(job=job, stem=stem, jd_text=description, match=match, resume_source=MASTER_SOURCE)

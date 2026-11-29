@@ -6,13 +6,14 @@ from pathlib import Path
 
 import pytest
 
-from applypilot.scoring.master_resume import load_master
+from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.skill_match import (
     ABSENT,
     DROPPED,
     EXTRACT_ATTEMPTS,
     IMPLIED,
     JUDGE_ATTEMPTS,
+    MASTER_JUDGE,
     MATCH_SUFFIX,
     MATCHED,
     SKILLS_SCHEMA_VERSION,
@@ -20,6 +21,7 @@ from applypilot.skill_match import (
     Skill,
     Verdict,
     jd_body,
+    judge_skills,
     load_or_extract_skills,
     load_or_judge,
     match_job,
@@ -37,6 +39,8 @@ STEM = "Jane_Doe_Software_Engineer_c2db09a6"
 LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
 JUDGE_REPLY = (TRIO / "llm_judge_response.json").read_text(encoding="utf-8")
 JUDGE_DATA = json.loads(JUDGE_REPLY.strip().removeprefix("```json").removesuffix("```"))
+MASTER_JUDGE_REPLY = (TRIO / "llm_master_judge_response.json").read_text(encoding="utf-8")
+MASTER_JUDGE_DATA = json.loads(MASTER_JUDGE_REPLY.strip().removeprefix("```json").removesuffix("```"))
 SQL = Skill("SQL", "required", "technical", ("relational databases", "PostgreSQL", "MySQL", "database queries"), ("SQL",))
 # A `_SKILLS.json` written before skills had a kind or the sidecar had a version.
 OLD_CACHE = {"skills": [{"name": "SQL", "importance": "required", "jd_phrases": ["SQL"], "aliases": ["PostgreSQL"]}]}
@@ -281,3 +285,59 @@ def test_match_job_rejects_verdicts_for_the_wrong_skills():
     skills = [Skill("SQL", "required", "technical"), Skill("Kubernetes", "required", "technical")]
     with pytest.raises(ValueError, match="expected the unmatched"):
         match_job(skills, "Jane Doe\n- Wrote SQL", {0: Verdict(ABSENT, (), (), "no")})
+
+
+def _master_reply_with(edit) -> str:
+    verdicts = json.loads(json.dumps(MASTER_JUDGE_DATA["verdicts"]))
+    edit(verdicts)
+    return json.dumps({"verdicts": verdicts})
+
+
+def _judge_master(skills, master, client):
+    return judge_skills(client, skills, to_plain_text(master), master, MASTER_JUDGE)
+
+
+def test_master_judge_sends_only_the_master_and_offers_no_master_status(skills, master):
+    client = FakeClient(MASTER_JUDGE_REPLY)
+    _judge_master(skills, master, client)
+
+    prompt = client.prompts[0]
+    assert "RESUME (numbered lines):\n[0] Jane Doe" in prompt
+    assert "TAILORED RESUME" not in prompt and "MASTER RESUME" not in prompt
+    assert '- "master"' not in prompt
+
+
+def test_master_judge_maps_resume_lines_to_implied_with_evidence(skills, master):
+    verdicts = _judge_master(skills, master, FakeClient(MASTER_JUDGE_REPLY))
+    match = match_job(skills, to_plain_text(master), verdicts)
+
+    collaboration = _result(match, "Cross-functional collaboration")
+    assert collaboration.status == IMPLIED
+    assert collaboration.evidence == [15]
+    assert match.resume_lines[15].startswith("- Communicated with traffic engineers")
+    assert (match.count(MATCHED), match.count(IMPLIED), match.count(DROPPED), match.count(ABSENT)) == (4, 9, 0, 4)
+
+
+def test_master_judge_rejects_a_dropped_verdict_and_reasks(skills, master):
+    dropped = _master_reply_with(lambda vs: _verdict(vs, 3).update(
+        status="master", evidence=[], sources=["Connected Traffic Intelligence"],
+    ))
+    client = SequenceClient([dropped, MASTER_JUDGE_REPLY])
+    verdicts = _judge_master(skills, master, client)
+
+    assert "id 3: status 'master' is not one of ['resume', 'absent']" in client.prompts[1]
+    assert verdicts[3].status == IMPLIED
+
+
+def test_master_judge_gives_up_on_repeated_dropped_verdicts(skills, master):
+    dropped = _master_reply_with(lambda vs: _verdict(vs, 8).update(status="master", sources=["Education"]))
+    with pytest.raises(ValueError, match="id 8: status 'master' is not one of"):
+        _judge_master(skills, master, SequenceClient([dropped] * JUDGE_ATTEMPTS))
+
+
+def test_master_judge_rejects_sources_on_any_verdict(skills, master):
+    cited = _master_reply_with(lambda vs: _verdict(vs, 8).update(sources=["Education"]))
+    client = SequenceClient([cited, MASTER_JUDGE_REPLY])
+    _judge_master(skills, master, client)
+
+    assert "id 8: sources must be empty" in client.prompts[1]

@@ -29,6 +29,17 @@ export function dataDir(): string {
   return dir;
 }
 
+export const EXPORT_MODULE = "applypilot.web_export";
+
+export function pythonBin(): string {
+  const python = process.env.APPLYPILOT_PYTHON;
+  if (!python)
+    throw new Error(
+      "APPLYPILOT_PYTHON is not set; start the app with `applypilot dashboard`",
+    );
+  return python;
+}
+
 export function getPipeline(): Promise<PipelineSnapshot> {
   return readJson(path.join(dataDir(), PIPELINE_FILE));
 }

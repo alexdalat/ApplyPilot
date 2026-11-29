@@ -1,7 +1,6 @@
 """Gap ranking across jobs: canonical-label merging, its persisted map, and required-weighted ordering."""
 
 import json
-from pathlib import Path
 
 import pytest
 
@@ -35,7 +34,7 @@ def _view(gaps: list[tuple[Skill, str]]) -> JobView:
         for i, (_, status) in enumerate(gaps, start=1)
     }
     match = match_job(skills, RESUME, verdicts)
-    return JobView(job={}, tailored_txt=Path("job.txt"), jd_text="", match=match)
+    return JobView(job={}, stem="job", jd_text="", match=match)
 
 
 def _labels(mapping: dict[str, str]) -> str:

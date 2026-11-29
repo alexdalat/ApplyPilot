@@ -6,9 +6,17 @@ from pathlib import Path
 
 import pytest
 
-from applypilot import config, web_export
+from applypilot import config, llm, web_export
+from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
-from applypilot.skill_match import SKILLS_SUFFIX, parse_skills, sibling, skills_to_json
+from applypilot.skill_dashboard import PREVIEW_PREFIX, preview_dir, preview_stem
+from applypilot.skill_match import (
+    MATCH_SUFFIX,
+    SKILLS_SUFFIX,
+    parse_skills,
+    sibling,
+    skills_to_json,
+)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MASTER = FIXTURES / "master_resume_sample.tex"
@@ -16,6 +24,8 @@ TRIO = FIXTURES / "skill_match"
 STEM = "Jane_Doe_Software_Engineer_c2db09a6"
 LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
 JUDGE_REPLY = (TRIO / "llm_judge_response.json").read_text(encoding="utf-8")
+MASTER_JUDGE_REPLY = (TRIO / "llm_master_judge_response.json").read_text(encoding="utf-8")
+JD_TEXT = (TRIO / f"{STEM}_JOB.txt").read_text(encoding="utf-8").partition("\n\n")[2].strip()
 GAP_NAMES = ("Software architecture", "Product design", "Cross-functional collaboration",
              "Technical documentation", "Production support", "Problem solving")
 CANON_REPLY = json.dumps({"labels": {name: name for name in GAP_NAMES}})
@@ -26,8 +36,15 @@ REPLY_BY_PROMPT_START = {"Decide which job-description skills": JUDGE_REPLY, "Gr
 class FakeClient:
     """Answers extraction, judge and gap-grouping prompts with the fixture reply for that prompt."""
 
+    def __init__(self):
+        self.prompts: list[str] = []
+
     def ask(self, prompt: str, **_) -> str:
-        return next((reply for start, reply in REPLY_BY_PROMPT_START.items() if prompt.startswith(start)), LLM_REPLY)
+        self.prompts.append(prompt)
+        reply = next((reply for start, reply in REPLY_BY_PROMPT_START.items() if prompt.startswith(start)), LLM_REPLY)
+        if reply is JUDGE_REPLY and "TAILORED RESUME" not in prompt:
+            return MASTER_JUDGE_REPLY
+        return reply
 
 
 @pytest.fixture
@@ -116,7 +133,7 @@ def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_job
 
 def _skill_job(stem: str = STEM) -> dict:
     views, _ = web_export.skill_views(FakeClient())
-    return web_export.skill_job(next(v for v in views if v.tailored_txt.stem == stem))
+    return web_export.skill_job(next(v for v in views if v.stem == stem))
 
 
 def test_skill_index_lists_cached_jobs_and_counts_pending(tailored_jobs):
@@ -238,3 +255,98 @@ def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, 
     web_export.write_snapshot(out, FakeClient())
 
     assert sorted(p.name for p in (out / "skills").iterdir()) == [f"{STEM}.json"]
+
+
+PREVIEW_URL = "https://example.com/job/untailored"
+
+
+@pytest.fixture
+def untailored(conn, seed_job):
+    return seed_job(conn, url_suffix="untailored", title="Software Engineer", company="Grist",
+                    full_description=JD_TEXT, fit_score=8, **PLAIN)
+
+
+def test_preview_stem_is_stable_per_url_and_prefixed():
+    stem = preview_stem(PREVIEW_URL)
+
+    assert stem == preview_stem(PREVIEW_URL)
+    assert stem != preview_stem(PREVIEW_URL + "?ref=2")
+    assert stem.startswith(PREVIEW_PREFIX) and not STEM.startswith(PREVIEW_PREFIX)
+
+
+def test_pipeline_card_links_untailored_scored_jobs_to_their_preview(conn, seed_job, untailored):
+    seed_job(conn, title="Unscored", fit_score=None, **PLAIN)
+    seed_job(conn, title="No description", full_description=None, fit_score=8, **PLAIN)
+
+    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
+
+    assert stems == {"Software Engineer": preview_stem(PREVIEW_URL), "Unscored": None, "No description": None}
+
+
+def _preview(tmp_path, client) -> dict:
+    return _read(web_export.write_skill_preview(tmp_path / "web_data", PREVIEW_URL, client))
+
+
+def test_skill_preview_matches_against_the_master_resume(untailored, tmp_path):
+    data = _preview(tmp_path, FakeClient())
+
+    assert (data["stem"], data["resumeSource"], data["title"]) == (preview_stem(PREVIEW_URL), "master", "Software Engineer")
+    assert data["counts"] == {"matched": 4, "implied": 9, "dropped": 0, "absent": 4}
+    collaboration = next(s for s in data["skills"] if s["name"] == "Cross-functional collaboration")
+    assert (collaboration["status"], collaboration["evidence"]) == ("implied", [15])
+
+
+def test_skill_preview_resume_blocks_rebuild_the_master_plain_text(untailored, tmp_path):
+    data = _preview(tmp_path, FakeClient())
+
+    lines = [line.strip() for line in to_plain_text(load_master(MASTER)).splitlines() if line.strip()]
+    rebuilt = []
+    for block in data["resume"]:
+        text = "".join(run["text"] for run in block["runs"])
+        prefix = "- " if block["kind"] == "li" else ""
+        suffix = f" | {block['right']}" if block["right"] else ""
+        rebuilt.append(prefix + text + suffix)
+    assert rebuilt == lines
+
+
+def test_skill_preview_caches_sidecars_and_reuses_them(untailored, tmp_path):
+    first = FakeClient()
+    _preview(tmp_path, first)
+    second = FakeClient()
+    _preview(tmp_path, second)
+
+    stem = preview_stem(PREVIEW_URL)
+    assert (preview_dir() / f"{stem}{SKILLS_SUFFIX}").exists() and (preview_dir() / f"{stem}{MATCH_SUFFIX}").exists()
+    assert (len(first.prompts), second.prompts) == (2, [])
+
+
+def test_skill_preview_of_a_job_without_description_raises(conn, seed_job, tmp_path):
+    seed_job(conn, url_suffix="untailored", full_description="  ", fit_score=8, **PLAIN)
+
+    with pytest.raises(ValueError, match="has no description"):
+        _preview(tmp_path, FakeClient())
+    assert not (tmp_path / "web_data" / "skills").exists()
+
+
+def test_skill_preview_of_an_unknown_job_raises(conn, tmp_path):
+    with pytest.raises(LookupError, match="no job with url"):
+        _preview(tmp_path, FakeClient())
+
+
+def test_skill_previews_stay_out_of_the_gap_index(tailored_jobs, untailored, tmp_path):
+    _preview(tmp_path, FakeClient())
+
+    web_export.write_snapshot(tmp_path / "web_data", FakeClient())
+
+    index = _read(tmp_path / "web_data" / web_export.SKILL_INDEX_FILE)
+    assert {job["stem"] for job in index["jobs"]} == {STEM}
+    assert sum(gap["dropped"] + gap["absent"] for gap in index["gaps"]) == 6
+
+
+def test_cli_skill_job_writes_the_preview_page(untailored, tmp_path, monkeypatch):
+    monkeypatch.setattr(llm, "get_client", lambda quality: FakeClient())
+
+    web_export.main([str(tmp_path / "web_data"), "--skill-job", PREVIEW_URL])
+
+    page = tmp_path / "web_data" / "skills" / f"{preview_stem(PREVIEW_URL)}.json"
+    assert _read(page)["resumeSource"] == "master"
