@@ -95,8 +95,15 @@ export interface SkillResult {
 
 export type ResumeSource = "tailored" | "master";
 
+export interface Tailoring {
+  at: string;
+  outdated: boolean;
+  retailorable: boolean;
+}
+
 export interface SkillJob extends SkillJobHeader {
   resumeSource: ResumeSource;
+  tailoring: Tailoring | null;
   skills: SkillResult[];
   jd: Block[];
   resume: Block[];

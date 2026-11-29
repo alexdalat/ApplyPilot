@@ -659,6 +659,30 @@ def track(
 
 
 @app.command()
+def retailor(
+    url: Optional[list[str]] = typer.Option(
+        None, "--url", help="Job URL to re-tailor. Repeatable. Default: every job tailored before the master resume changed.",
+    ),
+    workers: int = typer.Option(1, "--workers", "-w", help="Parallel tailoring threads."),
+) -> None:
+    """Re-tailor resumes from the current master resume (jobs not yet applied to)."""
+    _bootstrap()
+    from applypilot.config import check_tier
+    check_tier(2, "AI tailoring")
+
+    from applypilot.scoring.tailor import run_retailoring
+
+    result = run_retailoring(url or None, workers=workers)
+    console.print(
+        f"Re-tailored: [green]{result['approved']} approved[/green], "
+        f"{result['failed']} failed_fit, {result['errors']} errors ({result['elapsed']:.0f}s). "
+        "Run [bold]applypilot run cover[/bold] to rewrite their cover letters."
+    )
+    if result["errors"]:
+        raise typer.Exit(code=1)
+
+
+@app.command()
 def dashboard(
     min_score: int = typer.Option(
         0, "--min-score",

@@ -27,6 +27,8 @@ from applypilot.scoring.master_tailor import (
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5  # max cross-run retries before giving up
+# Re-tailoring stops once an application is underway: past these states the resume was already sent.
+RETAILOR_STATES = ("tailored", "ready_to_apply")
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
 
@@ -304,6 +306,69 @@ def _mark_tailor_result(
         )
 
 
+def _tailor_batch(jobs: list[dict], master: Master, profile: dict, workers: int) -> list[dict]:
+    """Tailor each job, in parallel when workers > 1; a job that raises becomes an ``error`` result."""
+    t0 = time.time()
+    completed = 0
+    results: list[dict] = []
+
+    if workers > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = {pool.submit(_tailor_one_job, job, master, profile): job for job in jobs}
+            for future in as_completed(futures):
+                job = futures[future]
+                completed += 1
+                try:
+                    result = future.result()
+                except Exception as e:
+                    result = {
+                        "url": job["url"], "title": job["title"], "site": job["site"],
+                        "status": "error", "attempts": 0, "path": None, "pdf_path": None,
+                    }
+                    log.error("[ERROR] %s -- %s", (job.get("title") or "")[:40], e)
+
+                results.append(result)
+                elapsed = time.time() - t0
+                rate = completed / elapsed if elapsed > 0 else 0
+                log.info(
+                    "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
+                    completed, len(jobs), result["status"].upper(),
+                    result.get("attempts", "?"), rate * 60,
+                    (result.get("title") or "")[:40],
+                )
+    else:
+        for job in jobs:
+            completed += 1
+            try:
+                result = _tailor_one_job(job, master, profile)
+            except Exception as e:
+                result = {
+                    "url": job["url"], "title": job.get("title") or "", "site": job["site"],
+                    "status": "error", "attempts": 0, "path": None, "pdf_path": None,
+                }
+                log.error("%d/%d [ERROR] %s -- %s", completed, len(jobs),
+                          (job.get("title") or "")[:40], e)
+
+            results.append(result)
+            elapsed = time.time() - t0
+            rate = completed / elapsed if elapsed > 0 else 0
+            log.info(
+                "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
+                completed, len(jobs), result["status"].upper(),
+                result.get("attempts", "?"), rate * 60,
+                (result.get("title") or "")[:40],
+            )
+
+    return results
+
+
+def _status_counts(results: list[dict]) -> dict[str, int]:
+    stats: dict[str, int] = {"approved": 0, "failed_fit": 0, "error": 0}
+    for r in results:
+        stats[r["status"]] = stats.get(r["status"], 0) + 1
+    return stats
+
+
 def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 1,
                   doc_format: str = "pdf", max_age_days: int | None = None) -> dict:
     """Generate tailored resumes for high-scoring jobs.
@@ -406,58 +471,8 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     TAILORED_DIR.mkdir(parents=True, exist_ok=True)
     log.info("Tailoring resumes for %d jobs (score >= %d, workers=%d)...", len(jobs), min_score, workers)
     t0 = time.time()
-    completed = 0
-    results: list[dict] = []
-    stats: dict[str, int] = {"approved": 0, "failed_fit": 0, "error": 0}
-
-    if workers > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(_tailor_one_job, job, master, profile): job for job in jobs}
-            for future in as_completed(futures):
-                job = futures[future]
-                completed += 1
-                try:
-                    result = future.result()
-                except Exception as e:
-                    result = {
-                        "url": job["url"], "title": job["title"], "site": job["site"],
-                        "status": "error", "attempts": 0, "path": None, "pdf_path": None,
-                    }
-                    log.error("[ERROR] %s -- %s", (job.get("title") or "")[:40], e)
-
-                results.append(result)
-                stats[result.get("status", "error")] = stats.get(result.get("status", "error"), 0) + 1
-                elapsed = time.time() - t0
-                rate = completed / elapsed if elapsed > 0 else 0
-                log.info(
-                    "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
-                    completed, len(jobs), result["status"].upper(),
-                    result.get("attempts", "?"), rate * 60,
-                    (result.get("title") or "")[:40],
-                )
-    else:
-        for job in jobs:
-            completed += 1
-            try:
-                result = _tailor_one_job(job, master, profile)
-            except Exception as e:
-                result = {
-                    "url": job["url"], "title": job.get("title") or "", "site": job["site"],
-                    "status": "error", "attempts": 0, "path": None, "pdf_path": None,
-                }
-                log.error("%d/%d [ERROR] %s -- %s", completed, len(jobs),
-                          (job.get("title") or "")[:40], e)
-
-            results.append(result)
-            stats[result.get("status", "error")] = stats.get(result.get("status", "error"), 0) + 1
-            elapsed = time.time() - t0
-            rate = completed / elapsed if elapsed > 0 else 0
-            log.info(
-                "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
-                completed, len(jobs), result["status"].upper(),
-                result.get("attempts", "?"), rate * 60,
-                (result.get("title") or "")[:40],
-            )
+    results = _tailor_batch(jobs, master, profile, workers)
+    stats = _status_counts(results)
 
     # Persist to DB: increment attempt counter for ALL, save path only for approved
     now = datetime.now(timezone.utc).isoformat()
@@ -490,3 +505,71 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
         "errors": stats.get("error", 0),
         "elapsed": elapsed,
     }
+
+
+def master_changed_at(master_path: Path) -> str:
+    """When the master resume file last changed, in the ISO-8601 UTC form `tailored_at` uses."""
+    return datetime.fromtimestamp(master_path.stat().st_mtime, timezone.utc).isoformat()
+
+
+def _retailor_jobs(conn, urls: list[str] | None) -> list[dict]:
+    states = ",".join("?" * len(RETAILOR_STATES))
+    base = f"SELECT * FROM jobs WHERE tailored_resume_path IS NOT NULL AND state IN ({states})"
+    if urls is None:
+        rows = conn.execute(f"{base} AND tailored_at < ? ORDER BY fit_score DESC",
+                            (*RETAILOR_STATES, master_changed_at(MASTER_RESUME_PATH))).fetchall()
+        return [dict(r) for r in rows]
+    marks = ",".join("?" * len(urls))
+    rows = [dict(r) for r in conn.execute(f"{base} AND url IN ({marks})", (*RETAILOR_STATES, *urls)).fetchall()]
+    missing = set(urls) - {r["url"] for r in rows}
+    if missing:
+        raise ValueError(
+            f"Not re-tailorable (untailored, or state not in {', '.join(RETAILOR_STATES)}): {', '.join(sorted(missing))}"
+        )
+    return rows
+
+
+def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
+    """Re-tailor jobs from the current master: the given urls, else every job tailored before the master last changed.
+
+    An approved resume replaces the old one and clears the cover letter so the cover stage rewrites it
+    from the new resume. A failed re-tailor keeps the previous resume and state.
+    """
+    profile = load_profile()
+    master = load_master(MASTER_RESUME_PATH)
+    conn = get_connection()
+    jobs = _retailor_jobs(conn, urls)
+    conn.commit()
+    if not jobs:
+        log.info("No tailored jobs older than the master resume.")
+        return {"approved": 0, "failed": 0, "errors": 0, "elapsed": 0.0}
+
+    previous = {job["url"]: Path(job["tailored_resume_path"]).read_text(encoding="utf-8") for job in jobs}
+    log.info("Re-tailoring %d jobs from the current master (workers=%d)...", len(jobs), workers)
+    t0 = time.time()
+    results = _tailor_batch(jobs, master, profile, workers)
+    by_url = {job["url"]: job for job in jobs}
+    now = datetime.now(timezone.utc).isoformat()
+
+    approved = [r for r in results if r["status"] == STATUS_APPROVED]
+    for r in results:
+        if r["status"] != STATUS_APPROVED:
+            # The failed draft may have overwritten the .txt; the old .tex/.pdf were left alone.
+            Path(by_url[r["url"]]["tailored_resume_path"]).write_text(previous[r["url"]], encoding="utf-8")
+            log.warning("Kept the previous resume for %s (%s)", r["title"][:40], r["status"])
+
+    def _flush(conn, approved):
+        for r in approved:
+            _mark_tailor_result(conn, r["url"], r["status"], r["path"], links=r["links"],
+                                attempts=r["attempts"], now=now)
+            conn.execute(
+                "UPDATE jobs SET cover_letter_path=NULL, cover_letter_at=NULL, cover_attempts=0 WHERE url=?",
+                (r["url"],),
+            )
+
+    write_with_retry(conn, _flush, conn, approved)
+    stats = _status_counts(results)
+    elapsed = time.time() - t0
+    log.info("Re-tailoring done in %.1fs: %d approved, %d failed_fit, %d errors",
+             elapsed, stats["approved"], stats["failed_fit"], stats["error"])
+    return {"approved": stats["approved"], "failed": stats["failed_fit"], "errors": stats["error"], "elapsed": elapsed}

@@ -12,6 +12,7 @@ from pathlib import Path
 from applypilot import config
 from applypilot.database import get_connection, get_stats
 from applypilot.skill_dashboard import (
+    TAILORED_SOURCE,
     JobView,
     build_preview,
     build_views,
@@ -22,6 +23,7 @@ from applypilot.skill_dashboard import (
     skill_classes,
     tailored_jobs,
 )
+from applypilot.scoring.tailor import RETAILOR_STATES, master_changed_at, run_retailoring
 from applypilot.skill_match import ABSENT, DROPPED, IMPLIED, MATCHED, skills_current
 from applypilot.view import _ALWAYS_RENDER_STAGES, STAGE_META, _classify_job
 
@@ -129,12 +131,24 @@ def _job_header(view: JobView) -> dict:
     }
 
 
-def skill_job(view: JobView) -> dict:
+def _tailoring(view: JobView, master_at: str) -> dict | None:
+    if view.resume_source != TAILORED_SOURCE:
+        return None
+    tailored_at = view.job["tailored_at"]
+    return {
+        "at": tailored_at,
+        "outdated": tailored_at < master_at,
+        "retailorable": view.job["state"] in RETAILOR_STATES,
+    }
+
+
+def skill_job(view: JobView, master_at: str) -> dict:
     """Highlighted JD and resume blocks for one job."""
     classes = skill_classes(view.match)
     return {
         **_job_header(view),
         "resumeSource": view.resume_source,
+        "tailoring": _tailoring(view, master_at),
         "skills": [
             {
                 "name": result.skill.name,
@@ -188,10 +202,11 @@ def write_snapshot(out_dir: Path, client=None) -> None:
     jobs_dir = out_dir / SKILL_JOBS_DIR
     jobs_dir.mkdir(parents=True, exist_ok=True)
     views, pending = skill_views(client)
+    master_at = master_changed_at(config.MASTER_RESUME_PATH)
     current = set()
     for view in views:
         name = view.stem + JSON_SUFFIX
-        _write_json(jobs_dir / name, skill_job(view))
+        _write_json(jobs_dir / name, skill_job(view, master_at))
         current.add(name)
     # Preview pages go too: the page rebuilds them from their sidecars, re-judging if the master changed.
     for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
@@ -213,7 +228,7 @@ def write_skill_preview(out_dir: Path, url: str, client=None) -> Path:
     jobs_dir = out_dir / SKILL_JOBS_DIR
     jobs_dir.mkdir(parents=True, exist_ok=True)
     path = jobs_dir / (view.stem + JSON_SUFFIX)
-    _write_json(path, skill_job(view))
+    _write_json(path, skill_job(view, master_changed_at(config.MASTER_RESUME_PATH)))
     return path
 
 
@@ -221,11 +236,17 @@ def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m applypilot.web_export")
     parser.add_argument("out_dir", type=Path, nargs="?", default=None)
     parser.add_argument("--skill-job", metavar="URL", help="write the master-resume skill page for one job")
+    parser.add_argument("--retailor", metavar="URL", help="re-tailor one job from the current master, then refresh")
     args = parser.parse_args(argv)
     config.load_env()
     out_dir = args.out_dir or default_dir()
     if args.skill_job:
         write_skill_preview(out_dir, args.skill_job)
+    elif args.retailor:
+        retailored = run_retailoring([args.retailor])
+        refresh(out_dir)
+        if not retailored["approved"]:
+            raise SystemExit(f"Re-tailoring kept the previous resume: {retailored}")
     else:
         refresh(out_dir)
 

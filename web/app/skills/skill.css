@@ -70,9 +70,13 @@
   }
   .meta {
     display: flex;
+    align-items: center;
     gap: 14px;
     color: var(--muted);
     font-size: 13px;
+  }
+  .meta .outdated {
+    color: var(--gd);
   }
   .meta > * + *::before {
     content: "·";

@@ -1,7 +1,9 @@
 """JSON export behind the web app: pipeline paging and filters, skill-match index and per-job blocks."""
 
 import json
+import os
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -29,6 +31,9 @@ JD_TEXT = (TRIO / f"{STEM}_JOB.txt").read_text(encoding="utf-8").partition("\n\n
 GAP_NAMES = ("Software architecture", "Product design", "Cross-functional collaboration",
              "Technical documentation", "Production support", "Problem solving")
 CANON_REPLY = json.dumps({"labels": {name: name for name in GAP_NAMES}})
+MASTER_MTIME = datetime(2026, 11, 29, 12, tzinfo=UTC).timestamp()
+BEFORE_MASTER = "2026-11-27T22:57:35.123155+00:00"
+AFTER_MASTER = "2026-11-29T13:00:00.000000+00:00"
 PLAIN = {"tailored_resume_path": None, "cover_letter_path": None}
 REPLY_BY_PROMPT_START = {"Decide which job-description skills": JUDGE_REPLY, "Group skill names": CANON_REPLY}
 
@@ -48,8 +53,11 @@ class FakeClient:
 
 
 @pytest.fixture
-def conn(tmp_db, monkeypatch):
-    monkeypatch.setattr(config, "MASTER_RESUME_PATH", MASTER)
+def conn(tmp_db, monkeypatch, tmp_path):
+    master = tmp_path / MASTER.name
+    shutil.copy(MASTER, master)
+    os.utime(master, (MASTER_MTIME, MASTER_MTIME))
+    monkeypatch.setattr(config, "MASTER_RESUME_PATH", master)
     return tmp_db()
 
 
@@ -69,9 +77,9 @@ def tailored_jobs(conn, seed_job, tmp_path):
     cached = _copy_trio(tmp_path / "tr", STEM, with_skills=True)
     uncached = _copy_trio(tmp_path / "tr", "Jane_Doe_Backend_Engineer_0badf00d", with_skills=False)
     seed_job(conn, url_suffix="cached", title="Software Engineer", company="Grist",
-             tailored_resume_path=str(cached), fit_score=9, state="tailored")
+             tailored_resume_path=str(cached), tailored_at=AFTER_MASTER, fit_score=9, state="tailored")
     seed_job(conn, url_suffix="uncached", title="Backend Engineer", company="Plover",
-             tailored_resume_path=str(uncached), fit_score=8, state="tailored")
+             tailored_resume_path=str(uncached), tailored_at=AFTER_MASTER, fit_score=8, state="tailored")
     return cached, uncached
 
 
@@ -133,7 +141,25 @@ def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_job
 
 def _skill_job(stem: str = STEM) -> dict:
     views, _ = web_export.skill_views(FakeClient())
-    return web_export.skill_job(next(v for v in views if v.stem == stem))
+    return web_export.skill_job(next(v for v in views if v.stem == stem), web_export.master_changed_at(config.MASTER_RESUME_PATH))
+
+
+def test_skill_job_carries_when_it_was_tailored(tailored_jobs):
+    assert _skill_job()["tailoring"] == {"at": AFTER_MASTER, "outdated": False, "retailorable": True}
+
+
+def test_skill_job_tailored_before_the_master_changed_is_outdated(tailored_jobs, conn):
+    conn.execute("UPDATE jobs SET tailored_at = ? WHERE title = 'Software Engineer'", (BEFORE_MASTER,))
+    conn.commit()
+
+    assert _skill_job()["tailoring"]["outdated"] is True
+
+
+def test_skill_job_of_an_applied_job_cannot_be_retailored(tailored_jobs, conn):
+    conn.execute("UPDATE jobs SET state = 'applied' WHERE title = 'Software Engineer'")
+    conn.commit()
+
+    assert _skill_job()["tailoring"]["retailorable"] is False
 
 
 def test_skill_index_lists_cached_jobs_and_counts_pending(tailored_jobs):
@@ -294,6 +320,10 @@ def test_skill_preview_matches_against_the_master_resume(untailored, tmp_path):
     assert data["counts"] == {"matched": 4, "implied": 9, "dropped": 0, "absent": 4}
     collaboration = next(s for s in data["skills"] if s["name"] == "Cross-functional collaboration")
     assert (collaboration["status"], collaboration["evidence"]) == ("implied", [15])
+
+
+def test_skill_preview_has_no_tailoring(untailored, tmp_path):
+    assert _preview(tmp_path, FakeClient())["tailoring"] is None
 
 
 def test_skill_preview_resume_blocks_rebuild_the_master_plain_text(untailored, tmp_path):

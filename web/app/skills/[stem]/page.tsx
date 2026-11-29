@@ -2,6 +2,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { Fragment, Suspense } from "react";
 import { Loading } from "@/components/Loading";
+import { RetailorButton } from "@/components/RetailorButton";
 import { Runs } from "@/components/Runs";
 import { SkillBoard } from "@/components/SkillBoard";
 import { type BlockGroup, groupBlocks } from "@/lib/blocks";
@@ -32,6 +33,12 @@ const RESUME_HEADING: Record<ResumeSource, string> = {
   tailored: "Tailored resume",
   master: "Master resume",
 };
+const TAILORED_AT = new Intl.DateTimeFormat("en-US", {
+  month: "short",
+  day: "numeric",
+  hour: "numeric",
+  minute: "2-digit",
+});
 const isGap = (result: SkillResult) =>
   result.status === "dropped" || result.status === "absent";
 
@@ -189,9 +196,16 @@ async function JobView({
             <span>{job.company}</span>
             <span>Fit {job.score ?? "–"}</span>
             <span>{job.state}</span>
+            {job.tailoring && (
+              <span className={job.tailoring.outdated ? "outdated" : undefined}>
+                Tailored {TAILORED_AT.format(new Date(job.tailoring.at))}
+                {job.tailoring.outdated && " (outdated)"}
+              </span>
+            )}
             <a href={job.url} target="_blank" rel="noopener">
               Posting ↗
             </a>
+            {job.tailoring?.retailorable && <RetailorButton url={job.url} />}
           </div>
         </div>
         <div className="kpis">

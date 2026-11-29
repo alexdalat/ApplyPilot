@@ -1,6 +1,11 @@
 {
   "stem": "Jane_Doe_Software_Engineer_c2db09a6",
   "resumeSource": "tailored",
+  "tailoring": {
+    "at": "2026-11-27T22:57:35.123155+00:00",
+    "outdated": true,
+    "retailorable": true
+  },
   "title": "Software Engineer",
   "company": "Grist",
   "score": 9,

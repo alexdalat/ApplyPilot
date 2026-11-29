@@ -102,7 +102,7 @@ class JobView:
 
 def tailored_jobs() -> list[dict]:
     rows = get_connection().execute("""
-        SELECT url, title, company, site, strategy, application_url, fit_score, state, tailored_resume_path
+        SELECT url, title, company, site, strategy, application_url, fit_score, state, tailored_resume_path, tailored_at
         FROM jobs
         WHERE tailored_resume_path LIKE '%.txt'
         ORDER BY fit_score DESC NULLS LAST, title
