@@ -1572,7 +1572,9 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             "AND full_description IS NOT NULL "
             "AND (cover_letter_path IS NULL OR cover_letter_path = '') "
             "AND COALESCE(cover_attempts, 0) < 5 "   # keep in sync with cover_letter.MAX_ATTEMPTS
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            # Past these states the application is underway or done; a letter would never be sent.
+            "AND state IN ('tailored', 'cover_failed')"
         ),
         "tailored": "tailored_resume_path IS NOT NULL",
         "pending_apply": (

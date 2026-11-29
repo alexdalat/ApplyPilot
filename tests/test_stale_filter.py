@@ -49,3 +49,13 @@ def test_null_discovered_at_treated_as_stale(tmp_db, seed_job):
              tailored_resume_path=None, discovered_at=None)
     rows = get_jobs_by_stage(conn, stage="pending_tailor", min_score=8, max_age_days=14)
     assert not any("null-age" in r["url"] for r in rows)
+
+
+def test_pending_cover_skips_jobs_already_applied(tmp_db, seed_job):
+    from applypilot.database import get_jobs_by_stage
+    conn = tmp_db()
+    for state in ("tailored", "cover_failed", "applied", "apply_failed"):
+        seed_job(conn, url_suffix=state, fit_score=9, full_description="x", state=state,
+                 tailored_resume_path="/tmp/r.txt", cover_letter_path=None, discovered_at=_iso(1))
+    rows = get_jobs_by_stage(conn, stage="pending_cover", min_score=8, max_age_days=14)
+    assert sorted(r["url"].rsplit("/", 1)[1] for r in rows) == ["cover_failed", "tailored"]
