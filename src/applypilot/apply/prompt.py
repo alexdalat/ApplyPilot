@@ -86,6 +86,10 @@ def _build_profile_summary(profile: dict) -> str:
         lines.append(f"Target Role: {exp['target_role']}")
     if exp.get("education_level"):
         lines.append(f"Education: {exp['education_level']}")
+    if exp.get("gpa"):
+        lines.append(f"Cumulative GPA (4.0 scale): {exp['gpa']}")
+    if exp.get("education_start_date"):
+        lines.append(f"Education Start Date: {exp['education_start_date']}")
 
     # Certifications (from resume_facts)
     resume_facts = p.get("resume_facts", {})
