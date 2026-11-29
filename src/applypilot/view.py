@@ -32,7 +32,7 @@ STAGE_META = {
     "enrich_error":  ("Enrich Error",  "#ef4444", "#fecaca"),
     "enriched":      ("Enriched",      "#3b82f6", "#dbeafe"),
     "scored":        ("Scored <7",     "#f59e0b", "#fef3c7"),
-    "scored_high":   ("Scored 7+",     "#10b981", "#d1fae5"),
+    "scored_high":   ("To tailor",     "#10b981", "#d1fae5"),
     "tailor_failed": ("Tailor Failed", "#ef4444", "#fecaca"),
     "tailored":      ("Tailored",      "#14b8a6", "#ccfbf1"),
     "cover_ready":   ("Cover Ready",   "#06b6d4", "#cffafe"),
