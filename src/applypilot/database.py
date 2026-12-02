@@ -1848,9 +1848,12 @@ def store_tracking_person(person: dict, conn: sqlite3.Connection | None = None) 
     commit_with_retry(conn)
 
 
+# A rejection ends the process, so it outranks every earlier-stage signal;
+# below confirmation it could never land, since nearly every job gets a
+# confirmation email first.
 _TRACKING_PRIORITY = {
-    "ghosted": 1, "rejection": 2, "confirmation": 3,
-    "follow_up": 4, "interview": 5, "offer": 6,
+    "ghosted": 1, "confirmation": 2, "follow_up": 3,
+    "interview": 4, "rejection": 5, "offer": 6,
 }
 
 # Maps tracking_status (the email-derived classification) to the canonical

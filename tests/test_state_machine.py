@@ -169,3 +169,43 @@ def test_backfill_is_idempotent(tmp_db, seed_job):
     assert sum(first.values()) == 1
     second = backfill_states(conn)
     assert second == {}  # nothing more to do
+
+
+# ── update_tracking_status() priority ─────────────────────────────
+
+def _applied_job(conn, seed_job, suffix):
+    from applypilot.database import update_tracking_status
+    url = seed_job(conn, url_suffix=suffix, apply_status="applied",
+                   applied_at="2026-11-25T00:00:00+00:00")["url"]
+    backfill_states(conn)
+    update_tracking_status(url, "confirmation", conn)
+    return url
+
+
+def test_rejection_after_confirmation_marks_job_rejected(tmp_db, seed_job):
+    from applypilot.database import update_tracking_status
+    conn = tmp_db()
+    url = _applied_job(conn, seed_job, "trk1")
+    assert update_tracking_status(url, "rejection", conn) is True
+    row = conn.execute("SELECT tracking_status FROM jobs WHERE url = ?", (url,)).fetchone()
+    assert row["tracking_status"] == "rejection"
+    assert current_state(conn, url) == "rejected"
+
+
+def test_rejection_after_interview_marks_job_rejected(tmp_db, seed_job):
+    from applypilot.database import update_tracking_status
+    conn = tmp_db()
+    url = _applied_job(conn, seed_job, "trk2")
+    update_tracking_status(url, "interview", conn)
+    assert update_tracking_status(url, "rejection", conn) is True
+    assert current_state(conn, url) == "rejected"
+
+
+def test_confirmation_does_not_undo_rejection(tmp_db, seed_job):
+    from applypilot.database import update_tracking_status
+    conn = tmp_db()
+    url = _applied_job(conn, seed_job, "trk3")
+    update_tracking_status(url, "rejection", conn)
+    assert update_tracking_status(url, "confirmation", conn) is False
+    row = conn.execute("SELECT tracking_status FROM jobs WHERE url = ?", (url,)).fetchone()
+    assert row["tracking_status"] == "rejection"
