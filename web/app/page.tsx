@@ -63,6 +63,7 @@ async function Overview({
   const filters = readFilters(params, defaults);
   const snapshot = await getPipeline();
   const view = filterPipeline(snapshot.jobs, filters);
+  const now = new Date();
   const href = (changes: Partial<PipelineFilters>) =>
     filtersHref(filters, { page: 1, ...changes }, defaults);
   const funnelMax = Math.max(1, ...snapshot.funnel.map((step) => step.count));
@@ -156,6 +157,7 @@ async function Overview({
             key={job.url}
             job={job}
             stage={snapshot.stages[job.stage]}
+            now={now}
           />
         ))}
       </div>

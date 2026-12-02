@@ -21,6 +21,8 @@ function job(title: string, overrides: Partial<JobCard>): JobCard {
     applicationUrl: "",
     skillStem: null,
     coverLetter: null,
+    postedAt: null,
+    discoveredAt: null,
     ...overrides,
   };
 }

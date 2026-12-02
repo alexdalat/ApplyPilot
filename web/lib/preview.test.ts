@@ -29,6 +29,8 @@ function card(url: string, skillStem: string | null): JobCard {
     applicationUrl: "",
     skillStem,
     coverLetter: null,
+    postedAt: null,
+    discoveredAt: null,
   };
 }
 

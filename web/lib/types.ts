@@ -35,6 +35,8 @@ export interface JobCard {
   applicationUrl: string;
   skillStem: string | null;
   coverLetter: string | null;
+  postedAt: string | null;
+  discoveredAt: string | null;
 }
 
 export interface PipelineSnapshot {

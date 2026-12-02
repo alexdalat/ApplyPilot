@@ -47,12 +47,13 @@ FUNNEL = (
 )
 
 LEGACY_COVER_SUFFIX = ".docx"
+POSTED_DATE_FORMATS = ("%Y-%m-%d", "%B %d, %Y")
 
 _PIPELINE_COLUMNS = f"""
     url, title, salary, location, site, company, substr(full_description, 1, {PREVIEW_CHARS}) AS full_description,
     application_url, detail_error, fit_score, score_reasoning, tailored_resume_path, tailor_attempts,
-    cover_letter_path, applied_at, apply_status, apply_error, discovered_at, tracking_status, apply_category,
-    eligibility
+    cover_letter_path, applied_at, apply_status, apply_error, discovered_at, posted_at, tracking_status,
+    apply_category, eligibility
 """
 
 
@@ -87,6 +88,24 @@ def _cover_letter_text(path: str | None) -> str | None:
     return Path(path).with_suffix(".txt").read_text(encoding="utf-8")
 
 
+def _posted_at(value: str | None) -> str | None:
+    """Scraper-reported posting time as ISO 8601: a bare date, or a UTC datetime when the source carried a time."""
+    if not value:
+        return None
+    for date_format in POSTED_DATE_FORMATS:
+        try:
+            return datetime.strptime(value, date_format).date().isoformat()
+        except ValueError:
+            continue
+    try:
+        posted = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"unrecognized posted_at format: {value!r}") from None
+    if posted.tzinfo is None:
+        raise ValueError(f"posted_at has no timezone: {value!r}")
+    return posted.astimezone(UTC).isoformat()
+
+
 def _job_card(row) -> dict:
     stage, tab = _classify_job(row)
     reasoning = (row["score_reasoning"] or "").split("\n")
@@ -107,6 +126,8 @@ def _job_card(row) -> dict:
         "applicationUrl": row["application_url"] or "",
         "skillStem": _skill_stem(row),
         "coverLetter": _cover_letter_text(row["cover_letter_path"]),
+        "postedAt": _posted_at(row["posted_at"]),
+        "discoveredAt": row["discovered_at"],
     }
 
 

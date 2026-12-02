@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { CoverLetter } from "@/components/CoverLetter";
+import { jobAge } from "@/lib/age";
 import type { JobCard, StageMeta } from "@/lib/types";
 
 const HIGH_FIT = 7;
@@ -22,10 +23,13 @@ function Tag({ children }: { children: React.ReactNode }) {
 export function JobCardView({
   job,
   stage,
+  now,
 }: {
   job: JobCard;
   stage: StageMeta;
+  now: Date;
 }) {
+  const age = jobAge(job, now);
   return (
     <article
       className="flex flex-col gap-1.5 rounded-[10px] border border-line border-l-[3px] bg-panel p-3.5"
@@ -60,6 +64,7 @@ export function JobCardView({
         {job.site && <Tag>{job.site}</Tag>}
         {job.location && <Tag>{job.location}</Tag>}
         {job.salary && <Tag>{job.salary}</Tag>}
+        {age && <Tag>{age}</Tag>}
       </div>
       {job.keywords && <p className="text-[12.5px] text-ink">{job.keywords}</p>}
       {job.reasoning && (

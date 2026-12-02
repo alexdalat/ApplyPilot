@@ -136,6 +136,38 @@ def test_pipeline_snapshot_funnel_counts_stages(conn, seed_job):
     assert (funnel["Discovered"], funnel["Enriched"], funnel["Scored"]) == (2, 1, 1)
 
 
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("2026-08-07", "2026-08-07"),
+        ("August 20, 2026", "2026-08-20"),
+        ("August  4, 2026", "2026-08-04"),
+        ("2026-06-29T19:11:45-04:00", "2026-06-29T23:11:45+00:00"),
+        ("2026-07-30T17:58:58.496+00:00", "2026-07-30T17:58:58.496000+00:00"),
+    ],
+)
+def test_pipeline_card_normalizes_each_scraper_posted_at_format(conn, seed_job, raw, expected):
+    seed_job(conn, title="Posted", posted_at=raw, **PLAIN)
+
+    assert _card(web_export.pipeline_snapshot(), "Posted")["postedAt"] == expected
+
+
+def test_pipeline_card_without_posted_at_carries_discovered_at(conn, seed_job):
+    row = seed_job(conn, title="Unposted", posted_at=None, **PLAIN)
+
+    card = _card(web_export.pipeline_snapshot(), "Unposted")
+
+    assert (card["postedAt"], card["discoveredAt"]) == (None, row["discovered_at"])
+
+
+@pytest.mark.parametrize("raw", ["3 days ago", "2026-06-29T19:11:45"])
+def test_pipeline_snapshot_raises_on_an_unrecognized_posted_at(conn, seed_job, raw):
+    seed_job(conn, posted_at=raw, **PLAIN)
+
+    with pytest.raises(ValueError, match="posted_at"):
+        web_export.pipeline_snapshot()
+
+
 def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_jobs):
     stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
 
