@@ -38,6 +38,8 @@ def write_with_retry(
     On 'database is locked': rolls back the partial transaction and retries
     the entire batch from the start. Handles contention from concurrent
     streaming stages and the apply process all writing simultaneously.
+    Any other error also rolls back before propagating, so a later commit
+    on this thread-local connection cannot persist the half-done batch.
     """
     for attempt in range(max_retries):
         try:
@@ -45,12 +47,9 @@ def write_with_retry(
             conn.commit()
             return
         except sqlite3.OperationalError as e:
+            conn.rollback()
             if "database is locked" not in str(e):
                 raise
-            try:
-                conn.rollback()
-            except Exception:
-                pass
             if attempt < max_retries - 1:
                 delay = base_delay * (2 ** attempt)
                 _log.warning(
@@ -61,6 +60,9 @@ def write_with_retry(
             else:
                 _log.error("DB write locked: giving up after %d attempts", max_retries)
                 raise
+        except Exception:
+            conn.rollback()
+            raise
 
 
 def commit_with_retry(conn: sqlite3.Connection, max_retries: int = 8, base_delay: float = 0.25) -> None:

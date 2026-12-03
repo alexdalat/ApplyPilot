@@ -1,8 +1,11 @@
 """Stage selection, counting, write retry and category reset in the database layer."""
 
+import sqlite3
 from datetime import datetime, timedelta, timezone
 
-from applypilot.database import get_jobs_by_stage
+import pytest
+
+from applypilot.database import get_jobs_by_stage, write_with_retry
 
 MAX_AGE_DAYS = 14
 
@@ -37,3 +40,29 @@ def test_disabled_age_filter_includes_old_never_scraped_job_in_pending_detail(tm
     jobs = get_jobs_by_stage(conn, stage="pending_detail", max_age_days=0, limit=0)
 
     assert _urls(jobs) == {old}
+
+
+def _rows_written(conn, url):
+    return conn.execute("SELECT COUNT(*) FROM jobs WHERE url = ?", (url,)).fetchone()[0]
+
+
+def _insert_then_raise(conn, url, exc):
+    conn.execute("INSERT INTO jobs (url, title) VALUES (?, 'partial')", (url,))
+    raise exc
+
+
+@pytest.mark.parametrize("exc", [
+    ValueError("illegal transition"),
+    sqlite3.OperationalError("no such column: bogus"),
+])
+def test_failed_write_leaves_no_pending_transaction(tmp_db, exc):
+    conn = tmp_db()
+    url = "https://example.com/job/partial"
+
+    with pytest.raises(type(exc)):
+        write_with_retry(conn, _insert_then_raise, conn, url, exc)
+
+    assert not conn.in_transaction
+    conn.execute("UPDATE jobs SET title = title")
+    conn.commit()
+    assert _rows_written(conn, url) == 0
