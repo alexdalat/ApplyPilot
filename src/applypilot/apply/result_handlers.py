@@ -12,12 +12,17 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 from datetime import datetime
 
 from applypilot import config
 
 logger = logging.getLogger(__name__)
+
+_SENTENCE_SPLIT = re.compile(r"[.!?\n]+")
+# "could not be successfully submitted" must not read as a success.
+_NEGATION = re.compile(r"\b(?:not|no|never|nothing|unable|cannot|failed)\b|n't")
 
 
 # ---------------------------------------------------------------------------
@@ -82,6 +87,9 @@ def _infer_result_from_output(output: str) -> str | None:
     string for failures, or None if nothing can be inferred.
     """
     lower = output.lower()
+    affirmed = "\n".join(
+        s for s in _SENTENCE_SPLIT.split(lower) if not _NEGATION.search(s)
+    )
 
     # Check for successful application first — agent submitted but forgot RESULT:APPLIED
     success_phrases = [
@@ -103,10 +111,10 @@ def _infer_result_from_output(output: str) -> str | None:
         "successfully submitted",
     ]
     for phrase in strong_success:
-        if phrase in lower:
+        if phrase in affirmed:
             return "applied"
     # Weaker indicators need 2+ matches
-    success_count = sum(1 for p in success_phrases if p in lower)
+    success_count = sum(1 for p in success_phrases if p in affirmed)
     if success_count >= 2:
         return "applied"
 
