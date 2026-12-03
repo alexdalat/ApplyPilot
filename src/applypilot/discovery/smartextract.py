@@ -31,7 +31,7 @@ from patchright.sync_api import sync_playwright
 
 from applypilot import config
 from applypilot.config import CONFIG_DIR
-from applypilot.database import init_db, get_stats, write_with_retry
+from applypilot.database import _resolve_url, init_db, get_stats, write_with_retry
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -100,17 +100,28 @@ def _store_jobs_filtered(
     accept_locs: list[str],
     reject_locs: list[str],
 ) -> tuple[int, int]:
-    """Store jobs with location filtering. Returns (new, existing)."""
+    """Store jobs with location filtering. Returns (new, existing).
+
+    Relative URLs are resolved against the site's base URL from sites.yaml;
+    jobs whose URL cannot be made absolute are skipped. Enrichment would
+    otherwise rewrite the stored key later, orphaning the discovery transition
+    and letting the next run insert the raw href again.
+    """
     now = datetime.now(timezone.utc).isoformat()
-    counts = {"new": 0, "existing": 0, "filtered": 0}
+    counts = {"new": 0, "existing": 0, "filtered": 0, "unresolved": 0}
 
     def _do_inserts() -> None:
         counts["new"] = 0
         counts["existing"] = 0
         counts["filtered"] = 0
+        counts["unresolved"] = 0
         for job in jobs:
-            url = job.get("url")
-            if not url:
+            raw_url = job.get("url")
+            if not raw_url:
+                continue
+            url = _resolve_url(raw_url, site)
+            if not url or not url.startswith(("http://", "https://")):
+                counts["unresolved"] += 1
                 continue
             if not _location_ok(job.get("location"), accept_locs, reject_locs):
                 counts["filtered"] += 1
@@ -139,6 +150,8 @@ def _store_jobs_filtered(
     write_with_retry(conn, _do_inserts)
     if counts["filtered"]:
         log.info("Filtered %d jobs (wrong location)", counts["filtered"])
+    if counts["unresolved"]:
+        log.warning("%s: skipped %d jobs whose URL could not be resolved", site, counts["unresolved"])
     return counts["new"], counts["existing"]
 
 
@@ -830,8 +843,19 @@ def execute_api_response(intel: dict, plan: dict) -> list[dict]:
                 job[field] = None
                 continue
             job[field] = resolve_json_path(item, path)
+        if not _is_link(job["url"]):
+            job["url"] = None
         jobs.append(job)
     return jobs
+
+
+def _is_link(value: str | None) -> bool:
+    """True for an absolute http(s) URL or a root-relative path.
+
+    API fields chosen for ``url`` are often a bare id or slug ("2581302"),
+    which would resolve against the site root to a page that is not the job.
+    """
+    return bool(value) and value.startswith(("http://", "https://", "/"))
 
 
 def execute_css_selectors(intel: dict) -> tuple[dict, list[dict]]:
