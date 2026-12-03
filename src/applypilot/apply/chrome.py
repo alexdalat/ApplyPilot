@@ -10,6 +10,7 @@ import logging
 import os
 import platform
 import random
+import re
 import shutil
 import subprocess
 import threading
@@ -378,15 +379,23 @@ def save_ats_session(worker_profile_dir: Path, ats_slug: str) -> int:
     return count
 
 
+_ATS_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+
+
 def clear_ats_session(ats_slug: str) -> bool:
     """Remove a stale ATS session (e.g., expired cookies).
 
     Returns:
         True if a session was removed.
+
+    Raises:
+        ValueError: if the slug could name a path outside SESSIONS_DIR.
     """
+    if not _ATS_SLUG_RE.match(ats_slug):
+        raise ValueError(f"invalid ATS session slug: {ats_slug!r}")
     session_dir = get_ats_session_path(ats_slug)
     if session_dir.exists():
-        shutil.rmtree(str(session_dir), ignore_errors=True)
+        shutil.rmtree(str(session_dir))
         logger.info("Cleared stale ATS session: %s", ats_slug)
         return True
     return False

@@ -957,6 +957,11 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 ok = clear_ats_session(slug)
                 self._json_ok({"status": "cleared" if ok else "not_found",
                                "slug": slug})
+            except ValueError as e:
+                self.send_response(400)
+                self._send_cors()
+                self.end_headers()
+                self.wfile.write(str(e).encode())
             except Exception as e:
                 logger.debug("session_mutate error: %s", e)
                 self.send_response(500)

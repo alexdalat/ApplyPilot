@@ -185,3 +185,52 @@ def test_content_script_add_job_from_job_page_queues_job(server):
     assert status == 200
     assert json.loads(body)["status"] == "queued"
     assert server["conn"].execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone()
+
+
+# --- extension-http-2: ATS session slug validation -------------------------
+
+def _make_sessions(app_dir: Path) -> tuple[Path, Path]:
+    sentinel = app_dir / "KEEP_ME.txt"
+    sentinel.write_text("keep", encoding="utf-8")
+    workday = app_dir / "chrome-sessions" / "workday"
+    (workday / "Default").mkdir(parents=True)
+    return sentinel, workday
+
+
+def test_session_clear_with_dotdot_slug_is_rejected_and_deletes_nothing(server):
+    sentinel, workday = _make_sessions(server["app_dir"])
+    status, _, _ = _request(server["port"], "POST", "/api/sessions/..",
+                            body=json.dumps({"action": "clear"}))
+    assert status == 400
+    assert sentinel.exists()
+    assert workday.exists()
+    assert (server["app_dir"] / "applypilot.db").exists()
+
+
+def test_session_clear_with_dot_slug_is_rejected(server):
+    _, workday = _make_sessions(server["app_dir"])
+    status, _, _ = _request(server["port"], "POST", "/api/sessions/.",
+                            body=json.dumps({"action": "clear"}))
+    assert status == 400
+    assert workday.exists()
+
+
+def test_session_clear_removes_only_named_session(server):
+    sentinel, workday = _make_sessions(server["app_dir"])
+    status, _, body = _request(server["port"], "POST", "/api/sessions/workday",
+                               body=json.dumps({"action": "clear"}))
+    assert status == 200
+    assert json.loads(body)["status"] == "cleared"
+    assert not workday.exists()
+    assert sentinel.exists()
+
+
+def test_clear_ats_session_raises_on_path_traversal_slug(tmp_path, monkeypatch):
+    from applypilot.apply import chrome
+
+    sessions = tmp_path / "chrome-sessions"
+    sessions.mkdir()
+    monkeypatch.setattr(chrome, "SESSIONS_DIR", sessions)
+    with pytest.raises(ValueError):
+        chrome.clear_ats_session("../chrome-sessions")
+    assert sessions.exists()
