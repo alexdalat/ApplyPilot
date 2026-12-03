@@ -166,5 +166,52 @@ class TestBuildFallbackChain(unittest.TestCase):
                 _build_fallback_chain("gemini-2.5-flash", quality=False)
 
 
+
+class TestRequestPayloadShape(unittest.TestCase):
+    """Reasoning-era OpenAI models need different token/temperature keys."""
+
+    def _captured_payload(self, model: str) -> dict:
+        from applypilot.llm import LLMClient, ModelEntry
+
+        chain = [ModelEntry(model, "openai", "https://api.openai.com/v1", "fake-key")]
+        with patch("applypilot.llm._build_fallback_chain", return_value=chain):
+            client = LLMClient("https://api.openai.com/v1", model, "fake-key")
+
+        sent = {}
+
+        class FakeResponse:
+            status_code = 200
+
+            @staticmethod
+            def raise_for_status():
+                return None
+
+            @staticmethod
+            def json():
+                return {"choices": [{"message": {"content": "ok"}}]}
+
+        def fake_post(url, json, headers):
+            sent.update(json)
+            return FakeResponse()
+
+        with patch.object(client._client, "post", side_effect=fake_post):
+            client.chat([{"role": "user", "content": "hi"}],
+                        temperature=0.2, max_tokens=4096)
+        return sent
+
+    def test_reasoning_model_uses_max_completion_tokens_and_no_temperature(self):
+        payload = self._captured_payload("gpt-5.6-luna")
+        self.assertEqual(payload["max_completion_tokens"], 4096)
+        self.assertNotIn("max_tokens", payload)
+        self.assertNotIn("temperature", payload,
+                         "These models reject any temperature but the default")
+
+    def test_classic_model_keeps_max_tokens_and_temperature(self):
+        payload = self._captured_payload("gpt-4.1-nano")
+        self.assertEqual(payload["max_tokens"], 4096)
+        self.assertEqual(payload["temperature"], 0.2)
+        self.assertNotIn("max_completion_tokens", payload)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

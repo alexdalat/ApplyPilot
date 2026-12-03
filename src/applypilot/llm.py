@@ -181,6 +181,15 @@ _TIMEOUT = 300  # seconds
 # per-request; the others stay wrong until the config changes.
 _ANTHROPIC_SKIP_STATUSES = (400, 401, 403, 404)
 
+# OpenAI's reasoning-era models reject `max_tokens` (they want
+# `max_completion_tokens`) and reject any `temperature` other than the default,
+# so those two keys have to be shaped per model rather than sent unconditionally.
+_REASONING_MODEL_PREFIXES = ("gpt-5", "o1", "o3", "o4")
+
+
+def _uses_reasoning_params(model: str) -> bool:
+    return model.startswith(_REASONING_MODEL_PREFIXES)
+
 
 class LLMClient:
     """Multi-provider LLM client with automatic model fallback."""
@@ -258,9 +267,12 @@ class LLMClient:
         payload = {
             "model": entry.name,
             "messages": messages,
-            "temperature": temperature,
-            "max_tokens": max_tokens,
         }
+        if _uses_reasoning_params(entry.name):
+            payload["max_completion_tokens"] = max_tokens
+        else:
+            payload["max_tokens"] = max_tokens
+            payload["temperature"] = temperature
 
         for attempt in range(_MAX_RETRIES):
             try:
