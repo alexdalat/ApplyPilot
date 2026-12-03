@@ -44,41 +44,37 @@ ruff check src/
 
 ### Adding New Workday Employers
 
-Workday employer portals are configured in `config/employers.yaml`. To add a new employer:
+Workday employer portals are configured in `src/applypilot/config/employers.yaml`. To add a new employer:
 
-1. Find the company's Workday career portal URL (usually `https://company.wd5.myworkdaysite.com/`)
-2. Identify the Workday instance number (wd1, wd3, wd5, etc.) and the tenant ID
-3. Add an entry to `config/employers.yaml`:
+1. Find the company's Workday career portal URL (`https://{tenant}.wd{N}.myworkdayjobs.com/{site_id}`)
+2. Note the tenant, the instance number (wd1, wd3, wd5, etc.) and the site ID
+3. Add an entry under `employers:` in `src/applypilot/config/employers.yaml`:
 
 ```yaml
-- name: "Company Name"
-  tenant: "company_tenant_id"
-  instance: "wd5"
-  url: "https://company.wd5.myworkdaysite.com/en-US/recruiting"
+  company:
+    name: "Company Name"
+    tenant: "company"
+    site_id: "Company_Careers"
+    base_url: "https://company.wd5.myworkdayjobs.com"
 ```
 
-4. Test discovery: `applypilot discover --employer "Company Name"`
+4. Test discovery: `applypilot run discover --source workday`
 5. Submit a PR with the new entry
 
 ### Adding New Career Sites
 
-Direct career site scrapers are configured in `config/sites.yaml`. To add a new site:
+Direct career sites are configured in `src/applypilot/config/sites.yaml` and scraped by the AI-powered smart extractor. To add a new site:
 
-1. Inspect the company's careers page and identify the job listing structure
-2. Add an entry to `config/sites.yaml` with CSS selectors:
+1. Find the careers search URL and replace the query and location with `{query_encoded}` and `{location_encoded}`
+2. Add an entry under `sites:` in `src/applypilot/config/sites.yaml`:
 
 ```yaml
-- name: "Company Name"
-  url: "https://company.com/careers"
-  selectors:
-    job_list: ".job-listing"
-    title: ".job-title"
-    location: ".job-location"
-    link: "a.job-link"
-    description: ".job-description"
+  - name: "Company Name"
+    url: "https://company.com/careers?q={query_encoded}&l={location_encoded}"
+    type: search
 ```
 
-3. Test: `applypilot discover --site "Company Name"`
+3. Test: `applypilot run discover --source smartextract`
 4. Submit a PR
 
 ### Bug Fixes and Features
@@ -98,10 +94,7 @@ Direct career site scrapers are configured in `config/sites.yaml`. To add a new 
 pytest tests/ -v
 
 # Run a specific test file
-pytest tests/test_scoring.py -v
-
-# Run with coverage
-pytest tests/ --cov=src/applypilot --cov-report=term-missing
+pytest tests/test_master_tailor.py -v
 ```
 
 ## Linting and Code Style
@@ -125,7 +118,7 @@ ruff format src/
 - **Docstrings**: All public functions and classes must have docstrings (Google style)
 - **Naming**: snake_case for functions and variables, PascalCase for classes
 - **Imports**: Sorted by Ruff (isort-compatible)
-- **Line length**: 100 characters maximum
+- **Line length**: 120 characters maximum
 
 ## PR Guidelines
 
@@ -143,14 +136,15 @@ ApplyPilot/
 ├── src/applypilot/       # Main package
 │   ├── __init__.py
 │   ├── cli.py            # CLI entry points
-│   ├── discover/         # Stage 1: job discovery scrapers
-│   ├── enrich/           # Stage 2: description extraction
-│   ├── score/            # Stage 3: AI scoring
-│   ├── tailor/           # Stage 4: resume tailoring
-│   ├── cover/            # Stage 5: cover letter generation
+│   ├── pipeline.py       # Stage orchestration (run, --stream)
+│   ├── discovery/        # Stage 1: job discovery scrapers
+│   ├── enrichment/       # Stage 2: description extraction
+│   ├── scoring/          # Stages 3-5: scoring, resume tailoring, cover letters
 │   ├── apply/            # Stage 6: browser automation
-│   └── utils/            # Shared utilities
-├── config/               # Default configuration files
+│   ├── tracking/         # Stage 7: Gmail response tracking
+│   ├── wizard/           # `applypilot init`
+│   └── config/           # Default configuration files (employers, sites, searches)
+├── web/                  # Next.js dashboard served by `applypilot dashboard`
 ├── tests/                # Test suite
 ├── docs/                 # Documentation
 └── pyproject.toml        # Package configuration
