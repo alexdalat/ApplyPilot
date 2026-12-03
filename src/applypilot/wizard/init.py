@@ -33,22 +33,26 @@ console = Console()
 
 
 def _confirm_replace(dest: Path) -> bool:
-    """Ask before replacing an existing file (default: keep it).
-
-    On yes, unlink first so a symlinked destination (e.g. a synced master
-    resume) is replaced by a plain file instead of having its target overwritten.
-    """
+    """Ask before replacing an existing file (default: keep it)."""
     if not (dest.exists() or dest.is_symlink()):
         return True
     if not Confirm.ask(f"Replace {dest}?", default=False):
         console.print(f"[dim]Kept {dest}[/dim]")
         return False
-    dest.unlink()
     return True
+
+
+def _write_new(dest: Path, text: str) -> None:
+    # Unlink right before writing: a symlinked destination (e.g. a synced file)
+    # is replaced instead of having its target overwritten, and an abort during
+    # the prompts leaves the old file in place.
+    dest.unlink(missing_ok=True)
+    dest.write_text(text, encoding="utf-8")
 
 
 def _copy_into(src: Path, dest: Path) -> None:
     if _confirm_replace(dest):
+        dest.unlink(missing_ok=True)
         shutil.copy2(src, dest)
         console.print(f"[green]Copied to {dest}[/green]")
 
@@ -190,7 +194,7 @@ def _setup_profile() -> dict:
     }
 
     # Save
-    PROFILE_PATH.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
+    _write_new(PROFILE_PATH, json.dumps(profile, indent=2, ensure_ascii=False))
     console.print(f"\n[green]Profile saved to {PROFILE_PATH}[/green]")
     return profile
 
@@ -289,7 +293,7 @@ def _setup_ai_features() -> None:
         env_lines.append(f"LLM_MODEL={model}")
 
     env_lines.append("")
-    ENV_PATH.write_text("\n".join(env_lines), encoding="utf-8")
+    _write_new(ENV_PATH, "\n".join(env_lines))
     console.print(f"[green]AI configuration saved to {ENV_PATH}[/green]")
 
 

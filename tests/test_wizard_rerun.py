@@ -88,3 +88,38 @@ def test_confirmed_env_replacement_writes_new_key(tmp_path, monkeypatch):
     init._setup_ai_features()
 
     assert "GEMINI_API_KEY=new-key" in env_path.read_text(encoding="utf-8").splitlines()
+
+
+def test_env_survives_when_user_aborts_after_confirming_replace(tmp_path, monkeypatch):
+    env_path = tmp_path / ".env"
+    env_path.write_text("GEMINI_API_KEY=g\nOPENAI_API_KEY=o\n", encoding="utf-8")
+    monkeypatch.setattr(init, "ENV_PATH", env_path)
+    _answer_prompts(monkeypatch, confirm={"Replace": True})
+
+    def _ctrl_c(text, *a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(init.Prompt, "ask", _ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        init._setup_ai_features()
+
+    assert env_path.read_text(encoding="utf-8") == "GEMINI_API_KEY=g\nOPENAI_API_KEY=o\n"
+
+
+def test_profile_survives_when_user_aborts_after_confirming_replace(tmp_path, monkeypatch):
+    profile_path = tmp_path / "profile.json"
+    existing = {"personal": {"full_name": "Ada", "portfolio_url": "https://ada.dev"}}
+    profile_path.write_text(json.dumps(existing), encoding="utf-8")
+    monkeypatch.setattr(init, "PROFILE_PATH", profile_path)
+    _answer_prompts(monkeypatch, confirm={"Replace": True})
+
+    def _ctrl_c(text, *a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(init.Prompt, "ask", _ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        init._setup_profile()
+
+    assert json.loads(profile_path.read_text(encoding="utf-8")) == existing
