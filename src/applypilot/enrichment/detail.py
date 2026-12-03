@@ -576,13 +576,16 @@ PERMANENT_FAILURES = {404, 410, 451}
 # Max enrichment retries before giving up and marking a job as permanently failed.
 MAX_DETAIL_RETRIES = 5
 
+# Playwright errors meaning our browser or driver died, not the posting.
+_BROWSER_GONE_PATTERNS = ("has been closed", "Connection closed")
+
 # Error strings that indicate the job posting is still live but we hit a network/LLM issue.
 _RETRIABLE_PATTERNS = (
     "timeout", "LLM error", "Client error",
     "HTTP 408", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504",
     "ERR_CONNECTION", "ERR_NAME_NOT_RESOLVED", "ERR_INTERNET_DISCONNECTED",
     "net::ERR",
-)
+) + _BROWSER_GONE_PATTERNS
 
 # Error strings that mean the posting is definitively gone.
 _EXPIRED_PATTERNS = ("HTTP 404", "HTTP 410", "HTTP 451")
@@ -857,6 +860,7 @@ def scrape_site_batch(
             context = browser.new_context(user_agent=UA)
             context.add_init_script(_STEALTH_INIT_SCRIPT)
             page = context.new_page()
+            browser_gone = False
 
             for i, (url, title) in enumerate(jobs):
                 log.info("[%d/%d] %s", i + 1, len(jobs), title[:50] if title else url[:50])
@@ -919,10 +923,19 @@ def scrape_site_batch(
 
                 commit_with_retry(conn)
 
+                if status == "error" and any(p in error_msg for p in _BROWSER_GONE_PATTERNS):
+                    # Every later goto on this page fails the same way; leave
+                    # the rest of the batch pending for the next run.
+                    log.error("%s: browser gone, stopping batch with %d job(s) left",
+                              site, len(jobs) - i - 1)
+                    browser_gone = True
+                    break
+
                 if i < len(jobs) - 1:
                     time.sleep(delay)
 
-            browser.close()
+            if not browser_gone:
+                browser.close()
     finally:
         if own_conn:
             conn.close()

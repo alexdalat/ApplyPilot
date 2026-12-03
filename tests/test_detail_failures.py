@@ -139,3 +139,66 @@ def test_retriable_job_is_due_once_its_retry_time_has_passed_on_the_same_day(tmp
     conn.commit()
 
     assert detail.count_pending_detail(conn) == 1
+
+
+BROWSER_GONE_ERRORS = (
+    "Page.goto: Target page, context or browser has been closed",
+    "Page.goto: Connection closed while reading from the driver",
+)
+
+
+@pytest.mark.parametrize("error", BROWSER_GONE_ERRORS)
+def test_dead_browser_error_is_retriable(error):
+    category, next_retry_at = detail._classify_detail_error(error, 0)
+
+    assert category == "retriable"
+    assert next_retry_at is not None
+
+
+class _DeadPage:
+    url = "about:blank"
+
+    def goto(self, url, timeout=0):
+        raise RuntimeError(BROWSER_GONE_ERRORS[0])
+
+
+class _DeadBrowser:
+    def new_context(self, **kwargs):
+        return self
+
+    def add_init_script(self, script):
+        pass
+
+    def new_page(self):
+        return _DeadPage()
+
+    def close(self):
+        raise RuntimeError(BROWSER_GONE_ERRORS[0])
+
+
+class _Playwright:
+    class chromium:
+        @staticmethod
+        def launch(**kwargs):
+            return _DeadBrowser()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_dead_browser_stops_the_site_batch_and_leaves_the_rest_pending(tmp_db, seed_job, monkeypatch):
+    monkeypatch.setattr(detail, "sync_playwright", _Playwright)
+    conn = tmp_db()
+    jobs = [seed_job(conn, full_description=None) for _ in range(3)]
+
+    detail.scrape_site_batch(conn, "linkedin", [(j["url"], j["title"]) for j in jobs], delay=0)
+
+    rows = {r["url"]: dict(r) for r in conn.execute(
+        "SELECT url, detail_scraped_at, detail_error_category, state FROM jobs")}
+    first, *rest = (rows[j["url"]] for j in jobs)
+    assert first["detail_error_category"] == "retriable"
+    assert first["state"] != "enrich_failed"
+    assert all(r["detail_scraped_at"] is None and r["detail_error_category"] is None for r in rest)
