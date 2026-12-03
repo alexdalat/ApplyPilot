@@ -294,12 +294,12 @@ def _inject_banner_for_worker(worker_id: int, cdp_port: int, job: dict,
                               instructions: str | None = None) -> bool:
     """Inject a HITL banner into the worker's Chrome via CDP.
 
-    Navigates to navigate_url first (so the user sees the stuck page, not
-    about:blank), injects the banner, then brings Chrome to the foreground.
+    Brings the agent's working tab forward (opening navigate_url only when no
+    page is loaded, e.g. after a Chrome relaunch), injects the banner, then
+    brings Chrome to the foreground.
     """
     from applypilot.apply.human_review import _inject_banner, _navigate_chrome
 
-    # Navigate to the stuck URL so the user sees the page (not about:blank)
     if navigate_url:
         _navigate_chrome(cdp_port, navigate_url)
         time.sleep(1)  # Give the page a moment to start loading

@@ -7,7 +7,7 @@ path, which is now covered by `_run_hitl`'s own pause-survival logic.
 
 Public surface (still imported by launcher.py):
 - `_inject_banner(port, job, server_port)` — paint banner via CDP.
-- `_navigate_chrome(port, url)` — CDP-side navigate.
+- `_navigate_chrome(port, url)` — show the working tab, or open url if none.
 - `_start_done_watcher(cdp_port, server_port, hash)` — Node poller of
   window.__ap_hitl_done that POSTs /api/done/{hash} on click.
 - Internal helpers: `_job_hash`, `_cdp_list_targets`, `_build_banner_js`.
@@ -423,20 +423,26 @@ const {{ chromium }} = require('@playwright/test');
         return None
 
 
+_LOADED_PAGE_SCHEMES = ("http://", "https://")
+
+
 def _navigate_chrome(port: int, url: str) -> bool:
-    """Navigate the first Chrome tab to a URL via CDP."""
+    """Bring the worker's working tab forward, opening ``url`` only if no page is loaded."""
     import urllib.request
     try:
         targets = _cdp_list_targets(port)
         pages = [t for t in targets if t.get("type") == "page"]
         if not pages:
             return False
+        # /json lists the most recently active tab first, so this is the tab
+        # the agent stopped in. Replacing it would discard the filled form.
+        loaded = [p for p in pages if p.get("url", "").startswith(_LOADED_PAGE_SCHEMES)]
+        if loaded:
+            urllib.request.urlopen(
+                f"http://localhost:{port}/json/activate/{loaded[0]['id']}", timeout=3
+            )
+            return True
         tab_id = pages[0]["id"]
-        req_url = f"http://localhost:{port}/json/activate/{tab_id}"
-        urllib.request.urlopen(req_url, timeout=3)
-        # Navigate by opening a new blank tab and using CDP
-        # Use the existing tab's websocket to navigate
-        # Simple approach: PUT /json/new with URL
         req = urllib.request.Request(
             f"http://localhost:{port}/json/new?{url}", method="PUT"
         )
