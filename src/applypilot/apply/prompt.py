@@ -16,6 +16,8 @@ from applypilot.database import get_all_qa
 
 logger = logging.getLogger(__name__)
 
+DRY_RUN_RESULT_LINE = "RESULT:DRY_RUN_OK"
+
 
 def _build_profile_summary(profile: dict) -> str:
     """Format the applicant profile section of the prompt.
@@ -686,7 +688,7 @@ def build_prompt(job: dict, tailored_resume: str,
 
     # Dry-run: override submit instruction
     if dry_run:
-        submit_instruction = "IMPORTANT: Do NOT click the final Submit/Apply button. Review the form, verify all fields, then output RESULT:APPLIED with a note that this was a dry run."
+        submit_instruction = f"IMPORTANT: Do NOT click the final Submit/Apply button. Review the form, verify all fields, then output {DRY_RUN_RESULT_LINE} (never RESULT:APPLIED: nothing was submitted)."
     else:
         submit_instruction = "BEFORE clicking Submit/Apply, take a snapshot and review EVERY field on the page. Verify all data matches the APPLICANT PROFILE and TAILORED RESUME -- name, email, phone, location, work auth, resume uploaded, cover letter if applicable. If anything is wrong or missing, fix it FIRST. Only click Submit after confirming everything is correct."
 

@@ -165,6 +165,7 @@ _STATUS_STYLES: dict[str, str] = {
     "idle": "dim",
     "applying": "yellow",
     "applied": "bold green",
+    "dry_run": "cyan",
     "failed": "red",
     "expired": "dim red",
     "captcha": "magenta",

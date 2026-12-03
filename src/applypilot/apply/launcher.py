@@ -112,6 +112,10 @@ def _load_blocked():
 # Thread-safe shutdown coordination
 _stop_event = threading.Event()
 
+# run_job status for a dry run that reached the submit step. The worker loop
+# releases the lock on it instead of recording an application.
+DRY_RUN_RESULT = "dry_run"
+
 # Track active Claude Code processes for skip (Ctrl+C) handling
 _claude_procs: dict[int, subprocess.Popen] = {}
 _claude_lock = threading.Lock()
@@ -2388,10 +2392,21 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         def _clean_reason(s: str) -> str:
             return re.sub(r'[*`"]+$', '', s).strip()
 
+        def _dry_run_finished() -> tuple[str, int, list[dict]]:
+            add_event(f"[W{worker_id}] DRY RUN OK ({elapsed}s): {(job.get('title') or '')[:30]}")
+            update_state(worker_id, status=DRY_RUN_RESULT,
+                         last_action=f"DRY RUN ({elapsed}s)")
+            return DRY_RUN_RESULT, duration_ms, screening_qs
+
+        if dry_run and prompt_mod.DRY_RUN_RESULT_LINE in output:
+            return _dry_run_finished()
+
         for result_status in ["APPLIED", "ALREADY_APPLIED", "SUCCESS", "EXPIRED", "CAPTCHA", "LOGIN_ISSUE"]:
             if f"RESULT:{result_status}" in output:
                 # Normalize SUCCESS/ALREADY_APPLIED -> applied (already applied counts as applied)
                 canonical = "applied" if result_status in ("SUCCESS", "ALREADY_APPLIED") else result_status.lower()
+                if dry_run and canonical == "applied":
+                    return _dry_run_finished()
                 # Mark Q&A outcomes based on application result
                 if canonical == "applied" and job_url:
                     from applypilot.database import mark_qa_outcome
@@ -2463,6 +2478,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         # No explicit RESULT line. Try to infer the outcome from agent output.
         inferred = _infer_result_from_output(output)
         if inferred in ("applied", "already_applied"):
+            if dry_run:
+                return _dry_run_finished()
             label = "ALREADY APPLIED" if inferred == "already_applied" else "APPLIED"
             add_event(f"[W{worker_id}] INFERRED {label} ({elapsed}s): {(job.get('title') or '')[:30]}")
             update_state(worker_id, status="applied",

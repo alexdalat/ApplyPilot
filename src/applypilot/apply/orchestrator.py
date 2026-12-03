@@ -207,7 +207,7 @@ def _worker_loop_body(
     from applypilot.apply.launcher import (
         _stop_event, _worker_state, _worker_state_lock,
         _takeover_events, _handback_events, _qa_queue,
-        run_job, acquire_job, mark_result, release_lock,
+        run_job, acquire_job, mark_result, release_lock, DRY_RUN_RESULT,
     )
     # ── Reconnect probe ───────────────────────────────────────────────────────
     # If a previous run was killed while Chrome was running, adopt the existing
@@ -318,6 +318,10 @@ def _worker_loop_body(
                     release_lock(job["url"])
                     add_event(f"[W{worker_id}] Skipped: {(job.get('title') or '')[:30]}")
                     was_skipped = True
+                    break
+                elif result == DRY_RUN_RESULT:
+                    release_lock(job["url"])
+                    add_event(f"[W{worker_id}] Dry run done, not submitted: {(job.get('title') or '')[:30]}")
                     break
                 elif "credits_exhausted" in result:
                     reason = result.split(":", 1)[-1] if ":" in result else result
