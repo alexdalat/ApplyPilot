@@ -241,7 +241,11 @@ def apply(
 
     if reset_category:
         from applypilot.database import reset_by_category
-        count = reset_by_category(reset_category)
+        try:
+            count = reset_by_category(reset_category)
+        except ValueError as error:
+            console.print(f"[red]{error}[/red]")
+            raise typer.Exit(code=1) from error
         console.print(f"[green]Reset {count} job(s) in category '{reset_category}' for retry.[/green]")
         return
 
@@ -264,7 +268,12 @@ def apply(
 
     if clear_session:
         from applypilot.apply.chrome import clear_ats_session
-        if clear_ats_session(clear_session):
+        try:
+            cleared = clear_ats_session(clear_session)
+        except ValueError as error:
+            console.print(f"[red]{error}[/red]")
+            raise typer.Exit(code=1) from error
+        if cleared:
             console.print(f"[green]Cleared ATS session: {clear_session}[/green]")
         else:
             console.print(f"[yellow]No session found for: {clear_session}[/yellow]")
