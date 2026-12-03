@@ -336,8 +336,12 @@ def _load_company_limits() -> dict:
     if not isinstance(data, dict):
         raise ValueError(f"{path}: expected mapping, got {type(data).__name__}")
     overrides = data.get("overrides", {}) or {}
-    if isinstance(overrides, dict):
-        data["overrides"] = {str(k).lower(): (v or {}) for k, v in overrides.items()}
+    if not isinstance(overrides, dict):
+        raise ValueError(f"{path}: overrides must be a mapping, got {type(overrides).__name__}")
+    for company, entry in overrides.items():
+        if entry is not None and not isinstance(entry, dict):
+            raise ValueError(f"{path}: overrides.{company} must be a mapping, got {type(entry).__name__}")
+    data["overrides"] = {str(k).lower(): (v or {}) for k, v in overrides.items()}
     _company_limits_cache = data
 
     return _company_limits_cache
