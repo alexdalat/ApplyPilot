@@ -31,6 +31,7 @@ log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5  # max cross-run retries before giving up
 # Re-tailoring stops once an application is underway: past these states the resume was already sent.
 RETAILOR_STATES = ("tailored", "ready_to_apply")
+RETAILOR_APPLY_STATUSES = (None, "failed")
 # Quota, auth and timeout failures of the CLI say nothing about the job; every later call would hit them too.
 CLI_OUTAGE_ERRORS = (ClaudeCliError, subprocess.TimeoutExpired)
 
@@ -513,7 +514,8 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
     """Re-tailor jobs from the current master: the given urls, else every job tailored before the master last changed.
 
     An approved resume replaces the old one and clears the cover letter so the cover stage rewrites it
-    from the new resume. A failed re-tailor keeps the previous resume and state.
+    from the new resume. A failed re-tailor keeps the previous resume and state, and so does a job that
+    apply took on while it was being re-tailored (counted as skipped).
     """
     profile = load_profile()
     master = load_master(MASTER_RESUME_PATH)
@@ -522,7 +524,7 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
     conn.commit()
     if not jobs:
         log.info("No tailored jobs older than the master resume.")
-        return {"approved": 0, "failed": 0, "errors": 0, "elapsed": 0.0}
+        return {"approved": 0, "failed": 0, "errors": 0, "skipped": 0, "elapsed": 0.0}
 
     previous = {job["url"]: Path(job["tailored_resume_path"]).read_text(encoding="utf-8") for job in jobs}
     log.info("Re-tailoring %d jobs from the current master (workers=%d)...", len(jobs), workers)
@@ -531,15 +533,30 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
     by_url = {job["url"]: job for job in jobs}
     now = datetime.now(timezone.utc).isoformat()
 
+    def keep_previous(r: dict, why: str) -> None:
+        Path(by_url[r["url"]]["tailored_resume_path"]).write_text(previous[r["url"]], encoding="utf-8")
+        log.warning("Kept the previous resume for %s (%s)", r["title"][:40], why)
+
     approved = [r for r in results if r["status"] == STATUS_APPROVED]
     for r in results:
         if r["status"] != STATUS_APPROVED:
             # The failed draft may have overwritten the .txt; the old .tex/.pdf were left alone.
-            Path(by_url[r["url"]]["tailored_resume_path"]).write_text(previous[r["url"]], encoding="utf-8")
-            log.warning("Kept the previous resume for %s (%s)", r["title"][:40], r["status"])
+            keep_previous(r, r["status"])
+
+    moved_on: list[dict] = []
 
     def _flush(conn, approved):
+        moved_on.clear()  # write_with_retry reruns the whole batch after a lock
         for r in approved:
+            # Apply selects jobs by apply_status, not state, so it may have taken this one during the LLM phase.
+            state, apply_status = conn.execute(
+                "SELECT state, apply_status FROM jobs WHERE url=?", (r["url"],)
+            ).fetchone()
+            # An apply_status the job already had when it was selected (e.g. 'manual') is not a move.
+            apply_moved = apply_status != by_url[r["url"]]["apply_status"] and apply_status not in RETAILOR_APPLY_STATUSES
+            if state not in RETAILOR_STATES or apply_moved:
+                moved_on.append(r)
+                continue
             _mark_tailor_result(conn, r["url"], r["status"], r["path"], links=r["links"],
                                 attempts=r["attempts"], now=now)
             conn.execute(
@@ -548,10 +565,14 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
             )
 
     write_with_retry(conn, _flush, conn, approved)
+    for r in moved_on:
+        keep_previous(r, "apply took the job meanwhile")
     if outage:
         raise outage
     stats = _status_counts(results)
+    approved_count = stats["approved"] - len(moved_on)
     elapsed = time.time() - t0
-    log.info("Re-tailoring done in %.1fs: %d approved, %d failed_fit, %d errors",
-             elapsed, stats["approved"], stats["failed_fit"], stats["error"])
-    return {"approved": stats["approved"], "failed": stats["failed_fit"], "errors": stats["error"], "elapsed": elapsed}
+    log.info("Re-tailoring done in %.1fs: %d approved, %d failed_fit, %d errors, %d skipped",
+             elapsed, approved_count, stats["failed_fit"], stats["error"], len(moved_on))
+    return {"approved": approved_count, "failed": stats["failed_fit"], "errors": stats["error"],
+            "skipped": len(moved_on), "elapsed": elapsed}
