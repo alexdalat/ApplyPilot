@@ -2,10 +2,12 @@
 
 import shutil
 import sqlite3
+import subprocess
 
 import pytest
 
 from applypilot import config, database
+from applypilot.claude_cli import ClaudeCliError
 from applypilot.scoring import tailor
 from applypilot.scoring.master_resume import load_master
 from test_master_tailor import FIXTURE, FakeLLM, entry_json, reply
@@ -50,6 +52,14 @@ def _row(url: str) -> dict:
         other.close()
 
 
+class Raising:
+    def __init__(self, error: Exception):
+        self.error = error
+
+    def chat(self, messages, temperature=0.0, max_tokens=4096):
+        raise self.error
+
+
 def _clients(monkeypatch, *clients) -> None:
     """One client per tailored job, in the order the batch takes them."""
     queue = list(clients)
@@ -75,3 +85,52 @@ def test_failed_db_flush_raises_instead_of_reporting_the_batch_as_saved(env, pen
     with pytest.raises(ValueError, match="Job not found"):
         tailor.run_tailoring(limit=10, max_age_days=0)
     assert _row(first) == {"state": SCORED, "tailor_attempts": 0}
+
+
+@pytest.mark.parametrize("error", [
+    ClaudeCliError("claude CLI returned an error: usage limit reached"),
+    subprocess.TimeoutExpired(cmd="claude", timeout=600),
+], ids=["usage-limit", "timeout"])
+def test_cli_outage_aborts_the_batch_without_spending_a_tailor_attempt(env, pending, monkeypatch, error):
+    url = pending("only")
+    _clients(monkeypatch, Raising(error))
+
+    with pytest.raises(type(error)):
+        tailor.run_tailoring(limit=10, max_age_days=0)
+    assert _row(url) == {"state": SCORED, "tailor_attempts": 0}
+
+
+def test_cli_outage_keeps_results_already_in_hand_and_skips_the_rest(env, pending, monkeypatch):
+    done = pending("done", fit_score=9)
+    hit = pending("hit", fit_score=8)
+    untouched = pending("untouched", fit_score=7)
+    _clients(monkeypatch, FakeLLM(_invalid_reply()), Raising(ClaudeCliError("usage limit reached")),
+             FakeLLM(_invalid_reply()))
+
+    with pytest.raises(ClaudeCliError):
+        tailor.run_tailoring(min_score=7, limit=10, max_age_days=0)
+    assert _row(done) == {"state": "tailor_failed", "tailor_attempts": 1}
+    assert _row(hit) == {"state": SCORED, "tailor_attempts": 0}
+    assert _row(untouched) == {"state": SCORED, "tailor_attempts": 0}
+
+
+def test_cli_output_that_is_not_json_aborts_instead_of_becoming_model_feedback(env, pending, monkeypatch):
+    url = pending("only")
+
+    def fake_run(cmd, **kwargs):
+        return subprocess.CompletedProcess(cmd, 0, stdout="Claude is temporarily unavailable", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    with pytest.raises(ClaudeCliError, match="not JSON"):
+        tailor.run_tailoring(limit=10, max_age_days=0)
+    assert _row(url) == {"state": SCORED, "tailor_attempts": 0}
+
+
+def test_cli_outage_in_a_parallel_batch_spends_no_tailor_attempts(env, pending, monkeypatch):
+    urls = [pending("a"), pending("b")]
+    _clients(monkeypatch, Raising(ClaudeCliError("usage limit reached")), Raising(ClaudeCliError("usage limit reached")))
+
+    with pytest.raises(ClaudeCliError):
+        tailor.run_tailoring(limit=10, max_age_days=0, workers=2)
+    assert [_row(url) for url in urls] == [{"state": SCORED, "tailor_attempts": 0}] * 2

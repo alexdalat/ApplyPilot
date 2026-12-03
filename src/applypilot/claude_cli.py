@@ -41,7 +41,10 @@ def build_command(model: str, system: str) -> list[str]:
 
 
 def parse_output(stdout: str) -> str:
-    payload = json.loads(stdout)
+    try:
+        payload = json.loads(stdout)
+    except json.JSONDecodeError as error:
+        raise ClaudeCliError(f"claude CLI output is not JSON: {stdout[:200]!r}") from error
     if payload.get("is_error"):
         raise ClaudeCliError(f"claude CLI returned an error: {payload.get('result')}")
     return payload["result"]

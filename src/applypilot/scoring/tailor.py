@@ -6,6 +6,7 @@ import logging
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -14,7 +15,7 @@ from pathlib import Path
 
 from applypilot.config import MASTER_RESUME_PATH, TAILORED_DIR, load_profile, tailored_document
 from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
-from applypilot.claude_cli import ClaudeCliClient
+from applypilot.claude_cli import ClaudeCliClient, ClaudeCliError
 from applypilot.scoring.master_resume import Master, load_master, to_plain_text
 from applypilot.scoring.master_tailor import (
     STATUS_APPROVED,
@@ -29,6 +30,8 @@ log = logging.getLogger(__name__)
 MAX_ATTEMPTS = 5  # max cross-run retries before giving up
 # Re-tailoring stops once an application is underway: past these states the resume was already sent.
 RETAILOR_STATES = ("tailored", "ready_to_apply")
+# Quota, auth and timeout failures of the CLI say nothing about the job; every later call would hit them too.
+CLI_OUTAGE_ERRORS = (ClaudeCliError, subprocess.TimeoutExpired)
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
 
@@ -306,60 +309,61 @@ def _mark_tailor_result(
         )
 
 
-def _tailor_batch(jobs: list[dict], master: Master, profile: dict, workers: int) -> list[dict]:
-    """Tailor each job, in parallel when workers > 1; a job that raises becomes an ``error`` result."""
+def _tailor_batch(
+    jobs: list[dict], master: Master, profile: dict, workers: int,
+) -> tuple[list[dict], BaseException | None]:
+    """Tailor each job, in parallel when workers > 1; a job that raises becomes an ``error`` result.
+
+    A Claude CLI outage stops the batch: jobs not yet started are skipped and the outage is returned
+    alongside the results in hand, so the caller can save those before raising it.
+    """
     t0 = time.time()
     completed = 0
     results: list[dict] = []
+    outage: BaseException | None = None
+
+    def record(job: dict, run) -> None:
+        nonlocal completed, outage
+        try:
+            result = run()
+        except CLI_OUTAGE_ERRORS as e:
+            log.error("Claude CLI failed on %s; stopping the batch -- %s", (job.get("title") or "")[:40], e)
+            outage = outage or e
+            return
+        except Exception as e:
+            result = {
+                "url": job["url"], "title": job.get("title") or "", "site": job["site"],
+                "status": "error", "attempts": 0, "path": None, "pdf_path": None,
+            }
+            log.error("[ERROR] %s -- %s", (job.get("title") or "")[:40], e)
+        completed += 1
+        results.append(result)
+        elapsed = time.time() - t0
+        rate = completed / elapsed if elapsed > 0 else 0
+        log.info(
+            "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
+            completed, len(jobs), result["status"].upper(),
+            result.get("attempts", "?"), rate * 60,
+            (result.get("title") or "")[:40],
+        )
 
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {pool.submit(_tailor_one_job, job, master, profile): job for job in jobs}
             for future in as_completed(futures):
-                job = futures[future]
-                completed += 1
-                try:
-                    result = future.result()
-                except Exception as e:
-                    result = {
-                        "url": job["url"], "title": job["title"], "site": job["site"],
-                        "status": "error", "attempts": 0, "path": None, "pdf_path": None,
-                    }
-                    log.error("[ERROR] %s -- %s", (job.get("title") or "")[:40], e)
-
-                results.append(result)
-                elapsed = time.time() - t0
-                rate = completed / elapsed if elapsed > 0 else 0
-                log.info(
-                    "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
-                    completed, len(jobs), result["status"].upper(),
-                    result.get("attempts", "?"), rate * 60,
-                    (result.get("title") or "")[:40],
-                )
+                if future.cancelled():
+                    continue
+                record(futures[future], future.result)
+                if outage:
+                    for pending in futures:
+                        pending.cancel()
     else:
         for job in jobs:
-            completed += 1
-            try:
-                result = _tailor_one_job(job, master, profile)
-            except Exception as e:
-                result = {
-                    "url": job["url"], "title": job.get("title") or "", "site": job["site"],
-                    "status": "error", "attempts": 0, "path": None, "pdf_path": None,
-                }
-                log.error("%d/%d [ERROR] %s -- %s", completed, len(jobs),
-                          (job.get("title") or "")[:40], e)
+            record(job, lambda: _tailor_one_job(job, master, profile))
+            if outage:
+                break
 
-            results.append(result)
-            elapsed = time.time() - t0
-            rate = completed / elapsed if elapsed > 0 else 0
-            log.info(
-                "%d/%d [%s] attempts=%s | %.1f jobs/min | %s",
-                completed, len(jobs), result["status"].upper(),
-                result.get("attempts", "?"), rate * 60,
-                (result.get("title") or "")[:40],
-            )
-
-    return results
+    return results, outage
 
 
 def _status_counts(results: list[dict]) -> dict[str, int]:
@@ -471,7 +475,7 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     TAILORED_DIR.mkdir(parents=True, exist_ok=True)
     log.info("Tailoring resumes for %d jobs (score >= %d, workers=%d)...", len(jobs), min_score, workers)
     t0 = time.time()
-    results = _tailor_batch(jobs, master, profile, workers)
+    results, outage = _tailor_batch(jobs, master, profile, workers)
     stats = _status_counts(results)
 
     # Persist to DB: increment attempt counter for ALL, save path only for approved
@@ -486,6 +490,8 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
             )
 
     write_with_retry(conn, _flush_tailor_results, conn, results, now)
+    if outage:
+        raise outage
 
     elapsed = time.time() - t0
     log.info(
@@ -546,7 +552,7 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
     previous = {job["url"]: Path(job["tailored_resume_path"]).read_text(encoding="utf-8") for job in jobs}
     log.info("Re-tailoring %d jobs from the current master (workers=%d)...", len(jobs), workers)
     t0 = time.time()
-    results = _tailor_batch(jobs, master, profile, workers)
+    results, outage = _tailor_batch(jobs, master, profile, workers)
     by_url = {job["url"]: job for job in jobs}
     now = datetime.now(timezone.utc).isoformat()
 
@@ -567,6 +573,8 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
             )
 
     write_with_retry(conn, _flush, conn, approved)
+    if outage:
+        raise outage
     stats = _status_counts(results)
     elapsed = time.time() - t0
     log.info("Re-tailoring done in %.1fs: %d approved, %d failed_fit, %d errors",
