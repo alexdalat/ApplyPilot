@@ -199,3 +199,42 @@ def test_job_log_for_slash_site_is_written_directly_in_log_dir(apply_env):
     logs = list(apply_env["log_dir"].glob("claude_*.txt"))
     assert len(logs) == 1
     assert "RESULT:APPLIED" in logs[0].read_text(encoding="utf-8")
+
+
+# --- launcher-5: wall-clock cap on one agent session ------------------------
+
+def test_hung_agent_session_is_killed_and_reported_as_timeout(apply_env, monkeypatch):
+    from applypilot import config
+    from applypilot.apply import launcher
+
+    real_popen = subprocess.Popen
+    hung_cmd = [sys.executable, "-c", f"import time; time.sleep({HUNG_AGENT_SECONDS})"]
+    monkeypatch.setattr(launcher.subprocess, "Popen",
+                        lambda cmd, **kw: real_popen(hung_cmd, **kw))
+    monkeypatch.setitem(config.DEFAULTS, "apply_session_timeout", SESSION_CAP_SECONDS)
+    job = apply_env["make_job"]()
+
+    started = time.monotonic()
+    status, _, _ = launcher.run_job(job, port=9222, worker_id=0)
+
+    assert status == "failed:timeout"
+    assert time.monotonic() - started < HUNG_AGENT_SECONDS / 2
+
+
+def test_timed_out_job_stays_retryable(apply_env, monkeypatch):
+    from applypilot import config
+    from applypilot.apply import launcher
+
+    real_popen = subprocess.Popen
+    hung_cmd = [sys.executable, "-c", f"import time; time.sleep({HUNG_AGENT_SECONDS})"]
+    monkeypatch.setattr(launcher.subprocess, "Popen",
+                        lambda cmd, **kw: real_popen(hung_cmd, **kw))
+    monkeypatch.setitem(config.DEFAULTS, "apply_session_timeout", SESSION_CAP_SECONDS)
+    url = apply_env["make_job"]()["url"]
+
+    _run_worker(url)
+
+    row = apply_env["conn"].execute(
+        "SELECT apply_attempts, apply_error FROM jobs WHERE url = ?", (url,)
+    ).fetchone()
+    assert (row["apply_attempts"], row["apply_error"]) == (1, "timeout")

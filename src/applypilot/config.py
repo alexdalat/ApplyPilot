@@ -207,7 +207,7 @@ DEFAULTS = {
     "max_apply_attempts": 3,
     "max_tailor_attempts": 5,
     "poll_interval": 60,
-    "apply_timeout": 300,
+    "apply_session_timeout": 2700,            # seconds; one agent session, kill if hung (good runs take up to ~15 min)
     "viewport": "1280x900",
 }
 

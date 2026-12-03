@@ -2198,6 +2198,12 @@ def run_job(job: dict, port: int, worker_id: int = 0,
     start = time.time()
     stats: dict = {}
     proc = None
+    session_timer = None
+    session_timed_out = threading.Event()
+
+    def _end_hung_session(pid: int) -> None:
+        session_timed_out.set()
+        _kill_process_tree(pid)
 
     try:
         proc = subprocess.Popen(
@@ -2214,6 +2220,11 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         )
         with _claude_lock:
             _claude_procs[worker_id] = proc
+
+        session_cap = config.DEFAULTS["apply_session_timeout"]
+        session_timer = threading.Timer(session_cap, _end_hung_session, args=(proc.pid,))
+        session_timer.daemon = True
+        session_timer.start()
 
         proc.stdin.write(agent_prompt)
         proc.stdin.close()
@@ -2347,9 +2358,13 @@ def run_job(job: dict, port: int, worker_id: int = 0,
                     text_parts.append(line)
                     lf.write(line + "\n")
 
+        session_timer.cancel()
         proc.wait(timeout=300)
         returncode = proc.returncode
         proc = None
+
+        if session_timed_out.is_set():
+            raise subprocess.TimeoutExpired(cmd, session_cap)
 
         # Check if a user takeover killed the proc
         tev = _takeover_events.get(worker_id)
@@ -2515,6 +2530,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         update_state(worker_id, status="failed", last_action=f"ERROR: {str(e)[:25]}")
         return f"failed:{str(e)[:100]}", duration_ms, []
     finally:
+        if session_timer is not None:
+            session_timer.cancel()
         with _claude_lock:
             _claude_procs.pop(worker_id, None)
         if proc is not None and proc.poll() is None:
