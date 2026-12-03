@@ -5,11 +5,13 @@ token is saved to ~/.gmail-mcp/credentials.json for the MCP server to use.
 """
 
 import json
+import sys
 from pathlib import Path
 
 GMAIL_MCP_DIR = Path.home() / ".gmail-mcp"
 OAUTH_KEYS = GMAIL_MCP_DIR / "gcp-oauth.keys.json"
 CREDENTIALS = GMAIL_MCP_DIR / "credentials.json"
+TOKEN_FILE_MODE = 0o600
 
 SCOPES = [
     "https://www.googleapis.com/auth/gmail.modify",
@@ -28,8 +30,7 @@ def main():
         from google_auth_oauthlib.flow import InstalledAppFlow
 
     if not OAUTH_KEYS.exists():
-        print(f"ERROR: {OAUTH_KEYS} not found")
-        return
+        sys.exit(f"ERROR: {OAUTH_KEYS} not found")
 
     flow = InstalledAppFlow.from_client_secrets_file(str(OAUTH_KEYS), SCOPES)
     creds = flow.run_local_server(port=0)  # picks any free port
@@ -43,6 +44,8 @@ def main():
         "expiry_date": int(creds.expiry.timestamp() * 1000) if creds.expiry else None,
     }
 
+    CREDENTIALS.touch(mode=TOKEN_FILE_MODE, exist_ok=True)
+    CREDENTIALS.chmod(TOKEN_FILE_MODE)
     CREDENTIALS.write_text(json.dumps(token_data, indent=2))
     print(f"\nToken saved to {CREDENTIALS}")
     print("Gmail MCP is now authorized. Run: applypilot track --setup")
