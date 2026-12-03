@@ -82,6 +82,20 @@ logger = logging.getLogger(__name__)
 # Default polling interval when the queue is empty. Mutated by ``main`` via
 # ``global POLL_INTERVAL = poll_interval``; read by ``_worker_loop_body``.
 POLL_INTERVAL = config.DEFAULTS["poll_interval"]
+_WAIT_POLL_SECONDS = 5.0
+
+
+def _wait_holding_lock(event: threading.Event, stop_event: threading.Event,
+                       url: str, worker_id: int) -> None:
+    """Block until ``event`` or ``stop_event`` fires, keeping this worker's job lock fresh."""
+    from applypilot.apply import launcher
+    last_beat = time.monotonic()
+    while not stop_event.is_set():
+        if event.wait(timeout=_WAIT_POLL_SECONDS):
+            return
+        if time.monotonic() - last_beat >= launcher.LOCK_HEARTBEAT_SECONDS:
+            launcher.refresh_lock(url, worker_id)
+            last_beat = time.monotonic()
 
 
 def _probe_for_reconnect(worker_id: int, port: int) -> tuple[int | None, str | None]:
@@ -352,9 +366,7 @@ def _worker_loop_body(
                     if hb_event:
                         hb_event.clear()  # Clear any stale signal from previous job
 
-                    while not _stop_event.is_set():
-                        if hb_event and hb_event.wait(timeout=5.0):
-                            break
+                    _wait_holding_lock(hb_event, _stop_event, job["url"], worker_id)
                     _unregister_waiting(worker_id)
                     if _stop_event.is_set():
                         break
@@ -414,9 +426,7 @@ def _worker_loop_body(
                         _qa_queue.put((worker_id, screening_qs, answer_event))
 
                         # Block until main thread provides answers (interruptible)
-                        while not _stop_event.is_set():
-                            if answer_event.wait(timeout=5.0):
-                                break
+                        _wait_holding_lock(answer_event, _stop_event, job["url"], worker_id)
                         _unregister_waiting(worker_id)
                         if _stop_event.is_set():
                             break

@@ -117,10 +117,12 @@ _stop_event = threading.Event()
 DRY_RUN_RESULT = "dry_run"
 
 # An in_progress lock older than this is treated as left by a crashed run.
-# Live locks are not refreshed during a session, so the window must outlast
-# a full agent session (config apply_session_timeout, 45 min) with room for
-# a relaunch; releasing a live lock lets a second worker apply to the job.
+# A live lock is refreshed when each agent session starts and every
+# LOCK_HEARTBEAT_SECONDS while the worker waits on the user, so the window
+# must outlast one agent session (config apply_session_timeout, 45 min);
+# releasing a live lock lets a second worker apply to the job.
 STALE_LOCK_MINUTES = 120
+LOCK_HEARTBEAT_SECONDS = 10 * 60
 
 # Scraped site names can hold path separators (HN sites are "HN: {company}"),
 # which would point the per-job log file at a missing subdirectory.
@@ -1888,6 +1890,16 @@ def mark_result(url: str, status: str, error: str | None = None,
     _db_retry_commit(conn)
 
 
+def refresh_lock(url: str, worker_id: int) -> None:
+    """Renew this worker's in_progress lock so acquire_job does not release it as stale."""
+    conn = get_connection()
+    _db_retry_execute(conn, """
+        UPDATE jobs SET last_attempted_at = ?
+        WHERE url = ? AND apply_status = 'in_progress' AND agent_id = ?
+    """, (datetime.now(timezone.utc).isoformat(), url, f"worker-{worker_id}"))
+    _db_retry_commit(conn)
+
+
 def release_lock(url: str) -> None:
     """Release the in_progress lock and revert state from applying back to ready_to_apply."""
     conn = get_connection()
@@ -2231,6 +2243,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         f"Score: {job.get('fit_score', 'N/A')}/10\n"
         f"{'=' * 60}\n"
     )
+
+    refresh_lock(job["url"], worker_id)
 
     # Hard dry-run gate: blocks form submits and submit-button clicks in every
     # tab until the job ends, even if the model ignores the prompt (Haiku has).
