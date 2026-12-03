@@ -1,4 +1,4 @@
-"""Pause-cycle action log: _format_action_log render + cache wiring.
+"""Pause-cycle action log: _format_action_log render.
 
 Exercises the formatter that turns content.js's POSTed
 {events, snapshots} payload into the USER ACTIONS DURING PAUSE
@@ -66,23 +66,3 @@ def test_payload_caps_events_at_50():
     # Earliest events should be excluded.
     assert "btn-0\n" not in out and "btn-49\n" not in out
 
-
-def test_endpoint_caches_payload(monkeypatch):
-    """POST /api/action-log/{hash} stashes the body into _action_log_cache."""
-    from applypilot.apply import launcher
-    # Clear any previous cache state.
-    with launcher._action_log_cache_lock:
-        launcher._action_log_cache.clear()
-
-    # Simulate the handler logic directly (bypassing HTTPServer).
-    body = {"events": [{"type": "click", "t": 100, "text": "X"}], "snapshots": {}}
-    with launcher._action_log_cache_lock:
-        launcher._action_log_cache["abc123"] = body
-
-    # _run_hitl will pop and format.
-    with launcher._action_log_cache_lock:
-        popped = launcher._action_log_cache.pop("abc123", None)
-    assert popped == body
-    formatted = launcher._format_action_log(popped)
-    assert formatted is not None
-    assert "X" in formatted

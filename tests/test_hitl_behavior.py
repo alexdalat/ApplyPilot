@@ -13,6 +13,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from applypilot.apply import hitl, human_review, launcher
+from applypilot.database import get_connection
 
 AGENT_TAB_URL = "https://boards.greenhouse.io/acme/jobs/1/step3"
 APPLICATION_URL = "https://boards.greenhouse.io/acme/jobs/1"
@@ -140,7 +141,7 @@ def paused_worker(tmp_db, seed_job, banner_calls, monkeypatch):
     server_port = launcher._start_worker_listener(HITL_TEST_WORKER_ID)
 
     yield {"job": job, "cdp_port": cdp.port, "server_port": server_port,
-           "relaunches": relaunches, "conn": conn}
+           "relaunches": relaunches}
 
     launcher._stop_worker_listener(HITL_TEST_WORKER_ID)
     cdp.close()
@@ -183,3 +184,36 @@ def test_resumed_agent_gets_action_log_posted_after_done(paused_worker):
     extra = paused_worker["relaunches"][0]["extra_context"]
     assert "USER ACTIONS DURING PAUSE" in extra
     assert "Submit-XYZ" in extra
+
+
+def _job_row(paused):
+    # _run_hitl closes this thread's cached connection, so open a fresh one.
+    return tuple(get_connection().execute(
+        "SELECT apply_status, state, needs_human_reason, agent_id FROM jobs WHERE url = ?",
+        (paused["job"]["url"],),
+    ).fetchone())
+
+
+def test_no_hitl_toggle_parks_the_job_and_returns_none(paused_worker):
+    _post(paused_worker["server_port"], "/api/no-hitl", {"enabled": True})
+
+    assert _run_hitl(paused_worker) is None
+
+    assert _job_row(paused_worker) == ("needs_human", "needs_human", "captcha", None)
+    assert paused_worker["relaunches"] == []
+
+
+def test_done_relocks_the_job_to_the_resuming_worker(paused_worker):
+    _user_clicks_done(paused_worker, None)
+    _run_hitl(paused_worker)
+
+    assert _job_row(paused_worker) == (
+        "in_progress", "applying", None, f"worker-{HITL_TEST_WORKER_ID}")
+
+
+def test_resumes_without_context_when_no_action_log_arrives(paused_worker, monkeypatch):
+    monkeypatch.setattr(hitl, "ACTION_LOG_WAIT_S", 0.2)
+    _user_clicks_done(paused_worker, None)
+
+    assert _run_hitl(paused_worker) == ("applied", 1000, [])
+    assert paused_worker["relaunches"] == [{"extra_context": None}]
