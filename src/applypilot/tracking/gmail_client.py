@@ -21,6 +21,8 @@ log = logging.getLogger(__name__)
 # MCP credentials directory
 GMAIL_MCP_DIR = Path.home() / ".gmail-mcp"
 OAUTH_KEYS_PATH = GMAIL_MCP_DIR / "gcp-oauth.keys.json"
+# The script imports google_auth_oauthlib, which only the project venv has.
+OAUTH_SETUP_COMMAND = ".venv/bin/python scripts/gmail_oauth.py (from the ApplyPilot checkout)"
 
 # The server catches every tool exception (expired token, missing message)
 # and returns it as ordinary text content starting with this prefix.
@@ -46,12 +48,12 @@ def check_gmail_setup() -> tuple[bool, str]:
             "  2. Create project → Enable Gmail API\n"
             "  3. Create OAuth 2.0 credentials (Desktop app type)\n"
             "  4. Download JSON → save as ~/.gmail-mcp/gcp-oauth.keys.json\n"
-            "  5. Run: python3 scripts/gmail_oauth.py"
+            f"  5. Run: {OAUTH_SETUP_COMMAND}"
         )
     if not creds_path.exists():
         return False, (
             f"OAuth token not found at {creds_path}\n"
-            "Run: python3 scripts/gmail_oauth.py"
+            f"Run: {OAUTH_SETUP_COMMAND}"
         )
     return True, "Gmail MCP credentials found."
 

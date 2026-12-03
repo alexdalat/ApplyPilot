@@ -214,7 +214,7 @@ applypilot track --setup                # verify Gmail connectivity
 applypilot track --dry-run              # fetch and classify without writing to DB
 ```
 
-Requires Gmail OAuth setup. Run `python scripts/gmail_oauth.py` once to authorize access and save credentials locally.
+Requires Gmail OAuth setup. Run `.venv/bin/python scripts/gmail_oauth.py` once to authorize access and save credentials locally.
 
 ---
 
