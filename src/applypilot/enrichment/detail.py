@@ -930,6 +930,20 @@ def scrape_site_batch(
     return stats
 
 
+_PENDING_DETAIL_WHERE = (
+    "(" + " AND ".join(f"site != '{s}'" for s in SKIP_DETAIL_SITES) + ") AND ("
+    "  detail_scraped_at IS NULL "
+    "  OR (detail_error_category = 'retriable' "
+    "      AND (enrich_next_retry_at IS NULL OR enrich_next_retry_at <= datetime('now')))"
+    ")"
+)
+
+
+def count_pending_detail(conn: sqlite3.Connection) -> int:
+    """Number of jobs the next enrichment run would scrape."""
+    return conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {_PENDING_DETAIL_WHERE}").fetchone()[0]
+
+
 def _run_detail_scraper(
     conn: sqlite3.Connection,
     sites: list[str] | None = None,
@@ -944,16 +958,8 @@ def _run_detail_scraper(
 
     Returns aggregate stats dict.
     """
-    skip_filter = " AND ".join(f"site != '{s}'" for s in SKIP_DETAIL_SITES)
-    where = (
-        f"WHERE ({skip_filter}) AND ("
-        "  detail_scraped_at IS NULL "
-        "  OR (detail_error_category = 'retriable' "
-        "      AND (enrich_next_retry_at IS NULL OR enrich_next_retry_at <= datetime('now')))"
-        ")"
-    )
     rows = conn.execute(
-        f"SELECT url, title, site FROM jobs {where} ORDER BY site, discovered_at DESC"
+        f"SELECT url, title, site FROM jobs WHERE {_PENDING_DETAIL_WHERE} ORDER BY site, discovered_at DESC"
     ).fetchall()
 
     if not rows:

@@ -274,8 +274,7 @@ def _run_enrich(workers: int = 1) -> dict:
     """Stage: Detail enrichment — scrape full descriptions and apply URLs."""
     try:
         from applypilot.enrichment.detail import run_enrichment
-        run_enrichment(workers=workers)
-        return {"status": "ok"}
+        return {"status": "ok", **run_enrichment(workers=workers)}
     except Exception as e:
         log.error("Enrichment failed: %s", e)
         return {"status": f"error: {e}"}
@@ -288,8 +287,7 @@ def _run_score(workers: int = 1, max_age_days: int | None = None) -> dict:
         max_age_days = DEFAULTS["max_job_age_days"]
     try:
         from applypilot.scoring.scorer import run_scoring
-        run_scoring(workers=workers, max_age_days=max_age_days)
-        return {"status": "ok"}
+        return {"status": "ok", **run_scoring(workers=workers, max_age_days=max_age_days)}
     except Exception as e:
         log.exception("Scoring failed: %s", e)
         return {"status": f"error: {e}"}
@@ -305,9 +303,8 @@ def _run_tailor(min_score: int | None = None, max_age_days: int | None = None,
         max_age_days = DEFAULTS["max_job_age_days"]
     try:
         from applypilot.scoring.tailor import run_tailoring
-        run_tailoring(min_score=min_score, max_age_days=max_age_days,
-                      limit=limit, workers=workers, doc_format=doc_format)
-        return {"status": "ok"}
+        return {"status": "ok", **run_tailoring(min_score=min_score, max_age_days=max_age_days,
+                                                limit=limit, workers=workers, doc_format=doc_format)}
     except Exception as e:
         log.exception("Tailoring failed: %s", e)
         return {"status": f"error: {e}"}
@@ -323,9 +320,8 @@ def _run_cover(min_score: int | None = None, max_age_days: int | None = None,
         max_age_days = DEFAULTS["max_job_age_days"]
     try:
         from applypilot.scoring.cover_letter import run_cover_letters
-        run_cover_letters(min_score=min_score, max_age_days=max_age_days,
-                          limit=limit, workers=workers, doc_format=doc_format)
-        return {"status": "ok"}
+        return {"status": "ok", **run_cover_letters(min_score=min_score, max_age_days=max_age_days,
+                                                    limit=limit, workers=workers, doc_format=doc_format)}
     except Exception as e:
         log.exception("Cover letter generation failed: %s", e)
         return {"status": f"error: {e}"}
@@ -335,8 +331,7 @@ def _run_pdf(doc_format: str = "pdf") -> dict:
     """Stage: Document conversion — convert tailored resumes and cover letters to PDF/DOCX."""
     try:
         from applypilot.scoring.pdf import batch_convert
-        batch_convert(doc_format=doc_format)
-        return {"status": "ok"}
+        return {"status": "ok", "converted": batch_convert(doc_format=doc_format)}
     except Exception as e:
         log.error("Document conversion failed: %s", e)
         return {"status": f"error: {e}"}
@@ -407,67 +402,47 @@ class _StageTracker:
             return dict(self._results)
 
 
-# SQL to count pending work for each stage.
-# The `?` params are: (min_score, age_cutoff_iso_offset) when both present;
-# scroll through _count_pending to see the binding order.
-_PENDING_SQL: dict[str, str] = {
-    "enrich": (
-        "SELECT COUNT(*) FROM jobs "
-        "WHERE detail_scraped_at IS NULL"
-    ),
-    "score":  (
-        "SELECT COUNT(*) FROM jobs "
-        "WHERE full_description IS NOT NULL AND fit_score IS NULL"
-    ),
-    "tailor": (
-        "SELECT COUNT(*) FROM jobs WHERE fit_score >= ? "
-        "AND full_description IS NOT NULL "
-        "AND tailored_resume_path IS NULL "
-        "AND COALESCE(tailor_attempts, 0) < 5"
-    ),
-    "cover": (
-        "SELECT COUNT(*) FROM jobs WHERE fit_score >= ? "
-        "AND tailored_resume_path IS NOT NULL "
-        "AND (cover_letter_path IS NULL OR cover_letter_path = '') "
-        "AND COALESCE(cover_attempts, 0) < 5"
-    ),
-    "pdf": (
-        "SELECT COUNT(*) FROM jobs WHERE tailored_resume_path IS NOT NULL "
-        "AND tailored_resume_path LIKE '%.txt'"
-    ),
+# Stage -> get_jobs_by_stage selection its runner draws from.
+_PENDING_STAGE: dict[str, str] = {
+    "score":  "pending_score",
+    "tailor": "pending_tailor",
+    "cover":  "pending_cover",
 }
 
-# Stages whose SQL takes a ? for min_score.
-_PENDING_SQL_TAKES_MIN_SCORE = {"tailor", "cover"}
+# Result keys whose counts mean a runner pass did work.
+_PROGRESS_KEYS = ("scored", "approved", "failed", "generated", "rejected", "errors",
+                  "processed", "converted", "new")
 
 # How long to sleep between polling loops in streaming mode (seconds)
 _STREAM_POLL_INTERVAL = 10
 
 
-def _count_pending(stage: str, min_score: int | None = None,
-                   max_age_days: int | None = None) -> int:
-    """Count pending work items for a stage, honoring min_score and max_age_days."""
-    from applypilot.config import DEFAULTS
+def _pending_documents(doc_format: str) -> int:
+    """Tailored .txt files batch_convert would convert (no output document yet)."""
+    from applypilot.config import tailored_document
+    from applypilot.scoring import pdf
 
-    if min_score is None:
-        min_score = DEFAULTS["min_score"]
-    if max_age_days is None:
-        max_age_days = DEFAULTS["max_job_age_days"]
-
-    sql = _PENDING_SQL.get(stage)
-    if sql is None:
+    if not pdf.TAILORED_DIR.exists():
         return 0
+    return sum(
+        1 for f in pdf.TAILORED_DIR.glob("*.txt")
+        if not f.name.endswith("_JOB.txt") and not tailored_document(f, doc_format).exists()
+    )
 
-    params: list = []
-    if stage in _PENDING_SQL_TAKES_MIN_SCORE:
-        params.append(min_score)
 
-    if max_age_days and max_age_days > 0:
-        sql += " AND discovered_at > datetime('now', ?)"
-        params.append(f"-{max_age_days} days")
-
-    conn = get_connection()
-    return conn.execute(sql, params).fetchone()[0]
+def _count_pending(stage: str, min_score: int | None = None,
+                   max_age_days: int | None = None, doc_format: str = "pdf") -> int:
+    """Count the work the stage's runner would pick up, using the runner's own selection."""
+    if stage == "enrich":
+        from applypilot.enrichment.detail import count_pending_detail
+        return count_pending_detail(get_connection())
+    if stage == "pdf":
+        return _pending_documents(doc_format)
+    if stage in _PENDING_STAGE:
+        from applypilot.database import get_jobs_by_stage
+        return len(get_jobs_by_stage(stage=_PENDING_STAGE[stage], min_score=min_score,
+                                     max_age_days=max_age_days, limit=0))
+    return 0
 
 
 def _run_stage_streaming(
@@ -520,51 +495,46 @@ def _run_stage_streaming(
 
     # For downstream stages: loop until upstream done + no pending work
     passes = 0
+    status = "ok"
     while not stop_event.is_set():
         # Wait for upstream to start producing work (first pass only)
         if passes == 0 and upstream and not tracker.is_done(upstream):
             # Wait a bit for upstream to produce some work before first run
             tracker.wait(upstream, timeout=_STREAM_POLL_INTERVAL)
 
-        pending = _count_pending(stage, min_score, max_age_days)
+        # Read before the pass: work upstream adds after a fruitless pass
+        # finished must still get its own pass.
+        upstream_done = upstream is None or tracker.is_done(upstream)
+        pending = _count_pending(stage, min_score, max_age_days, doc_format)
 
         if pending > 0:
             try:
                 result = runner(**kwargs)
-                passes += 1
-                # If runner returned an error status, back off before retry
-                if isinstance(result, dict) and result.get("status", "").startswith("error"):
-                    log.warning("Stage '%s' pass %d returned error, backing off %ds",
-                                stage, passes, _STREAM_POLL_INTERVAL)
-                    if stop_event.wait(timeout=_STREAM_POLL_INTERVAL):
-                        break
-                # Pending count looks like work but the runner did nothing
-                # (cap-blocked, all candidates filtered, etc.). Back off so
-                # we don't hot-loop logging the same "no jobs" message every
-                # millisecond — let upstream produce real new work first.
-                elif isinstance(result, dict):
-                    progress = sum(int(result.get(k, 0) or 0) for k in
-                                   ("approved", "failed", "errors", "processed",
-                                    "ok", "partial", "error", "new"))
-                    if progress == 0:
-                        if stop_event.wait(timeout=_STREAM_POLL_INTERVAL):
-                            break
             except Exception as e:
-                log.error("Stage '%s' error (pass %d): %s", stage, passes, e)
-                passes += 1
+                log.error("Stage '%s' error (pass %d): %s", stage, passes + 1, e)
+                result = {"status": f"error: {e}"}
+            passes += 1
+            status = result.get("status", "ok")
+            if status.startswith("error"):
+                log.warning("Stage '%s' pass %d returned error", stage, passes)
+                progress = 0
+            else:
+                progress = sum(int(result.get(k, 0) or 0) for k in _PROGRESS_KEYS)
+            # Pending rows the runner cannot finish (cap-blocked, failing
+            # every time) would otherwise keep the stage polling forever.
+            if progress == 0:
+                if upstream_done:
+                    break
                 if stop_event.wait(timeout=_STREAM_POLL_INTERVAL):
                     break
         else:
-            # No work right now
-            upstream_done = upstream is None or tracker.is_done(upstream)
+            # No work and upstream is done — this stage is finished
             if upstream_done:
-                # No work and upstream is done — this stage is finished
                 break
-            # Upstream still running, wait and retry
             if stop_event.wait(timeout=_STREAM_POLL_INTERVAL):
                 break  # Stop requested
 
-    tracker.mark_done(stage, {"status": "ok", "passes": passes})
+    tracker.mark_done(stage, {"status": status, "passes": passes})
 
 
 # ---------------------------------------------------------------------------
