@@ -94,6 +94,11 @@ const {{ chromium }} = require('@playwright/test');
         return False
 
 
+def _escape_line_breaks(text: str) -> str:
+    """A raw line break inside a quoted JS string literal is a SyntaxError."""
+    return text.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _build_banner_js(hash_: str, title: str, company: str,
                      score: int | str, instructions: str,
                      server_port: int = 7373) -> str:
@@ -112,8 +117,12 @@ def _build_banner_js(hash_: str, title: str, company: str,
         instructions_summary = instructions[:first_period + 1]
     else:
         instructions_summary = instructions[:80] + ("..." if len(instructions) > 80 else "")
-    instructions_summary_js = instructions_summary.replace("\\", "\\\\").replace("'", "\\'")
-    instructions_full_js = instructions.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "\\n")
+    instructions_summary_js = _escape_line_breaks(
+        instructions_summary.replace("\\", "\\\\").replace("'", "\\'"))
+    instructions_full_js = _escape_line_breaks(
+        instructions.replace("\\", "\\\\").replace("'", "\\'"))
+    title = _escape_line_breaks(title)
+    company = _escape_line_breaks(company)
 
     return f"""
 (function() {{

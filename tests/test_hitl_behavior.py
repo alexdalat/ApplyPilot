@@ -4,6 +4,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
+import subprocess
 import sys
 import threading
 import time
@@ -217,3 +219,16 @@ def test_resumes_without_context_when_no_action_log_arrives(paused_worker, monke
 
     assert _run_hitl(paused_worker) == ("applied", 1000, [])
     assert paused_worker["relaunches"] == [{"extra_context": None}]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="needs node to parse the banner script")
+def test_banner_script_parses_when_text_has_newlines(tmp_path):
+    script = tmp_path / "banner.js"
+    script.write_text(human_review._build_banner_js(
+        "abc123", "Engineer\nII", "Acme\r\nCorp", 9,
+        "Human action required: x\n\nAgent detail: the form froze"))
+
+    result = subprocess.run(["node", "--check", str(script)],
+                            capture_output=True, text=True)
+
+    assert result.returncode == 0, result.stderr
