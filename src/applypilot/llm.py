@@ -75,9 +75,9 @@ def _build_fallback_chain(primary_model: str, quality: bool = False) -> list[Mod
 
     # Anthropic fallbacks (cost-efficient)
     if quality:
-        anthropic_models = ["claude-sonnet-4-5-20250514", "claude-haiku-4-5-20251001"]
+        anthropic_models = ["claude-sonnet-5-5", "claude-haiku-5-5"]
     else:
-        anthropic_models = ["claude-haiku-4-5-20251001"]
+        anthropic_models = ["claude-haiku-5-5"]
 
     chain: list[ModelEntry] = []
 
@@ -175,6 +175,11 @@ def _detect_provider(quality: bool = False) -> tuple[str, str, str]:
 
 _MAX_RETRIES = 3
 _TIMEOUT = 300  # seconds
+
+# A bad request (400), bad key (401/403) or unknown model (404) is specific to
+# one chain entry, so the next entry still gets its turn. Only a 400 is
+# per-request; the others stay wrong until the config changes.
+_ANTHROPIC_SKIP_STATUSES = (400, 401, 403, 404)
 
 
 class LLMClient:
@@ -397,8 +402,8 @@ class LLMClient:
         }
         if system_text:
             payload["system"] = system_text
-        if temperature > 0:
-            payload["temperature"] = temperature
+        # No `temperature`: current Claude models answer a non-default sampling
+        # value with a 400, and omitting it is valid on every model.
 
         for attempt in range(_MAX_RETRIES):
             try:
@@ -432,6 +437,13 @@ class LLMClient:
                                 entry.name, wait)
                     time.sleep(wait)
                     continue
+
+                if resp.status_code in _ANTHROPIC_SKIP_STATUSES and not is_last:
+                    log.warning("anthropic/%s rejected the request (%d), trying next: %.120s",
+                                entry.name, resp.status_code, resp.text)
+                    if resp.status_code != 400:
+                        self._exhausted[entry.name] = time.time()
+                    return None
 
                 resp.raise_for_status()
                 data = resp.json()
