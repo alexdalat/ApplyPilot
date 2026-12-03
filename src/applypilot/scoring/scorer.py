@@ -127,7 +127,7 @@ _INELIGIBLE_LOCATION_PATTERNS = re.compile(
     r'|\bPhilippines\b|\bIndonesia\b|\bKorea\b|\bTaiwan\b|\bHong Kong\b'
     r'|\bChina\b|\bPakistan\b|\bBangladesh\b|\bMalaysia\b'
     # Latin America
-    r'|\bBrazil\b|\bBrasil\b|\bMexico\b|\bMéxico\b|\bArgentina\b'
+    r'|\bBrazil\b|\bBrasil\b|(?<!New )\bMexico\b|\bMéxico\b|\bArgentina\b'
     r'|\bChile\b|\bColombia\b|\bPeru\b|\bUruguay\b'
     # Middle East / Africa
     r'|\bEgypt\b|\bNigeria\b|\bKenya\b|\bSouth Africa\b|\bIsrael\b'
