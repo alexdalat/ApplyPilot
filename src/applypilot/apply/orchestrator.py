@@ -782,7 +782,7 @@ def main(limit: int = 1, target_url: str | None = None,
                     )
                     if waiting > 0 and waiting >= active_workers and not _all_blocked_prompted:
                         _all_blocked_prompted = True
-                        add_event(f"[bold magenta]All {waiting} active worker(s) waiting for human input[/bold magenta]")
+                        add_event(f"[bold magenta]All {waiting} active worker(s) waiting for human input[/bold magenta]", markup=True)
 
                     if _all_blocked_prompted and _get_waiting_count() == 0:
                         _all_blocked_prompted = False

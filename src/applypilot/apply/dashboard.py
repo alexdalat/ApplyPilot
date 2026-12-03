@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 from rich.console import Group
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
@@ -77,15 +78,19 @@ def get_state(worker_id: int = 0) -> WorkerState | None:
         return _worker_states.get(worker_id)
 
 
-def add_event(msg: str) -> None:
+def add_event(msg: str, markup: bool = False) -> None:
     """Add a timestamped event to the scrolling event log.
 
     Args:
-        msg: Rich markup string describing the event.
+        msg: Event text. Escaped unless ``markup`` is True, because events
+            carry job titles, agent reasons and exception text, and a stray
+            ``[/x]`` in those breaks every later render.
+        markup: Treat ``msg`` as trusted Rich markup.
     """
     ts = datetime.now().strftime("%H:%M:%S")
+    body = msg if markup else escape(msg)
     with _lock:
-        _events.append(f"[dim]{ts}[/dim] {msg}")
+        _events.append(f"[dim]{ts}[/dim] {body}")
         if len(_events) > MAX_EVENTS:
             _events.pop(0)
 
@@ -208,7 +213,7 @@ def render_dashboard() -> Table:
         style = _STATUS_STYLES.get(s.status, "")
         status_text = Text(s.status.upper(), style=style)
 
-        job_text = f"{s.job_title[:28]} @ {s.company[:16]}" if s.job_title else ""
+        job_text = Text(f"{s.job_title[:28]} @ {s.company[:16]}" if s.job_title else "")
 
         if s.chrome_ok is True:
             w_style = "bold blue"
@@ -224,7 +229,7 @@ def render_dashboard() -> Table:
             status_text,
             elapsed,
             str(s.actions) if s.actions else "",
-            s.last_action[:35] if s.last_action else "",
+            Text(s.last_action[:35] if s.last_action else ""),
             str(s.jobs_applied),
             str(s.jobs_failed),
             f"${s.total_cost:.3f}" if s.total_cost else "",

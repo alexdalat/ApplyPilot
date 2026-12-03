@@ -238,3 +238,53 @@ def test_timed_out_job_stays_retryable(apply_env, monkeypatch):
         "SELECT apply_attempts, apply_error FROM jobs WHERE url = ?", (url,)
     ).fetchone()
     assert (row["apply_attempts"], row["apply_error"]) == (1, "timeout")
+
+
+# --- chrome-prompt-6: untrusted text in dashboard events --------------------
+
+def test_event_with_stray_closing_tag_renders_literally(apply_env):
+    from applypilot.apply.dashboard import add_event
+
+    add_event("[W0] FAILED (12s): upload blocked [/api/upload]")
+
+    assert "upload blocked [/api/upload]" in _render_events()
+
+
+def test_event_keeps_lowercase_bracketed_word_in_title(apply_env):
+    from applypilot.apply.dashboard import add_event
+
+    add_event("[W0] Starting: Engineer [remote] @ acme")
+
+    assert "Engineer [remote] @ acme" in _render_events()
+
+
+def test_event_marked_as_markup_is_styled_not_printed_raw(apply_env):
+    from applypilot.apply.dashboard import add_event
+
+    add_event("[bold magenta]All 2 active worker(s) waiting[/bold magenta]", markup=True)
+
+    rendered = _render_events()
+    assert "All 2 active worker(s) waiting" in rendered
+    assert "[bold magenta]" not in rendered
+
+
+def test_worker_row_shows_title_and_last_action_literally(apply_env):
+    from applypilot.apply.dashboard import update_state
+
+    update_state(0, job_title="Engineer [/x]", company="acme",
+                 last_action="FAILED: blocked [/api]")
+
+    rendered = _render_events()
+    assert "Engineer [/x] @ acme" in rendered
+    assert "FAILED: blocked [/api]" in rendered
+
+
+def test_agent_failure_reason_with_markup_does_not_break_dashboard(apply_env):
+    from applypilot.apply.launcher import run_job
+
+    job = apply_env["make_job"]()
+    apply_env["set_agent_output"]("RESULT:FAILED:blocked [/api/upload]")
+
+    run_job(job, port=9222, worker_id=0)
+
+    assert "FAILED" in _render_events()
