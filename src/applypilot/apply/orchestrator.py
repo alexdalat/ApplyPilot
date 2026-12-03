@@ -35,6 +35,7 @@ from rich.live import Live
 from applypilot import config
 from applypilot.apply.chrome import (
     BASE_CDP_PORT,
+    DryRunGateError,
     _AdoptedChromeProcess,
     _chrome_lock,
     _chrome_procs,
@@ -529,6 +530,12 @@ def _worker_loop_body(
                         update_state(worker_id, jobs_failed=failed,
                                      jobs_done=applied + failed)
 
+        except DryRunGateError as e:
+            # Retrying would hit the same broken CDP endpoint in a tight loop.
+            release_lock(job["url"])
+            stop_reason = "dry-run submit gate could not start"
+            logger.error("Worker %d: %s: %s", worker_id, stop_reason, e)
+            add_event(f"[W{worker_id}] Stopping: {stop_reason}")
         except KeyboardInterrupt:
             release_lock(job["url"])
             if _stop_event.is_set():

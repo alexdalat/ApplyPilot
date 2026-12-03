@@ -377,3 +377,30 @@ def test_gate_failure_mid_dry_run_stops_the_worker_before_the_next_job(worker_en
         _cleanup(agents)
 
     assert len(_attempted_jobs()) == 1
+
+
+def _unreachable_cdp_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _run_continuous_dry_worker_until_it_stops(port: int) -> list:
+    from applypilot.apply import launcher
+
+    outcome = _run_dry_worker(port, continuous=True)
+    if not outcome:
+        launcher._stop_event.set()
+    return outcome
+
+
+def test_continuous_dry_run_stops_when_the_gate_cannot_start(worker_env):
+    outcome = _run_continuous_dry_worker_until_it_stops(_unreachable_cdp_port())
+
+    assert outcome, "worker kept retrying a dry run whose gate cannot start"
+
+
+def test_dry_run_whose_gate_cannot_start_leaves_the_job_untouched(worker_env):
+    _run_continuous_dry_worker_until_it_stops(_unreachable_cdp_port())
+
+    assert [tuple(r) for r in _attempted_jobs()] == [(None, 0)]
