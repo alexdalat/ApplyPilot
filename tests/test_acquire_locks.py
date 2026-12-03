@@ -142,3 +142,86 @@ def test_job_discovered_within_the_age_cutoff_is_acquired(tmp_db, seed_job):
     job = seed_job(conn, discovered_at=_iso_ago(hours=20))
 
     assert acquire_job(min_score=MIN_SCORE, max_age_days=max_age_days)["url"] == job["url"]
+
+
+SIMPLYHIRED_APPLIED = "https://www.simplyhired.com/job?jk=123"
+SIMPLYHIRED_OPEN = "https://www.simplyhired.com/job?jk=999"
+
+
+def _seed_simplyhired_pair(conn, seed_job):
+    seed_job(conn, url=SIMPLYHIRED_APPLIED, application_url=SIMPLYHIRED_APPLIED,
+             apply_status="applied")
+    seed_job(conn, url=SIMPLYHIRED_OPEN, application_url=SIMPLYHIRED_OPEN,
+             company="globex")
+
+
+def test_target_url_already_applied_does_not_fall_back_to_a_sibling_job(tmp_db, seed_job):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    _seed_simplyhired_pair(conn, seed_job)
+
+    assert acquire_job(target_url=SIMPLYHIRED_APPLIED) is None
+    assert _row(conn, SIMPLYHIRED_OPEN)["apply_status"] is None
+
+
+def test_target_url_acquires_its_own_eligible_job(tmp_db, seed_job):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    _seed_simplyhired_pair(conn, seed_job)
+
+    assert acquire_job(target_url=SIMPLYHIRED_OPEN)["url"] == SIMPLYHIRED_OPEN
+
+
+def test_target_url_matching_several_jobs_by_prefix_acquires_none(tmp_db, seed_job):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    seed_job(conn, url="https://www.simplyhired.com/job?jk=1",
+             application_url="https://www.simplyhired.com/job?jk=1")
+    seed_job(conn, url="https://www.simplyhired.com/job?jk=2",
+             application_url="https://www.simplyhired.com/job?jk=2", company="globex")
+
+    assert acquire_job(target_url="https://www.simplyhired.com/job") is None
+
+
+def test_target_url_matching_one_job_by_prefix_acquires_it(tmp_db, seed_job):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    job = seed_job(conn, url="https://jobs.example.org/posting/42?src=feed",
+                   application_url="https://jobs.example.org/posting/42?src=feed")
+
+    acquired = acquire_job(target_url="https://jobs.example.org/posting/42/")
+
+    assert acquired["url"] == job["url"]
+
+
+def test_target_listing_whose_application_was_already_submitted_is_not_acquired(
+    tmp_db, seed_job,
+):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    seed_job(conn, url="https://www.linkedin.com/jobs/view/1",
+             application_url=GREENHOUSE_URL, apply_status="applied")
+    repost = seed_job(conn, url="https://www.linkedin.com/jobs/view/2",
+                      application_url=GREENHOUSE_URL)
+
+    assert acquire_job(target_url=repost["url"]) is None
+    assert _row(conn, repost["url"])["apply_status"] is None
+
+
+def test_target_application_url_shared_by_listings_acquires_the_tailored_one(
+    tmp_db, seed_job,
+):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    seed_job(conn, url="https://www.linkedin.com/jobs/view/1",
+             application_url=GREENHOUSE_URL, tailored_resume_path=None)
+    tailored = seed_job(conn, url="https://www.linkedin.com/jobs/view/2",
+                        application_url=GREENHOUSE_URL)
+
+    assert acquire_job(target_url=GREENHOUSE_URL)["url"] == tailored["url"]

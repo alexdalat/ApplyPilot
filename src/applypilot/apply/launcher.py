@@ -1518,6 +1518,53 @@ def _db_retry_commit(conn: "sqlite3.Connection", timeout: float = 300.0) -> None
             delay = min(delay * 1.5, 30.0)
 
 
+_TARGET_JOB_COLUMNS = """url, title, site, application_url, tailored_resume_path,
+       fit_score, location, full_description, cover_letter_path, company,
+       apply_status"""
+_TARGET_BLOCKING_STATUSES = ("in_progress", "applied")
+
+
+def _select_target_job(conn: sqlite3.Connection, target_url: str) -> sqlite3.Row | None:
+    """The job --url names, or None when it is missing, ambiguous or not eligible."""
+    exact = conn.execute(f"""
+        SELECT {_TARGET_JOB_COLUMNS} FROM jobs
+        WHERE url = ? OR application_url = ?
+        ORDER BY CASE WHEN url = ? THEN 0 ELSE 1 END,
+                 tailored_resume_path IS NULL, url
+    """, (target_url, target_url, target_url)).fetchall()
+    if exact:
+        row = exact[0]
+    else:
+        like = f"%{target_url.split('?')[0].rstrip('/')}%"
+        matches = conn.execute(f"""
+            SELECT {_TARGET_JOB_COLUMNS} FROM jobs
+            WHERE application_url LIKE ? OR url LIKE ?
+        """, (like, like)).fetchall()
+        if len(matches) != 1:
+            logger.warning("acquire_job: --url %s matches %d jobs by prefix; give the exact URL",
+                           target_url[:80], len(matches))
+            return None
+        row = matches[0]
+
+    if not row["tailored_resume_path"]:
+        logger.warning("acquire_job: --url %s has no tailored resume", row["url"][:80])
+        return None
+    if row["apply_status"] in _TARGET_BLOCKING_STATUSES:
+        logger.warning("acquire_job: --url %s is already %s", row["url"][:80], row["apply_status"])
+        return None
+    duplicate = conn.execute("""
+        SELECT url, apply_status FROM jobs
+        WHERE application_url = ? AND application_url != '' AND url != ?
+          AND apply_status IN ('applied', 'in_progress', 'needs_human')
+        LIMIT 1
+    """, (row["application_url"], row["url"])).fetchone()
+    if duplicate:
+        logger.warning("acquire_job: --url %s shares its application URL with %s (%s)",
+                       row["url"][:80], duplicate["url"][:80], duplicate["apply_status"])
+        return None
+    return row
+
+
 def acquire_job(target_url: str | None = None,
                 min_score: int | None = None,
                 max_score: int | None = None,
@@ -1591,19 +1638,7 @@ def acquire_job(target_url: str | None = None,
                 logger.debug("stale-lock transition failed for %s", stale_url[:60], exc_info=True)
 
         if target_url:
-            like = f"%{target_url.split('?')[0].rstrip('/')}%"
-            row = conn.execute("""
-                SELECT url, title, site, application_url, tailored_resume_path,
-                       fit_score, location, full_description, cover_letter_path, company
-                FROM jobs
-                WHERE (url = ? OR application_url = ? OR application_url LIKE ? OR url LIKE ?)
-                  AND tailored_resume_path IS NOT NULL
-                  AND (apply_status IS NULL OR apply_status NOT IN ('in_progress', 'applied'))
-                ORDER BY
-                    CASE WHEN url = ? OR application_url = ? THEN 0 ELSE 1 END
-                LIMIT 1
-            """, (target_url, target_url, like, like,
-                  target_url, target_url)).fetchone()
+            row = _select_target_job(conn, target_url)
         else:
             blocked_sites, blocked_patterns = _load_blocked()
             site_filter = " AND ".join(f"site != '{s}'" for s in blocked_sites) if blocked_sites else "1=1"
