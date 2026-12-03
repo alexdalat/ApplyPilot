@@ -185,6 +185,60 @@ def workday_detail(employer: dict, external_path: str) -> dict:
         return json.loads(resp.read())
 
 
+# -- Retry -------------------------------------------------------------------
+
+MAX_ATTEMPTS = 3
+BACKOFF_BASE_SECONDS = 5
+MAX_RETRY_AFTER_SECONDS = 120
+# 408/429 are throttling, not a dead endpoint: every tenant sits behind the
+# same myworkdayjobs.com edge, which rate-limits parallel crawls.
+RETRYABLE_4XX = (408, 429)
+
+
+class WorkdaySearchError(RuntimeError):
+    """A search could not finish; ``jobs`` holds the pages fetched before it failed."""
+
+    def __init__(self, message: str, jobs: list[dict]):
+        super().__init__(message)
+        self.jobs = jobs
+
+
+def _retry_wait(err: Exception, attempt: int) -> float:
+    if isinstance(err, urllib.error.HTTPError):
+        retry_after = (err.headers.get("Retry-After") or "").strip() if err.headers else ""
+        if retry_after.isdigit():
+            return min(int(retry_after), MAX_RETRY_AFTER_SECONDS)
+    return BACKOFF_BASE_SECONDS * (2 ** attempt)
+
+
+def _call_with_retry(employer_name: str, what: str, fn):
+    """Run ``fn``, retrying throttling, 5xx and connection errors; re-raise the last error."""
+    for attempt in range(MAX_ATTEMPTS):
+        try:
+            return fn()
+        except urllib.error.HTTPError as e:
+            # Other 4xx is permanent (dead tenant / wrong site_id — e.g. the
+            # Netflix 422): retrying just hammers a dead endpoint.
+            if e.code < 500 and e.code not in RETRYABLE_4XX:
+                raise
+            # 5xx is usually transient (Remitly threw a one-off Cloudflare 520
+            # mid-run 2026-06-10, healthy seconds later).
+            if attempt == MAX_ATTEMPTS - 1:
+                raise
+            wait = _retry_wait(e, attempt)
+            log.warning("%s: HTTP %d at %s — retry %d/%d in %ds",
+                        employer_name, e.code, what, attempt + 1, MAX_ATTEMPTS - 1, wait)
+            time.sleep(wait)
+        except Exception as e:
+            # URLError / timeout / connection reset — same treatment
+            if attempt == MAX_ATTEMPTS - 1:
+                raise
+            wait = _retry_wait(e, attempt)
+            log.warning("%s: %s at %s — retry %d/%d in %ds",
+                        employer_name, e, what, attempt + 1, MAX_ATTEMPTS - 1, wait)
+            time.sleep(wait)
+
+
 # -- Search + paginate -------------------------------------------------------
 
 def search_employer(
@@ -196,7 +250,10 @@ def search_employer(
     accept_locs: list[str] | None = None,
     reject_locs: list[str] | None = None,
 ) -> list[dict]:
-    """Search an employer, paginate through all results, optionally filter by location."""
+    """Search an employer, paginate through all results, optionally filter by location.
+
+    Raises WorkdaySearchError when a page cannot be fetched after retries.
+    """
     log.info("%s: searching \"%s\"...", employer["name"], search_text)
 
     all_jobs: list[dict] = []
@@ -206,37 +263,15 @@ def search_employer(
     total = None
 
     while True:
-        data = None
-        last_err: Exception | None = None
-        for attempt in range(3):
-            try:
-                data = workday_search(employer, search_text, limit=page_size, offset=offset)
-                break
-            except urllib.error.HTTPError as e:
-                last_err = e
-                # 4xx is permanent (dead tenant / wrong site_id — e.g. the
-                # Netflix 422): retrying just hammers a dead endpoint.
-                if e.code < 500:
-                    break
-                # 5xx is usually transient (Remitly threw a one-off
-                # Cloudflare 520 mid-run 2026-06-10, healthy seconds later
-                # — it cost the whole employer for that run).
-                if attempt < 2:
-                    wait = 5 * (2 ** attempt)
-                    log.warning("%s: HTTP %d at offset %d — retry %d/2 in %ds",
-                                employer["name"], e.code, offset, attempt + 1, wait)
-                    time.sleep(wait)
-            except Exception as e:
-                # URLError / timeout / connection reset — same treatment
-                last_err = e
-                if attempt < 2:
-                    wait = 5 * (2 ** attempt)
-                    log.warning("%s: %s at offset %d — retry %d/2 in %ds",
-                                employer["name"], e, offset, attempt + 1, wait)
-                    time.sleep(wait)
-        if data is None:
-            log.error("%s: API error at offset %d: %s", employer["name"], offset, last_err)
-            break
+        try:
+            data = _call_with_retry(
+                employer["name"], f"offset {offset}",
+                lambda: workday_search(employer, search_text, limit=page_size, offset=offset),
+            )
+        except Exception as e:
+            raise WorkdaySearchError(
+                f"{employer['name']}: {e} at offset {offset}", all_jobs,
+            ) from e
 
         if total is None:
             total = data.get("total", 0)
@@ -282,7 +317,10 @@ def search_employer(
 def _fetch_one_detail(employer: dict, job: dict) -> dict:
     """Fetch detail for a single job."""
     try:
-        detail = workday_detail(employer, job["external_path"])
+        detail = _call_with_retry(
+            employer["name"], job["external_path"],
+            lambda: workday_detail(employer, job["external_path"]),
+        )
         info = detail.get("jobPostingInfo", {})
 
         raw_desc = info.get("jobDescription", "")
@@ -386,6 +424,7 @@ def _process_one(
     """Search one employer, fetch details, store results."""
     emp = employers[employer_key]
 
+    error: dict = {}
     try:
         jobs = search_employer(
             employer_key, emp, search_text,
@@ -393,6 +432,11 @@ def _process_one(
             accept_locs=accept_locs,
             reject_locs=reject_locs,
         )
+    except WorkdaySearchError as e:
+        log.error("%s: ERROR searching '%s': %s (keeping %d jobs from earlier pages)",
+                  emp["name"], search_text, e, len(e.jobs))
+        jobs = e.jobs
+        error = {"error": str(e)}
     except Exception as e:
         log.error("%s: ERROR searching '%s': %s", emp["name"], search_text, e)
         return {"employer": emp["name"], "query": search_text,
@@ -400,7 +444,7 @@ def _process_one(
 
     if not jobs:
         return {"employer": emp["name"], "query": search_text,
-                "found": 0, "new": 0, "existing": 0}
+                "found": 0, "new": 0, "existing": 0, **error}
 
     try:
         jobs = fetch_details(emp, jobs)
@@ -412,7 +456,7 @@ def _process_one(
     log.info("%s: %d new, %d already in DB", emp["name"], new, existing)
 
     return {"employer": emp["name"], "query": search_text,
-            "found": len(jobs), "new": new, "existing": existing}
+            "found": len(jobs), "new": new, "existing": existing, **error}
 
 
 # -- Main orchestrator -------------------------------------------------------
@@ -496,10 +540,10 @@ def scrape_employers(
                          search_text, completed, len(valid_keys), total_new, total_existing, errors, elapsed)
 
     elapsed = time.time() - t0
-    log.info("[%s] Done: %d found, %d new, %d dupes in %.0fs",
-             search_text, total_found, total_new, total_existing, elapsed)
+    log.info("[%s] Done: %d found, %d new, %d dupes, %d errors in %.0fs",
+             search_text, total_found, total_new, total_existing, errors, elapsed)
 
-    return {"found": total_found, "new": total_new, "existing": total_existing}
+    return {"found": total_found, "new": total_new, "existing": total_existing, "errors": errors}
 
 
 # -- Public entry point ------------------------------------------------------
@@ -516,14 +560,15 @@ def run_workday_discovery(employers: dict | None = None, workers: int = 1) -> di
         workers: Number of parallel threads for employer scraping. Default 1 (sequential).
 
     Returns:
-        Dict with stats: found, new, existing, queries.
+        Dict with stats: found, new, existing, errors (employer-query
+        crawls that could not complete), queries.
     """
     if employers is None:
         employers = load_employers()
 
     if not employers:
         log.warning("No employers configured. Create config/employers.yaml.")
-        return {"found": 0, "new": 0, "existing": 0, "queries": 0}
+        return {"found": 0, "new": 0, "existing": 0, "errors": 0, "queries": 0}
 
     search_cfg = config.load_search_config()
     queries_cfg = search_cfg.get("queries", [])
@@ -539,7 +584,7 @@ def run_workday_discovery(employers: dict | None = None, workers: int = 1) -> di
 
     if not queries:
         log.warning("No search queries configured in searches.yaml.")
-        return {"found": 0, "new": 0, "existing": 0, "queries": 0}
+        return {"found": 0, "new": 0, "existing": 0, "errors": 0, "queries": 0}
 
     proxy = search_cfg.get("proxy")
     if proxy:
@@ -552,6 +597,7 @@ def run_workday_discovery(employers: dict | None = None, workers: int = 1) -> di
     grand_new = 0
     grand_existing = 0
     grand_found = 0
+    grand_errors = 0
 
     for i, query in enumerate(queries, 1):
         log.info("Query %d/%d: \"%s\"", i, len(queries), query)
@@ -566,13 +612,16 @@ def run_workday_discovery(employers: dict | None = None, workers: int = 1) -> di
         grand_new += result["new"]
         grand_existing += result["existing"]
         grand_found += result["found"]
+        grand_errors += result["errors"]
 
-    log.info("Workday crawl done: %d found, %d new, %d existing across %d queries x %d employers",
-             grand_found, grand_new, grand_existing, len(queries), len(employers))
+    log.info("Workday crawl done: %d found, %d new, %d existing, %d employer errors "
+             "across %d queries x %d employers",
+             grand_found, grand_new, grand_existing, grand_errors, len(queries), len(employers))
 
     return {
         "found": grand_found,
         "new": grand_new,
         "existing": grand_existing,
+        "errors": grand_errors,
         "queries": len(queries),
     }
