@@ -1080,7 +1080,7 @@ RESULT:FAILED:reason -- any other failure (brief reason)
 
   If "Apply with LinkedIn" is absent, or the OAuth flow errors after 2 attempts, fill the form manually.
 - Phone field with country prefix: just type digits {phone_digits}
-- Date fields: {datetime.now().strftime('%m/%d/%Y')}
+- Signature / application-date fields: {datetime.now().strftime('%m/%d/%Y')}. Education, employment and graduation dates come from RESUME TEXT and the APPLICANT PROFILE; availability comes from Available:.
 - Validation errors after submit? Take BOTH snapshot AND screenshot. Snapshot shows text errors, screenshot shows red-highlighted fields. Fix all, retry.
 - Honeypot fields (hidden, "leave blank"): skip them.
 - Format-sensitive fields: read the placeholder text, match it exactly.

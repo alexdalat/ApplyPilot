@@ -1,6 +1,7 @@
 """Content of the apply-agent prompt: employer name, location guidance, dates."""
 
 import json
+from datetime import datetime
 
 import pytest
 import yaml
@@ -130,3 +131,11 @@ def test_office_selector_does_not_render_accept_pattern_fragments(render):
 def test_location_autocomplete_offers_candidate_city_state_country(render):
     assert "Ann Arbor, MI, USA" in render()
 
+
+def test_today_is_only_offered_for_signature_or_application_date_fields(render):
+    prompt = render()
+    today = datetime.now().strftime("%m/%d/%Y")
+    assert not any(ln.startswith("- Date fields:") for ln in prompt.splitlines())
+    today_lines = [ln for ln in prompt.splitlines() if today in ln]
+    assert len(today_lines) == 1
+    assert "signature" in today_lines[0].lower()
