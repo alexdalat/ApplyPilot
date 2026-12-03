@@ -1053,7 +1053,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         "SELECT COUNT(*) FROM jobs "
         "WHERE tailored_resume_path IS NOT NULL "
         "AND (apply_status IS NULL OR apply_status = 'failed') "
-        "AND (discovered_at IS NULL OR discovered_at <= datetime('now', ?))",
+        "AND (discovered_at IS NULL OR datetime(discovered_at) <= datetime('now', ?))",
         (f"-{max_age} days",),
     ).fetchone()[0]
 
@@ -1569,14 +1569,14 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         "pending_detail": (
             "detail_scraped_at IS NULL "
             "OR (detail_error_category = 'retriable' "
-            "    AND (enrich_next_retry_at IS NULL OR enrich_next_retry_at <= datetime('now')))"
+            "    AND (enrich_next_retry_at IS NULL OR datetime(enrich_next_retry_at) <= datetime('now')))"
         ),
         "enriched": "full_description IS NOT NULL",
         "pending_score": (
             "full_description IS NOT NULL AND ("
             "  (fit_score IS NULL AND score_error IS NULL) "
             "  OR (score_error IS NOT NULL AND score_attempts < 5 "
-            "      AND (score_next_retry_at IS NULL OR score_next_retry_at <= datetime('now')))"
+            "      AND (score_next_retry_at IS NULL OR datetime(score_next_retry_at) <= datetime('now')))"
             ")"
         ),
         "scored": "fit_score IS NOT NULL",
@@ -1621,7 +1621,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
     # Age filter: only active when max_age_days > 0.
     # NULL discovered_at is excluded because `col > val` is NULL (→ falsy in WHERE).
     if max_age_days > 0:
-        where += " AND discovered_at > datetime('now', ?)"
+        where += " AND datetime(discovered_at) > datetime('now', ?)"
         params.append(f"-{max_age_days} days")
 
     query = f"""
@@ -1716,7 +1716,7 @@ def get_in_flight_by_company(conn: sqlite3.Connection | None = None,
         FROM jobs
         WHERE apply_status IN ('applied', 'in_progress', 'needs_human')
           AND COALESCE(applied_at, last_attempted_at) IS NOT NULL
-          AND COALESCE(applied_at, last_attempted_at) > datetime('now', ?)
+          AND datetime(COALESCE(applied_at, last_attempted_at)) > datetime('now', ?)
     """, (f"-{max_window_days} days",)).fetchall()
 
     from collections import defaultdict
