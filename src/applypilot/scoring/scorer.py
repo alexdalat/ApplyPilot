@@ -298,7 +298,7 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
 
     On success (score is not None): writes fit_score, clears score_error.
     On failure (score is None): leaves fit_score NULL, writes score_error + backoff.
-    Jobs that have already hit MAX_SCORE_RETRIES stay unscored indefinitely (manual rescue needed).
+    The failure that reaches MAX_SCORE_RETRIES moves the job to score_failed.
     """
     from applypilot.database import transition_state
     from applypilot.config import DEFAULTS as _cfg_DEFAULTS
@@ -336,7 +336,9 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
                 "SELECT COALESCE(score_attempts, 0) FROM jobs WHERE url = ?", (r["url"],)
             ).fetchone()
             retry_count = row[0] if row else 0
-            if retry_count >= MAX_SCORE_RETRIES:
+            # pending_score stops selecting a job at MAX_SCORE_RETRIES attempts,
+            # so the failure that reaches the limit is the last one we will see.
+            if retry_count + 1 >= MAX_SCORE_RETRIES:
                 # Give up — write score_error but don't schedule another retry
                 conn.execute(
                     "UPDATE jobs SET score_error = ?, score_attempts = ?, "
