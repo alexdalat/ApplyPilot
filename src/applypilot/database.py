@@ -1734,6 +1734,8 @@ def create_stub_job(email: dict, classification: str,
         normalize_company,
     )
 
+    if classification not in _TRACKING_PRIORITY:
+        raise ValueError(f"Unknown tracking classification: {classification!r}")
     if conn is None:
         conn = get_connection()
 
@@ -1783,16 +1785,23 @@ def create_stub_job(email: dict, classification: str,
     now = datetime.now(timezone.utc).isoformat()
     email_date = email.get("date", now)
 
+    # detail_scraped_at is set so enrichment never picks up a manual:// URL.
     conn.execute(
         "INSERT INTO jobs (url, title, company, site, applied_at, apply_status, "
-        "                  discovered_at, tracking_status, tracking_updated_at, "
+        "                  discovered_at, detail_scraped_at, state, "
         "                  detail_error, detail_error_category) "
-        "VALUES (?, ?, ?, 'manual', ?, 'applied', ?, ?, ?, "
+        "VALUES (?, ?, ?, 'manual', ?, 'applied', ?, ?, 'applied', "
         "        'manual:// stub — not a real job listing', 'permanent')",
         (url, title.strip() or extracted_company or "Unknown Position",
-         company, email_date, now, classification, now),
+         company, email_date, now, now),
     )
-    commit_with_retry(conn)
+    conn.execute(
+        "INSERT INTO job_state_transitions "
+        "(job_url, from_state, to_state, at, reason, metadata) "
+        "VALUES (?, NULL, 'applied', ?, 'tracking:stub', NULL)",
+        (url, now),
+    )
+    update_tracking_status(url, classification, conn)
     return url
 
 
