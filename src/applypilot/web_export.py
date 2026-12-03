@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -36,6 +37,9 @@ JSON_SUFFIX = ".json"
 PREVIEW_CHARS = 280
 KEYWORDS_CHARS = 120
 REASONING_CHARS = 200
+
+# The web app's Re-tailor action reads this exit code as the designed "kept the previous resume" outcome.
+KEPT_PREVIOUS_EXIT = 3
 
 FUNNEL = (
     ("Discovered", "total", "#64748b"),
@@ -282,7 +286,8 @@ def main(argv: list[str] | None = None) -> None:
         retailored = run_retailoring([args.retailor])
         refresh(out_dir)
         if not retailored["approved"]:
-            raise SystemExit(f"Re-tailoring kept the previous resume: {retailored}")
+            print(f"Re-tailoring kept the previous resume: {retailored}", file=sys.stderr)
+            sys.exit(KEPT_PREVIOUS_EXIT)
     else:
         refresh(out_dir)
 
