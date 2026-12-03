@@ -115,6 +115,10 @@ _stop_event = threading.Event()
 # run_job status for a dry run that reached the submit step. The worker loop
 # releases the lock on it instead of recording an application.
 DRY_RUN_RESULT = "dry_run"
+# run_job failure reason when the dry-run gate breaks mid-session; the agent
+# is killed because a tab may no longer be gated.
+DRY_RUN_GATE_FAILED = "dry_run_gate_failed"
+_GATE_WATCH_POLL_S = 0.5
 
 # An in_progress lock older than this is treated as left by a crashed run.
 # A live lock is refreshed when each agent session starts and every
@@ -2264,6 +2268,17 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         session_timed_out.set()
         _kill_process_tree(pid)
 
+    def _end_session_on_gate_failure(agent: subprocess.Popen) -> None:
+        while agent.poll() is None:
+            if dry_run_gate.failed.wait(_GATE_WATCH_POLL_S):
+                _kill_process_tree(agent.pid)
+                return
+
+    def _gate_failed_result() -> tuple[str, int, list[dict]]:
+        add_event(f"[W{worker_id}] DRY RUN STOPPED: submit gate {dry_run_gate.failure[:40]}")
+        update_state(worker_id, status="failed", last_action="dry-run gate failed")
+        return f"failed:{DRY_RUN_GATE_FAILED}", int((time.time() - start) * 1000), []
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -2284,6 +2299,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         session_timer = threading.Timer(session_cap, _end_hung_session, args=(proc.pid,))
         session_timer.daemon = True
         session_timer.start()
+        if dry_run_gate is not None:
+            threading.Thread(target=_end_session_on_gate_failure, args=(proc,),
+                             daemon=True, name=f"dry-run-gate-watch-w{worker_id}").start()
 
         proc.stdin.write(agent_prompt)
         proc.stdin.close()
@@ -2421,6 +2439,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         proc.wait(timeout=300)
         returncode = proc.returncode
         proc = None
+
+        if dry_run_gate is not None and dry_run_gate.failed.is_set():
+            return _gate_failed_result()
 
         if session_timed_out.is_set():
             raise subprocess.TimeoutExpired(cmd, session_cap)
@@ -2584,6 +2605,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         update_state(worker_id, status="failed", last_action=f"TIMEOUT ({elapsed}s)")
         return "failed:timeout", duration_ms, []
     except Exception as e:
+        # Killing the agent can break its stdin pipe mid-write.
+        if dry_run_gate is not None and dry_run_gate.failed.is_set():
+            return _gate_failed_result()
         duration_ms = int((time.time() - start) * 1000)
         add_event(f"[W{worker_id}] ERROR: {str(e)[:40]}")
         update_state(worker_id, status="failed", last_action=f"ERROR: {str(e)[:25]}")

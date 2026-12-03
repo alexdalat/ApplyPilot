@@ -6,6 +6,7 @@ faked; the launcher, orchestrator, DB and successful-path memo run for real.
 from __future__ import annotations
 
 import json
+import threading
 
 import pytest
 import yaml
@@ -92,7 +93,8 @@ class _FakeDryRunGate:
     """Stands in for the CDP submit gate, which needs a real Chrome."""
 
     def __init__(self, port: int):
-        pass
+        self.failed = threading.Event()
+        self.failure = None
 
     def start(self) -> "_FakeDryRunGate":
         return self

@@ -222,6 +222,7 @@ def _worker_loop_body(
         _stop_event, _worker_state, _worker_state_lock,
         _takeover_events, _handback_events, _qa_queue,
         run_job, acquire_job, mark_result, release_lock, DRY_RUN_RESULT,
+        DRY_RUN_GATE_FAILED,
     )
     # ── Reconnect probe ───────────────────────────────────────────────────────
     # If a previous run was killed while Chrome was running, adopt the existing
@@ -229,6 +230,7 @@ def _worker_loop_body(
     _reconnect_pid, _reconnect_url = _probe_for_reconnect(worker_id, port)
     # ─────────────────────────────────────────────────────────────────────────
 
+    stop_reason: str | None = None
     while not _stop_event.is_set():
         if not continuous and jobs_done >= limit:
             break
@@ -336,6 +338,12 @@ def _worker_loop_body(
                 elif result == DRY_RUN_RESULT:
                     release_lock(job["url"])
                     add_event(f"[W{worker_id}] Dry run done, not submitted: {(job.get('title') or '')[:30]}")
+                    break
+                elif result == f"failed:{DRY_RUN_GATE_FAILED}":
+                    # The gate's CDP link is broken; the next job would hit it too.
+                    release_lock(job["url"])
+                    stop_reason = "dry-run submit gate failed"
+                    add_event(f"[W{worker_id}] Stopping: {stop_reason}")
                     break
                 elif "credits_exhausted" in result:
                     # The account is out of credits; the job itself is fine.
@@ -538,13 +546,15 @@ def _worker_loop_body(
             if chrome_proc:
                 cleanup_worker(worker_id, chrome_proc)
 
+        if stop_reason:
+            break
         if was_skipped:
             continue
         jobs_done += 1
         if target_url:
             break
 
-    update_state(worker_id, status="done", last_action="finished")
+    update_state(worker_id, status="done", last_action=stop_reason or "finished")
     return applied, failed
 
 

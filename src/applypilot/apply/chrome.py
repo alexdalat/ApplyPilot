@@ -133,6 +133,8 @@ class DryRunGate:
         self._installs: list[threading.Event] = []
         self._install_errors: list[str] = []
         self._closing = False
+        self.failed = threading.Event()
+        self.failure: str | None = None
 
     def __enter__(self) -> "DryRunGate":
         return self.start()
@@ -182,6 +184,15 @@ class DryRunGate:
         if self._ws is not None:
             self._ws.close()
 
+    def _fail(self, reason: str) -> None:
+        """Record a failure after start; run_job ends the session on ``failed``."""
+        if self._closing:
+            return
+        logger.error("Dry-run submit gate failed on port %d: %s", self._port, reason)
+        if self.failure is None:
+            self.failure = reason
+        self.failed.set()
+
     def _call(self, method: str, params: dict | None = None,
               session_id: str | None = None) -> dict:
         done = threading.Event()
@@ -205,11 +216,8 @@ class DryRunGate:
         while True:
             try:
                 msg = json.loads(self._ws.recv())
-            except Exception:
-                if not self._closing:
-                    logger.error("Dry-run submit gate lost its Chrome connection "
-                                 "on port %d; tabs opened from now on are not gated",
-                                 self._port, exc_info=True)
+            except Exception as e:
+                self._fail(f"lost its Chrome connection: {e}")
                 return
             if "id" in msg:
                 with self._lock:
@@ -228,6 +236,7 @@ class DryRunGate:
         sid = params["sessionId"]
         target = params["targetInfo"]
         waiting = params.get("waitingForDebugger", False)
+        installed = False
         try:
             if target["type"] in _GATED_TARGET_TYPES:
                 self._call("Page.enable", session_id=sid)
@@ -238,13 +247,14 @@ class DryRunGate:
                 self._call("Runtime.evaluate", {"expression": _DRY_RUN_GATE_JS}, sid)
                 # Cross-origin iframes (embedded ATS forms) are separate targets.
                 self._call("Target.setAutoAttach", _AUTO_ATTACH, sid)
+            installed = True
         except Exception as e:
-            error = f"{target['type']} {target.get('url', '')[:80]}: {e}"
+            error = f"not installed on {target['type']} {target.get('url', '')[:80]}: {e}"
             self._install_errors.append(error)
-            if not self._closing:
-                logger.error("Dry-run submit gate not installed on %s", error)
+            self._fail(error)
         finally:
-            if waiting and not self._closing:
+            # An ungated target stays paused so it cannot run a submit.
+            if waiting and installed and not self._closing:
                 try:
                     self._call("Runtime.runIfWaitingForDebugger", session_id=sid)
                 except Exception:
