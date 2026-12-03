@@ -148,13 +148,13 @@ def _detect_provider(quality: bool = False) -> tuple[str, str, str]:
     if gemini_key and not local_url:
         return (
             "https://generativelanguage.googleapis.com/v1beta/openai",
-            chosen_model or "gemini-2.5-flash",
+            chosen_model or ("gemini-2.5-pro" if quality else "gemini-2.5-flash"),
             gemini_key,
         )
     if openai_key and not local_url:
         return (
             "https://api.openai.com/v1",
-            chosen_model or "gpt-4.1-nano",
+            chosen_model or ("gpt-4.1-mini" if quality else "gpt-4.1-nano"),
             openai_key,
         )
     if local_url:
@@ -493,12 +493,13 @@ def get_client(quality: bool = False) -> LLMClient:
     """Return (or create) the module-level LLMClient singleton.
 
     Args:
-        quality: If True, return a client configured with LLM_MODEL_QUALITY
-                 for critical steps like resume tailoring and cover letters.
+        quality: If True, return the quality-tier client for critical steps
+                 like cover letters: LLM_MODEL_QUALITY, else LLM_MODEL, else
+                 the provider's quality default, with the quality fallback chain.
     """
     global _instance, _quality_instance
 
-    if quality and os.environ.get("LLM_MODEL_QUALITY"):
+    if quality:
         if _quality_instance is None:
             base_url, model, api_key = _detect_provider(quality=True)
             log.info("LLM quality provider: %s  model: %s", base_url, model)
