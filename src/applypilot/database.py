@@ -1608,7 +1608,8 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         "applied": "applied_at IS NOT NULL",
     }
 
-    where = conditions.get(stage, "1=1")
+    # Parenthesized so the clauses appended below bind to the whole condition, OR branches included.
+    where = f"({conditions.get(stage, '1=1')})"
     params: list = []
 
     if "?" in where:
