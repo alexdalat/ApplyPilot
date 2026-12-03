@@ -234,7 +234,7 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
 
     doc_path = None
     try:
-        from applypilot.scoring.pdf import convert_to_pdf
+        from applypilot.scoring.pdf import convert_letter_to_pdf, convert_to_pdf
         personal = profile.get("personal", {})
         full_name = personal.get("full_name") or personal.get("preferred_name") or ""
         job_title = (job.get("title") or "").strip()[:150]
@@ -251,7 +251,10 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
                 f"Date: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
             ),
         }
-        doc_path = str(convert_to_pdf(cl_path, doc_format=doc_format, metadata=cl_metadata))
+        if doc_format == "pdf":
+            doc_path = str(convert_letter_to_pdf(cl_path, metadata=cl_metadata))
+        else:
+            doc_path = str(convert_to_pdf(cl_path, doc_format=doc_format, metadata=cl_metadata))
     except Exception:
         log.debug("Document generation failed for %s", cl_path, exc_info=True)
 

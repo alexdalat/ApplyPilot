@@ -711,6 +711,42 @@ li {{
 </html>"""
 
 
+_PARAGRAPH_BREAK_RE = re.compile(r"\n\s*\n")
+
+
+def build_letter_html(text: str) -> str:
+    """Left-aligned letter HTML with one <p> per blank-line-separated paragraph."""
+    from html import escape as _esc
+
+    paragraphs = [p.strip() for p in _PARAGRAPH_BREAK_RE.split(text) if p.strip()]
+    body = "\n".join(f"<p>{_esc(p).replace(chr(10), '<br>')}</p>" for p in paragraphs)
+    return f"""<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+@page {{
+    size: letter;
+    margin: 1in;
+}}
+body {{
+    font-family: 'Calibri', 'Segoe UI', Arial, sans-serif;
+    font-size: 11pt;
+    line-height: 1.4;
+    color: #1a1a1a;
+    margin: 0;
+}}
+p {{
+    margin: 0 0 11pt 0;
+}}
+</style>
+</head>
+<body>
+{body}
+</body>
+</html>"""
+
+
 # ── PDF Renderer ─────────────────────────────────────────────────────────
 
 def render_pdf(html: str, output_path: str, metadata: dict | None = None) -> None:
@@ -1237,6 +1273,15 @@ def convert_to_pdf(
     out = output_path or text_path.with_suffix(".pdf")
     out = Path(out)
     render_pdf(html, str(out), metadata=metadata)
+    log.info("PDF generated: %s", out)
+    return out
+
+
+def convert_letter_to_pdf(text_path: Path, metadata: dict | None = None) -> Path:
+    """Render a plain-text cover letter to a PDF next to it."""
+    text_path = Path(text_path)
+    out = text_path.with_suffix(".pdf")
+    render_pdf(build_letter_html(text_path.read_text(encoding="utf-8")), str(out), metadata=metadata)
     log.info("PDF generated: %s", out)
     return out
 
