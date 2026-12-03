@@ -28,6 +28,7 @@ import yaml
 
 from applypilot.config import CONFIG_DIR
 from applypilot.database import get_connection, init_db, write_with_retry
+from applypilot.discovery.url_normalize import canonicalize_application_url
 
 log = logging.getLogger(__name__)
 
@@ -108,6 +109,9 @@ def insert_normalized_jobs(
             detail_scraped_at = now if full_description else None
             site = job.get("employer_name", default_site)
             initial_state = "enriched" if full_description else "discovered"
+            # Only the apply URL is rewritten: ``url`` is the dedupe key that
+            # earlier runs stored, so changing it would re-insert every job.
+            application_url = canonicalize_application_url(job.get("application_url"))
             try:
                 conn.execute(
                     "INSERT INTO jobs (url, title, salary, description, location, site, strategy, "
@@ -117,7 +121,7 @@ def insert_normalized_jobs(
                     (url, job.get("title"), None, job.get("description"),
                      job.get("location"), site, strategy, now,
                      job.get("posted_at"), full_description,
-                     job.get("application_url"), detail_scraped_at, initial_state),
+                     application_url, detail_scraped_at, initial_state),
                 )
                 conn.execute(
                     "INSERT INTO job_state_transitions "
