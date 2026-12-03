@@ -288,3 +288,62 @@ def test_agent_failure_reason_with_markup_does_not_break_dashboard(apply_env):
     run_job(job, port=9222, worker_id=0)
 
     assert "FAILED" in _render_events()
+
+
+# --- orchestrator-hitl-5: infra faults must not kill the job ----------------
+
+@pytest.mark.parametrize("result", ["failed:browser_unavailable", "failed:page_error"])
+def test_transient_infra_failures_are_not_permanent(result):
+    from applypilot.apply.result_handlers import _is_permanent_failure
+
+    assert _is_permanent_failure(result) is False
+
+
+def test_credit_exhaustion_returns_running_job_to_the_queue_untouched(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_output"]("Error: Credit balance is too low")
+
+    _run_worker(url)
+
+    row = apply_env["conn"].execute(
+        "SELECT apply_attempts, apply_status, state FROM jobs WHERE url = ?", (url,)
+    ).fetchone()
+    assert (row["apply_attempts"], row["apply_status"], row["state"]) == (0, None, "ready_to_apply")
+
+
+def test_credit_exhaustion_stops_the_run(apply_env):
+    from applypilot.apply.launcher import _stop_event
+
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_output"]("Error: Credit balance is too low")
+
+    _run_worker(url)
+
+    assert _stop_event.is_set()
+
+
+def test_browser_unavailable_spends_one_attempt(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_output"]("RESULT:FAILED:browser_unavailable")
+
+    _run_worker(url)
+
+    row = apply_env["conn"].execute(
+        "SELECT apply_attempts FROM jobs WHERE url = ?", (url,)
+    ).fetchone()
+    assert row["apply_attempts"] == 1
+
+
+def test_browser_unavailable_on_last_try_reaches_the_attempt_cap(apply_env):
+    from applypilot import config
+
+    cap = config.DEFAULTS["max_apply_attempts"]
+    url = apply_env["make_job"](apply_attempts=cap - 1)["url"]
+    apply_env["set_agent_output"]("RESULT:FAILED:browser_unavailable")
+
+    _run_worker(url)
+
+    row = apply_env["conn"].execute(
+        "SELECT apply_attempts FROM jobs WHERE url = ?", (url,)
+    ).fetchone()
+    assert row["apply_attempts"] == cap

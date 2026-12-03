@@ -324,11 +324,8 @@ def _worker_loop_body(
                     add_event(f"[W{worker_id}] Dry run done, not submitted: {(job.get('title') or '')[:30]}")
                     break
                 elif "credits_exhausted" in result:
-                    reason = result.split(":", 1)[-1] if ":" in result else result
-                    mark_result(job["url"], "failed", reason, permanent=True,
-                                duration_ms=duration_ms)
-                    _log_failed_attempt(job, reason, worker_id, duration_ms, True)
-                    failed += 1
+                    # The account is out of credits; the job itself is fine.
+                    release_lock(job["url"])
                     _stop_event.set()
                     break
                 elif result == "applied":

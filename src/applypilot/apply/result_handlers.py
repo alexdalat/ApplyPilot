@@ -180,14 +180,16 @@ def _infer_result_from_output(output: str) -> str | None:
 # Failure classification
 # ---------------------------------------------------------------------------
 
+# browser_unavailable and page_error are local or momentary faults (see
+# hitl._HITL_TRANSIENT_ERRORS) and take the normal attempts+1 path.
 PERMANENT_FAILURES: set[str] = {
-    "expired", "form_interaction_error", "browser_unavailable",
+    "expired", "form_interaction_error",
     "not_eligible_location", "not_eligible_salary",
     "already_applied", "not_a_job_application", "unsafe_permissions",
     "unsafe_verification", "contract_only",
     "site_blocked", "cloudflare_blocked", "blocked_by_cloudflare",
     "credits_exhausted", "file_upload_blocked",
-    "account_creation_broken", "page_error",
+    "account_creation_broken",
     "application_limit_exceeded",
 }
 
