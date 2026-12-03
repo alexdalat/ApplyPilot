@@ -76,3 +76,69 @@ def test_startup_requeue_of_all_parked_jobs_unlocks_them(tmp_db, seed_job):
     row = _row(conn, url)
     assert (row["apply_status"], row["agent_id"]) == (None, None)
     assert acquire_job(min_score=MIN_SCORE, max_age_days=0, worker_id=1)["url"] == url
+
+
+def test_lock_from_crashed_run_hours_ago_is_released(tmp_db, seed_job):
+    from applypilot.apply.launcher import STALE_LOCK_MINUTES, acquire_job
+
+    conn = tmp_db()
+    stale = seed_job(conn, apply_status="in_progress", agent_id="worker-0",
+                     fit_score=BELOW_MIN_SCORE,
+                     last_attempted_at=_iso_ago(minutes=STALE_LOCK_MINUTES + 30))
+    conn.execute("UPDATE jobs SET state = 'applying' WHERE url = ?", (stale["url"],))
+    conn.commit()
+
+    acquire_job(min_score=MIN_SCORE, max_age_days=0, worker_id=1)
+
+    assert _row(conn, stale["url"])["apply_status"] is None
+    assert current_state(conn, stale["url"]) == "ready_to_apply"
+
+
+def test_released_stale_lock_frees_its_ats_lane_for_other_jobs(tmp_db, seed_job):
+    from applypilot.apply.launcher import STALE_LOCK_MINUTES, acquire_job
+
+    conn = tmp_db()
+    seed_job(conn, apply_status="in_progress", agent_id="worker-0",
+             fit_score=BELOW_MIN_SCORE, application_url=GREENHOUSE_URL,
+             last_attempted_at=_iso_ago(minutes=STALE_LOCK_MINUTES + 30))
+    waiting = seed_job(conn, company="globex", application_url=OTHER_GREENHOUSE_URL)
+
+    acquired = acquire_job(min_score=MIN_SCORE, max_age_days=0, worker_id=1)
+
+    assert acquired is not None and acquired["url"] == waiting["url"]
+
+
+def test_lock_held_for_a_full_agent_session_is_kept(tmp_db, seed_job):
+    from applypilot import config
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    session_minutes = config.DEFAULTS["apply_session_timeout"] // 60
+    live = seed_job(conn, apply_status="in_progress", agent_id="worker-0",
+                    fit_score=BELOW_MIN_SCORE,
+                    last_attempted_at=_iso_ago(minutes=session_minutes))
+
+    acquire_job(min_score=MIN_SCORE, max_age_days=0, worker_id=1)
+
+    row = _row(conn, live["url"])
+    assert (row["apply_status"], row["agent_id"]) == ("in_progress", "worker-0")
+
+
+def test_job_discovered_before_the_age_cutoff_is_not_acquired(tmp_db, seed_job):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    max_age_days = 1
+    seed_job(conn, discovered_at=_iso_ago(days=max_age_days, hours=2))
+
+    assert acquire_job(min_score=MIN_SCORE, max_age_days=max_age_days) is None
+
+
+def test_job_discovered_within_the_age_cutoff_is_acquired(tmp_db, seed_job):
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    max_age_days = 1
+    job = seed_job(conn, discovered_at=_iso_ago(hours=20))
+
+    assert acquire_job(min_score=MIN_SCORE, max_age_days=max_age_days)["url"] == job["url"]

@@ -116,6 +116,12 @@ _stop_event = threading.Event()
 # releases the lock on it instead of recording an application.
 DRY_RUN_RESULT = "dry_run"
 
+# An in_progress lock older than this is treated as left by a crashed run.
+# Live locks are not refreshed during a session, so the window must outlast
+# a full agent session (config apply_session_timeout, 45 min) with room for
+# a relaunch; releasing a live lock lets a second worker apply to the job.
+STALE_LOCK_MINUTES = 120
+
 # Scraped site names can hold path separators (HN sites are "HN: {company}"),
 # which would point the per-job log file at a missing subdirectory.
 _LOG_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -1552,25 +1558,28 @@ def acquire_job(target_url: str | None = None,
                 time.sleep(_begin_delay)
                 _begin_delay = min(_begin_delay * 1.5, 30.0)
 
-        # Release stale in_progress locks from crashed runs (>30 min old).
+        # Release stale in_progress locks from crashed runs.
         # P0.5 leak (c) from decision #31: also revert canonical state from
         # 'applying' back to 'ready_to_apply' for each affected job. Pull
         # affected URLs first so we can emit per-row transitions after the
-        # bulk UPDATE.
+        # bulk UPDATE. datetime() normalizes the stored ISO 'T...+00:00'
+        # value; compared as raw text it never sorts below SQLite's
+        # space-separated form on the same date.
+        stale_cutoff = (f"-{STALE_LOCK_MINUTES} minutes",)
         stale_urls = [
             r[0] for r in conn.execute("""
                 SELECT url FROM jobs
                 WHERE apply_status = 'in_progress'
                   AND last_attempted_at IS NOT NULL
-                  AND last_attempted_at < datetime('now', '-30 minutes')
-            """).fetchall()
+                  AND datetime(last_attempted_at) < datetime('now', ?)
+            """, stale_cutoff).fetchall()
         ]
         conn.execute("""
             UPDATE jobs SET apply_status = NULL, agent_id = NULL
             WHERE apply_status = 'in_progress'
               AND last_attempted_at IS NOT NULL
-              AND last_attempted_at < datetime('now', '-30 minutes')
-        """)
+              AND datetime(last_attempted_at) < datetime('now', ?)
+        """, stale_cutoff)
         for stale_url in stale_urls:
             try:
                 transition_state(
@@ -1626,7 +1635,7 @@ def acquire_job(target_url: str | None = None,
             age_filter = ""
             age_params: list = []
             if max_age_days and max_age_days > 0:
-                age_filter = "AND j.discovered_at > datetime('now', ?)"
+                age_filter = "AND datetime(j.discovered_at) > datetime('now', ?)"
                 age_params = [f"-{max_age_days} days"]
 
             # Fetch candidates. No more soft-sort deprioritization — hard cap
@@ -1733,7 +1742,8 @@ def acquire_job(target_url: str | None = None,
                 )
 
         if not row:
-            conn.rollback()
+            # Keep the stale-lock release even when there is nothing to acquire.
+            commit_with_retry(conn)
             return None
 
         from applypilot.config import is_manual_ats
