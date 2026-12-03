@@ -8,7 +8,9 @@ Signals and weights:
   - Temporal proximity (within 30 days of applied_at): 5
   - Company extracted from subject matches job company: 35
 
-Threshold: 40 points minimum.
+Threshold: 40 points minimum, and at least one company signal (domain,
+company name, URL company, subject company) must fire. Title words plus an
+ATS sender alone are shared by every "Software Engineer" email.
 """
 
 import logging
@@ -26,6 +28,12 @@ ATS_SENDER_PATTERNS = {
 }
 
 ATS_SENDER_PREFIXES = {"noreply", "no-reply", "notifications", "careers", "jobs", "talent", "recruiting"}
+
+MATCH_THRESHOLD = 40
+COMPANY_SIGNALS = (
+    "domain_match", "company_in_domain", "company_in_subject",
+    "company_in_body", "url_company_in_subject", "subject_company",
+)
 
 # Regex patterns to extract company name from email subjects.
 # Each pattern has one capture group for the company name.
@@ -300,8 +308,8 @@ def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
                 score += 35
                 signals.append(f"subject_company:{subject_company_raw}")
 
-        # Track best match
-        if score >= 40 and score > best_score:
+        has_company_signal = any(sig.split(":", 1)[0] in COMPANY_SIGNALS for sig in signals)
+        if has_company_signal and score >= MATCH_THRESHOLD and score > best_score:
             best_score = score
             best_match = {
                 "job_url": job_url,
