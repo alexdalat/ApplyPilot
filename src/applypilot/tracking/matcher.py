@@ -230,7 +230,10 @@ def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
 
         if sender_root and app_root and sender_root == app_root:
             score += 40
-            signals.append(f"domain_match:{sender_root}")
+            # Every employer on an ATS shares its host (jobs.lever.co / hire.lever.co),
+            # so a match there says nothing about the company.
+            kind = "ats_domain_match" if sender_root in ATS_SENDER_PATTERNS else "domain_match"
+            signals.append(f"{kind}:{sender_root}")
         elif company and sender_root and len(company) > 3:
             # Require >3 chars to avoid short strings like "us" matching inside "greenhouse"
             if company in sender_root or sender_root.split(".")[0] == company:
