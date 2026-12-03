@@ -2,14 +2,21 @@
 
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 from types import SimpleNamespace
 
 import mcp
 import pytest
 
+from applypilot.database import create_stub_job, get_in_flight_by_company
 from applypilot.tracking import gmail_client, run_tracking
+from applypilot.tracking.dates import normalize_stored_dates
 
 EXPIRED_TOKEN_REPLY = "Error: invalid_grant"
+CAP_WINDOW_DAYS = 30
+RFC_DATE = "Mon, 23 Nov 2026 10:00:00 -0800 (PST)"
+RFC_DATE_AS_ISO = "2026-11-23T18:00:00+00:00"
+ISO_DATE = "2026-11-20T09:30:00+00:00"
 REJECTION_ID = "19c9c2fc461f421f"
 CONFIRM_ID = "19c9c1ecbca9ceb5"
 SEARCH_REPLY = (
@@ -110,3 +117,73 @@ def test_body_read_error_does_not_ghost_applied_jobs(monkeypatch, db_with_old_ap
     FakeGmailServer(SEARCH_REPLY, EXPIRED_TOKEN_REPLY).install(monkeypatch)
     run_tracking()
     assert _tracking_status(conn, url) is None
+
+
+def _rfc2822(dt: datetime) -> str:
+    return format_datetime(dt.astimezone(timezone.utc))
+
+
+def test_stub_from_old_email_is_outside_the_company_cap_window(tmp_db):
+    conn = tmp_db()
+    sent = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=60)
+    text = (
+        f"ID: {CONFIRM_ID}\nSubject: Thank you for applying to Barco\n"
+        f"From: Barco Recruiting <no-reply@us.greenhouse-mail.io>\nDate: {_rfc2822(sent)}\n"
+    )
+    email = gmail_client._normalize_email(gmail_client._parse_search_results(text)[0])
+    create_stub_job(email, "confirmation", conn)
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=CAP_WINDOW_DAYS)).isoformat()
+    in_window = [ts for stamps in get_in_flight_by_company(conn).values() for ts in stamps if ts > cutoff]
+    assert in_window == []
+
+
+@pytest.fixture
+def db_with_rfc_dates(tmp_db, seed_job):
+    conn = tmp_db()
+    stub = seed_job(conn, url="manual://us.greenhouse-mail.io/abc123", site="manual",
+                    apply_status="applied", applied_at=RFC_DATE, last_email_at=RFC_DATE)
+    conn.execute(
+        "INSERT INTO tracking_emails (email_id, job_url, subject, received_at, classification) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (CONFIRM_ID, stub["url"], "Thank you for applying to Barco", RFC_DATE, "confirmation"),
+    )
+    conn.execute(
+        "INSERT INTO tracking_emails (email_id, job_url, subject, received_at, classification) "
+        "VALUES (?, ?, ?, ?, ?)",
+        (REJECTION_ID, stub["url"], "Update on your application", ISO_DATE, "rejection"),
+    )
+    conn.commit()
+    return conn, stub["url"]
+
+
+def _stored_dates(conn, url):
+    job = conn.execute("SELECT applied_at, last_email_at FROM jobs WHERE url = ?", (url,)).fetchone()
+    emails = conn.execute("SELECT email_id, received_at FROM tracking_emails ORDER BY email_id").fetchall()
+    return {"applied_at": job[0], "last_email_at": job[1], **{e[0]: e[1] for e in emails}}
+
+
+def test_stored_rfc_dates_are_rewritten_as_utc_iso(db_with_rfc_dates):
+    conn, url = db_with_rfc_dates
+    normalize_stored_dates(conn)
+    assert _stored_dates(conn, url) == {
+        "applied_at": RFC_DATE_AS_ISO,
+        "last_email_at": RFC_DATE_AS_ISO,
+        CONFIRM_ID: RFC_DATE_AS_ISO,
+        REJECTION_ID: ISO_DATE,
+    }
+
+
+def test_stored_date_normalization_is_idempotent(db_with_rfc_dates):
+    conn, url = db_with_rfc_dates
+    normalize_stored_dates(conn)
+    first = _stored_dates(conn, url)
+    normalize_stored_dates(conn)
+    assert _stored_dates(conn, url) == first
+
+
+def test_run_normalizes_stored_dates_first(monkeypatch, db_with_rfc_dates):
+    conn, url = db_with_rfc_dates
+    FakeGmailServer("", "").install(monkeypatch)
+    run_tracking()
+    assert _stored_dates(conn, url)[CONFIRM_ID] == RFC_DATE_AS_ISO

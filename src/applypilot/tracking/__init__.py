@@ -341,6 +341,7 @@ def run_tracking(
 
     from applypilot.tracking.gmail_client import search_application_emails, read_email_bodies
     from applypilot.tracking.classifier import classify_email
+    from applypilot.tracking.dates import normalize_stored_dates
     from applypilot.tracking.triage import triage_batch
     from applypilot.tracking.ghosting import detect_ghosted
     from applypilot.tracking.markdown_gen import generate_tracking_doc
@@ -350,6 +351,8 @@ def run_tracking(
     )
 
     conn = get_connection()
+    if not dry_run:
+        normalize_stored_dates(conn)
     applied_jobs = get_applied_jobs(conn)
 
     console.print("\n[bold blue]Tracking Responses[/bold blue]")

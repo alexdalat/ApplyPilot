@@ -14,6 +14,8 @@ import os
 import re
 from pathlib import Path
 
+from applypilot.tracking.dates import to_utc_iso
+
 log = logging.getLogger(__name__)
 
 # MCP credentials directory
@@ -217,7 +219,7 @@ def _normalize_email(raw: dict) -> dict:
         "subject": raw.get("subject") or "",
         "sender": sender,
         "sender_name": sender_name,
-        "date": raw.get("date") or "",
+        "date": to_utc_iso(raw.get("date") or ""),
         "snippet": raw.get("snippet") or "",
         "body": raw.get("body") or "",
         "to": raw.get("to") or "",
