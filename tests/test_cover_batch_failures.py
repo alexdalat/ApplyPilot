@@ -66,3 +66,17 @@ def test_pdf_render_failure_parks_the_job_as_cover_failed(env, tailored_job, mon
 
     assert _row(env, url) == {"state": FAILED, "cover_letter_path": None}
     assert result["generated"] == 0
+
+
+def test_missing_tailored_resume_fails_only_that_job_in_a_parallel_batch(env, tailored_job, monkeypatch):
+    _stub_pdf(monkeypatch)
+    good = tailored_job("good")
+    missing = tailored_job("missing", resume_exists=False)
+
+    result = cl.run_cover_letters(workers=2)
+
+    good_row = _row(env, good)
+    assert good_row["state"] == READY
+    assert good_row["cover_letter_path"].endswith("_CL.pdf")
+    assert _row(env, missing) == {"state": FAILED, "cover_letter_path": None}
+    assert result["generated"] == 1

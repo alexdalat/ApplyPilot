@@ -397,9 +397,12 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     results: list[dict] = []
     error_count = 0
 
+    def _cover_job(job: dict) -> dict:
+        return _cover_one_job(job, _tailored_resume_text(job), profile, doc_format)
+
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(_cover_one_job, job, _tailored_resume_text(job), profile, doc_format): job for job in jobs}
+            futures = {pool.submit(_cover_job, job): job for job in jobs}
             for future in as_completed(futures):
                 job = futures[future]
                 completed += 1
@@ -423,7 +426,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
         for job in jobs:
             completed += 1
             try:
-                result = _cover_one_job(job, _tailored_resume_text(job), profile, doc_format)
+                result = _cover_job(job)
                 elapsed = time.time() - t0
                 rate = completed / elapsed if elapsed > 0 else 0
                 status = "OK" if result.get("path") else "REJ"
