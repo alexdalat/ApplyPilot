@@ -21,7 +21,7 @@ from pathlib import Path
 
 from rich.console import Console
 
-from applypilot.config import APP_DIR, LOG_DIR
+from applypilot.config import APP_DIR, DEFAULTS, LOG_DIR
 from applypilot.database import get_connection, get_stats
 
 console = Console()
@@ -31,7 +31,7 @@ STAGE_META = {
     "discovered":    ("Discovered",    "#64748b", "#e2e8f0"),
     "enrich_error":  ("Enrich Error",  "#ef4444", "#fecaca"),
     "enriched":      ("Enriched",      "#3b82f6", "#dbeafe"),
-    "scored":        ("Scored <7",     "#f59e0b", "#fef3c7"),
+    "scored":        (f"Scored <{DEFAULTS['min_score']}", "#f59e0b", "#fef3c7"),
     "scored_high":   ("To tailor",     "#10b981", "#d1fae5"),
     "tailor_failed": ("Tailor Failed", "#ef4444", "#fecaca"),
     "tailored":      ("Tailored",      "#14b8a6", "#ccfbf1"),
@@ -47,6 +47,7 @@ STAGE_META = {
     "archived_platform":    ("Platform Blocked",  "#ef4444", "#fecaca"),
     "archived_no_url":      ("No URL",            "#6b7280", "#e5e7eb"),
     "manual_only":          ("Manual Only",       "#64748b", "#e2e8f0"),
+    "archived":             ("Archived",          "#6b7280", "#e5e7eb"),
     # Legacy stages (kept for backward compat until all rows have apply_category)
     "apply_failed":  ("Apply Failed",  "#ef4444", "#fecaca"),
     "apply_retry":   ("Retry Apply",   "#f97316", "#ffedd5"),
@@ -67,6 +68,13 @@ _ARCHIVED_CATEGORIES = {
 # Blocked categories stay in active (retryable)
 _BLOCKED_CATEGORIES = {
     "blocked_auth", "blocked_technical",
+}
+
+# States the state machine has retired from the pre-apply funnel, whatever the legacy columns say.
+_RETIRED_STATE_STAGES = {
+    "archived": "archived",
+    "low_score": "scored",
+    "tailor_failed": "tailor_failed",
 }
 
 DEFAULT_MIN_SCORE = 0
@@ -146,6 +154,10 @@ def _classify_job(row) -> tuple[str, str]:
     if _safe_get(row, "eligibility") == "non_us_only":
         return "non_us_only", "archive"
 
+    retired_stage = _RETIRED_STATE_STAGES.get(_safe_get(row, "state"))
+    if retired_stage:
+        return retired_stage, "archive"
+
     # Pre-apply pipeline stages (no category set)
     if row["cover_letter_path"] and not row["apply_error"]:
         return "cover_ready", "active"
@@ -154,7 +166,7 @@ def _classify_job(row) -> tuple[str, str]:
     if (row["tailor_attempts"] or 0) >= 5 and not row["tailored_resume_path"]:
         return "tailor_failed", "archive"
     if row["fit_score"] is not None:
-        if row["fit_score"] >= 7:
+        if row["fit_score"] >= DEFAULTS["min_score"]:
             return "scored_high", "active"
         return "scored", "archive"
     if row["detail_error"]:

@@ -1,0 +1,76 @@
+"""Dashboard stage and tab follow the canonical `state` and the configured funnel min_score."""
+
+from pathlib import Path
+
+import pytest
+
+from applypilot import config, web_export
+
+COVER_LETTER_PDF = Path(__file__).parent / "fixtures" / "skill_match" / "Jane_Doe_Software_Engineer_c2db09a6_CL.pdf"
+UNTAILORED = {"tailored_resume_path": None, "cover_letter_path": None}
+
+
+@pytest.fixture
+def conn(tmp_db):
+    return tmp_db()
+
+
+def _card(title: str) -> dict:
+    return next(job for job in web_export.pipeline_snapshot()["jobs"] if job["title"] == title)
+
+
+def _stage_tab(title: str) -> tuple[str, str]:
+    card = _card(title)
+    return card["stage"], card["tab"]
+
+
+def test_job_scored_below_min_score_is_archived(conn, seed_job):
+    below = config.DEFAULTS["min_score"] - 1
+    seed_job(conn, title="Below", fit_score=below, state="enriched", **UNTAILORED)
+
+    assert _stage_tab("Below") == ("scored", "archive")
+
+
+def test_job_scored_at_min_score_is_to_tailor(conn, seed_job):
+    seed_job(conn, title="At", fit_score=config.DEFAULTS["min_score"], state="scored", **UNTAILORED)
+
+    assert _stage_tab("At") == ("scored_high", "active")
+
+
+def test_archived_high_scoring_job_is_on_the_archive_tab(conn, seed_job):
+    seed_job(conn, title="Stale", fit_score=9, state="archived", **UNTAILORED)
+
+    assert _stage_tab("Stale") == ("archived", "archive")
+
+
+def test_archived_job_with_a_cover_letter_is_archived_and_score_gated(conn, seed_job):
+    seed_job(conn, title="Stale letter", fit_score=9, state="archived",
+             tailored_resume_path=None, cover_letter_path=str(COVER_LETTER_PDF))
+
+    card = _card("Stale letter")
+    assert (card["stage"], card["tab"], card["alwaysShown"]) == ("archived", "archive", False)
+
+
+def test_low_score_state_is_archived_whatever_the_score(conn, seed_job):
+    seed_job(conn, title="Low", fit_score=9, state="low_score", **UNTAILORED)
+
+    assert _stage_tab("Low") == ("scored", "archive")
+
+
+def test_tailor_failed_state_is_archived_as_tailor_failed(conn, seed_job):
+    seed_job(conn, title="Unfit", fit_score=9, state="tailor_failed", tailor_attempts=1, **UNTAILORED)
+
+    assert _stage_tab("Unfit") == ("tailor_failed", "archive")
+
+
+def test_applied_job_later_archived_stays_on_the_applied_tab(conn, seed_job):
+    seed_job(conn, title="Done", fit_score=9, state="archived", apply_status="applied",
+             applied_at="2026-11-01T00:00:00+00:00", **UNTAILORED)
+
+    assert _stage_tab("Done") == ("applied", "applied")
+
+
+def test_scored_stage_label_names_the_configured_threshold(conn):
+    stages = web_export.pipeline_snapshot()["stages"]
+
+    assert stages["scored"]["label"] == f"Scored <{config.DEFAULTS['min_score']}"

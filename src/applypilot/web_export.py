@@ -53,7 +53,7 @@ _PIPELINE_COLUMNS = f"""
     url, title, salary, location, site, company, substr(full_description, 1, {PREVIEW_CHARS}) AS full_description,
     application_url, detail_error, fit_score, score_reasoning, tailored_resume_path, tailor_attempts,
     cover_letter_path, applied_at, apply_status, apply_error, discovered_at, posted_at, tracking_status,
-    apply_category, eligibility
+    apply_category, eligibility, state
 """
 
 
