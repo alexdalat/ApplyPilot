@@ -313,7 +313,9 @@ _company_limits_cache: dict | None = None
 def _load_company_limits() -> dict:
     """Load and cache ~/.applypilot/company_limits.yaml.
 
-    Returns an empty dict if the file doesn't exist or fails to parse.
+    Returns an empty dict if the file doesn't exist. A file that fails to
+    parse raises: falling back to defaults would turn `max_in_flight: 0`
+    blocks into the default cap and let apply submit to blocked employers.
     Cache can be reset by setting `_company_limits_cache = None`.
     """
     global _company_limits_cache
@@ -325,21 +327,18 @@ def _load_company_limits() -> dict:
         _company_limits_cache = {}
         return _company_limits_cache
 
-    import logging
     import yaml
 
-    log = logging.getLogger(__name__)
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        if not isinstance(data, dict):
-            raise ValueError(f"expected mapping, got {type(data).__name__}")
-        overrides = data.get("overrides", {}) or {}
-        if isinstance(overrides, dict):
-            data["overrides"] = {str(k).lower(): (v or {}) for k, v in overrides.items()}
-        _company_limits_cache = data
-    except Exception as e:
-        log.warning("Failed to parse %s (%s); using defaults.", path, e)
-        _company_limits_cache = {}
+    except yaml.YAMLError as e:
+        raise ValueError(f"{path}: {e}") from e
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: expected mapping, got {type(data).__name__}")
+    overrides = data.get("overrides", {}) or {}
+    if isinstance(overrides, dict):
+        data["overrides"] = {str(k).lower(): (v or {}) for k, v in overrides.items()}
+    _company_limits_cache = data
 
     return _company_limits_cache
 
