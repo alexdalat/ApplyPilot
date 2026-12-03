@@ -104,3 +104,29 @@ def test_job_block_marks_company_unknown_when_nothing_identifies_it(render):
     assert company_line.startswith("Company: unknown")
     assert "indeed" not in company_line.lower()
 
+
+def test_prompt_has_no_hard_coded_seattle_area_offices(render):
+    prompt = render()
+    for city in ("Seattle", "Bellevue", "Kirkland", "Redmond", "Everett", "Tacoma"):
+        assert city not in prompt
+
+
+def test_prompt_never_appends_wa_to_the_candidate_location(render):
+    prompt = render()
+    assert ", WA" not in prompt
+    assert "Washington" not in prompt
+
+
+def test_office_selector_does_not_reject_non_us_offices(render):
+    assert "non-US city" not in render()
+
+
+def test_office_selector_does_not_render_accept_pattern_fragments(render):
+    prompt = render()
+    assert ", mi, canada" not in prompt
+    assert "Selection priority order: , mi" not in prompt
+
+
+def test_location_autocomplete_offers_candidate_city_state_country(render):
+    assert "Ann Arbor, MI, USA" in render()
+

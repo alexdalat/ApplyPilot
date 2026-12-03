@@ -636,12 +636,9 @@ def build_prompt(job: dict, tailored_resume: str,
 
     # Location variables for form field handling
     location_cfg = search_config.get("location", {})
-    location_primary = personal.get("city", location_cfg.get("primary", "Seattle"))
-    location_state = personal.get("province_state", "WA")
-    location_full = f"{location_primary}, {location_state}"  # e.g. "Seattle, WA"
-    # Acceptable office locations (excludes "Remote" which is handled separately)
-    location_accept = [p for p in location_cfg.get("accept_patterns", []) if p.lower() != "remote"]
-    location_accept_priority = ", ".join(location_accept) if location_accept else location_primary
+    location_primary = personal["city"]
+    location_full = ", ".join(p for p in (location_primary, personal.get("province_state")) if p)
+    location_with_country = ", ".join(p for p in (location_full, personal.get("country")) if p)
 
     # LinkedIn Easy Apply — configurable autocomplete behavior
     # linkedin_type_chars: how many leading characters to type one-by-one before
@@ -1092,18 +1089,17 @@ RESULT:FAILED:reason -- any other failure (brief reason)
   (1) browser_type "{location_primary}" into the field (do NOT use browser_fill_form — it bypasses autocomplete).
   (2) browser_wait_for time: 2 — let autocomplete fire. Lever.co is especially slow; always wait the full 2s.
   (3) browser_snapshot — check if a dropdown/suggestion list appeared.
-  (4a) If suggestions appeared: browser_click the option that best matches "{location_full}" or "{location_full}, United States" or "{location_full}, WA, USA" or "{location_full}, WA, US". Prefer the most specific match.
-      Lever.co specifically uses the format "{location_primary}, WA, USA" — click that if present.
-  (4b) If NO suggestions after 2s: wait another 2s and snapshot again before giving up. If still nothing, clear the field and browser_type "{location_full}, United States" in full. No autocomplete needed.
+  (4a) If suggestions appeared: browser_click the option that best matches "{location_with_country}" or "{location_full}", including variants with the state or country abbreviated or spelled out. Prefer the most specific match.
+      Lever.co lists locations as "City, State, Country" — click "{location_with_country}" if present.
+  (4b) If NO suggestions after 2s: wait another 2s and snapshot again before giving up. If still nothing, clear the field and browser_type "{location_with_country}" in full. No autocomplete needed.
   (5) browser_snapshot to confirm the field shows the selected location before proceeding.
   Do NOT type the full city+state+country upfront — it skips autocomplete and leaves the field unvalidated.
 - WHICH OFFICE / ROLE LOCATION selector (dropdown or radio — "where are you applying to work?"):
   These ask which physical or remote location you are applying for.
-  Selection priority order: {location_accept_priority}, Remote.
-  Strategy: (1) snapshot the available options, (2) pick the FIRST acceptable match from the priority list.
-  If "Seattle" is an option → select it. If not, try Bellevue, Kirkland, Redmond in order. If none match, try "Remote" if offered.
-  If NONE of the acceptable locations are offered and it is a required field → output RESULT:FAILED:not_eligible_location.
-  NEVER select locations outside the acceptable list (e.g. Everett, Bothell, Renton, Tacoma, or any non-US city) even if they are the only options — those roles are not eligible.
+  Strategy: (1) snapshot the available options, (2) pick the FIRST acceptable option in this order:
+  "{location_primary}" if offered, then "Remote", then any office in a region the LOCATION CHECK marks ELIGIBLE.
+  If NONE of the options is in an ELIGIBLE region and it is a required field → output RESULT:FAILED:not_eligible_location.
+  NEVER select an office in a region the LOCATION CHECK marks NOT ELIGIBLE, even if it is the only option.
 - LINKEDIN EASY APPLY — button visibility, location, email, and first name fields:
   The LinkedIn Easy Apply flow has several non-standard behaviors — treat them specially.
 
@@ -1126,7 +1122,7 @@ RESULT:FAILED:reason -- any other failure (brief reason)
   (3) browser_wait_for time: 1.5 — LinkedIn autocomplete can be slow.
   (4) browser_snapshot — look for a dropdown suggestion list.
   (5) browser_click the suggestion matching "{location_full}" or any variant like
-      "Seattle, Washington, United States" or "Seattle, WA" — pick the most specific match.
+      "{location_with_country}" with the state or country abbreviated or spelled out — pick the most specific match.
   (6) browser_snapshot to confirm the field shows the selected location before proceeding.
   If the dropdown still hasn't appeared after typing all {len(_location_type_prefix)} characters, wait 2s more and snapshot again.
   If it still fails, try browser_type with a different prefix (e.g. "{location_full[:5]}") one char at a time.
