@@ -2,13 +2,14 @@
 
 Exercises the complete action-log flow:
   1. Start the always-on per-worker HTTP server (real port).
-  2. Launch CfT 148 with our extension via patchright, headless.
+  2. Launch CfT 148 with our extension via patchright, headed.
   3. Have the SW POST {events, snapshots} via /api/action-log/{hash}.
   4. Assert the launcher's _action_log_cache holds it.
   5. Assert _format_action_log renders a non-empty USER ACTIONS block.
 
 Skipped automatically if CfT or patchright isn't installed (CI / dev
-environments without the runtime substrate).
+environments without the runtime substrate), or on Linux when there is no
+display for the headed browser.
 """
 from __future__ import annotations
 
@@ -25,6 +26,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 CFT_BIN = Path.home() / ".applypilot" / "chrome-for-testing" / "chrome-linux64" / "chrome"
 EXT_DIR = Path(__file__).parent.parent / "src" / "applypilot" / "apply" / "extension"
 TEST_WORKER_ID = 92  # avoid collision with realistic deployments (≤5)
+
+pytestmark = pytest.mark.skipif(
+    sys.platform.startswith("linux")
+    and not os.environ.get("DISPLAY")
+    and not os.environ.get("WAYLAND_DISPLAY"),
+    reason="no display for headed CfT",
+)
 
 
 @pytest.fixture(scope="module")

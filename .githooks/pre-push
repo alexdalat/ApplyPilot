@@ -6,12 +6,22 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT"
 
-# Prefer the project venv tools; fall back to whatever is on PATH.
-if [ -x ".venv/bin/ruff" ]; then RUFF=".venv/bin/ruff"; else RUFF="ruff"; fi
+# Prefer the project venv tools; fall back to PATH, then to uvx for ruff
+# (the venv only has ruff when the dev extra is installed).
+if [ -x ".venv/bin/ruff" ]; then
+  RUFF=(.venv/bin/ruff)
+elif command -v ruff >/dev/null; then
+  RUFF=(ruff)
+elif command -v uvx >/dev/null; then
+  RUFF=(uvx ruff)
+else
+  echo "pre-push: ruff not found. Install it with: pip install -e '.[dev]' (or install uv for uvx)" >&2
+  exit 1
+fi
 if [ -x ".venv/bin/pytest" ]; then PYTEST=".venv/bin/pytest"; else PYTEST="pytest"; fi
 
 echo "pre-push: ruff check src/"
-"$RUFF" check src/
+"${RUFF[@]}" check src/
 
 echo "pre-push: pytest tests/"
 "$PYTEST" tests/ -q
