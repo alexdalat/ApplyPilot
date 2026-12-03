@@ -20,6 +20,14 @@ log = logging.getLogger(__name__)
 GMAIL_MCP_DIR = Path.home() / ".gmail-mcp"
 OAUTH_KEYS_PATH = GMAIL_MCP_DIR / "gcp-oauth.keys.json"
 
+# The server catches every tool exception (expired token, missing message)
+# and returns it as ordinary text content starting with this prefix.
+TOOL_ERROR_PREFIX = "Error:"
+
+
+class GmailToolError(RuntimeError):
+    """The Gmail MCP server answered a tool call with an error reply."""
+
 
 def check_gmail_setup() -> tuple[bool, str]:
     """Verify Gmail MCP prerequisites are in place.
@@ -118,9 +126,8 @@ def _parse_search_results(text: str) -> list[dict]:
         ID: 19c9c1ecbca9ceb5
         ...
     """
-    if text.startswith("Error:"):
-        log.warning("Gmail search error: %s", text[:200])
-        return []
+    if text.startswith(TOOL_ERROR_PREFIX):
+        raise GmailToolError(f"search_emails: {text[:200]}")
 
     emails = []
     # Split on blank lines followed by "ID:"
@@ -164,9 +171,8 @@ def _parse_read_result(text: str, msg_id: str) -> dict:
 
         Body text here...
     """
-    if text.startswith("Error:"):
-        log.warning("Gmail read error for %s: %s", msg_id, text[:200])
-        return {"id": msg_id}
+    if text.startswith(TOOL_ERROR_PREFIX):
+        raise GmailToolError(f"read_email {msg_id}: {text[:200]}")
 
     email = {"id": msg_id}
     lines = text.split("\n")
@@ -253,18 +259,10 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> list[di
                 await asyncio.wait_for(session.initialize(), timeout=30)
 
                 for query in search_queries:
-                    try:
-                        raw_text = await _call_tool_raw(
-                            session, "search_emails",
-                            {"query": query, "maxResults": limit},
-                        )
-                    except asyncio.TimeoutError:
-                        log.warning("Gmail search timed out: %s", query[:60])
-                        continue
-                    except Exception as e:
-                        log.warning("Gmail search failed: %s", e)
-                        continue
-
+                    raw_text = await _call_tool_raw(
+                        session, "search_emails",
+                        {"query": query, "maxResults": limit},
+                    )
                     results = _parse_search_results(raw_text)
                     log.info("Query returned %d results: %s", len(results), query[:80])
 
@@ -310,15 +308,12 @@ async def read_email_bodies(email_ids: list[str]) -> dict[str, dict]:
                 await asyncio.wait_for(session.initialize(), timeout=30)
 
                 for msg_id in email_ids:
-                    try:
-                        full_text = await _call_tool_raw(
-                            session, "read_email",
-                            {"messageId": msg_id},
-                        )
-                        full = _parse_read_result(full_text, msg_id)
-                        results[msg_id] = _normalize_email(full)
-                    except Exception as e:
-                        log.debug("Could not read email %s: %s", msg_id, e)
+                    full_text = await _call_tool_raw(
+                        session, "read_email",
+                        {"messageId": msg_id},
+                    )
+                    full = _parse_read_result(full_text, msg_id)
+                    results[msg_id] = _normalize_email(full)
 
     except Exception as e:
         log.error("Gmail MCP session failed during body read: %s", e)

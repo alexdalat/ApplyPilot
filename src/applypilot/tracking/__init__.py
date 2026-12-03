@@ -326,9 +326,9 @@ def run_tracking(
       1. Search Gmail for metadata only (no body reads)
       2. Deduplicate against tracking_emails table
       3. Triage with pure Python (auto-classify rejections/noise)
-      4. Read bodies only for LLM-needed emails
-      5. LLM classify ambiguous/interview/offer emails
-      6. Match all classified emails to jobs and store
+      4. Read bodies only for LLM-needed emails (a failed read aborts the run)
+      5. Store auto-rejections
+      6. LLM classify ambiguous/interview/offer/confirmation emails, match and store
       7. Apply 'ap-track' Gmail label to non-noise emails
       8. Detect ghosting
       9. Generate markdown docs
@@ -388,14 +388,8 @@ def run_tracking(
     classified_count = 0
     error_count = 0
 
-    # 4. Process auto-rejections (no body needed)
-    for email, triage in triage_results:
-        if triage.classification == "rejection":
-            result = triage.to_classifier_dict()
-            classified_count += 1
-            _process_classified_email(email, result, applied_jobs, dry_run, conn, counters)
-
-    # 5. Read bodies only for LLM-needed emails
+    # 4. Read bodies only for LLM-needed emails, before anything is stored,
+    #    so a failed read leaves every email untracked and retried next run.
     llm_emails = [email for email, triage in triage_results if triage.classification == "llm_needed"]
 
     if llm_emails:
@@ -403,16 +397,23 @@ def run_tracking(
         try:
             bodies = asyncio.run(read_email_bodies([e["id"] for e in llm_emails]))
         except Exception as e:
-            log.warning("Body read failed: %s", e)
-            bodies = {}
+            console.print(f"[red]Gmail body read failed:[/red] {e}")
+            console.print("[dim]Run `applypilot track --setup` to verify Gmail connectivity.[/dim]")
+            return {"fetched": len(emails), "matched": 0, "classified": 0, "ghosted": 0, "errors": 1}
 
-        # Merge bodies into the metadata emails
         for email in llm_emails:
-            if email["id"] in bodies:
-                full = bodies[email["id"]]
-                email["body"] = full.get("body", "")
-                email["thread_id"] = full.get("thread_id") or email.get("thread_id")
+            full = bodies[email["id"]]
+            email["body"] = full["body"]
+            email["thread_id"] = full["thread_id"] or email.get("thread_id")
 
+    # 5. Process auto-rejections (no body needed)
+    for email, triage in triage_results:
+        if triage.classification == "rejection":
+            result = triage.to_classifier_dict()
+            classified_count += 1
+            _process_classified_email(email, result, applied_jobs, dry_run, conn, counters)
+
+    if llm_emails:
         # 6. LLM classify
         for email in llm_emails:
             try:
