@@ -585,6 +585,43 @@ def _prompt_user_for_qa(console: Console, worker_id: int,
 # Main entry point (called from cli.py)
 # ---------------------------------------------------------------------------
 
+# A bypassPermissions agent must not be sent back to a page it flagged as
+# adversarial; these stay parked until a human reviews them.
+_NEVER_REQUEUE_REASON = "security_concern"
+_PARKED_FOR_REQUEUE = (
+    "apply_status = 'needs_human' AND COALESCE(needs_human_reason, '') != ?"
+)
+
+
+def requeue_parked_jobs(conn) -> int:
+    """Return needs_human jobs from a previous session to the apply queue."""
+    # P0.5 leak (d) from decision #31: pull URLs first, then bulk-update,
+    # then emit per-row state transitions back to ready_to_apply.
+    urls = [r[0] for r in conn.execute(
+        f"SELECT url FROM jobs WHERE {_PARKED_FOR_REQUEUE}", (_NEVER_REQUEUE_REASON,)
+    ).fetchall()]
+    if not urls:
+        return 0
+    conn.execute(
+        "UPDATE jobs SET apply_status=NULL, apply_category=NULL, "
+        "needs_human_reason=NULL, needs_human_url=NULL, "
+        f"needs_human_instructions=NULL WHERE {_PARKED_FOR_REQUEUE}",
+        (_NEVER_REQUEUE_REASON,),
+    )
+    for url in urls:
+        try:
+            transition_state(
+                conn, url, "ready_to_apply",
+                reason="startup re-queue from needs_human",
+                force=True,
+            )
+        except Exception:
+            logger.debug("startup re-queue transition failed for %s",
+                         url[:60], exc_info=True)
+    commit_with_retry(conn)
+    return len(urls)
+
+
 def main(limit: int = 1, target_url: str | None = None,
          min_score: int | None = None, max_score: int | None = None,
          max_age_days: int | None = None,
@@ -625,30 +662,8 @@ def main(limit: int = 1, target_url: str | None = None,
     # Re-queue any jobs stuck in needs_human from a previous session.
     # Their Chrome windows are gone (killed by _kill_on_port() when workers start),
     # so reset them to NULL so they get picked up as normal jobs.
-    _boot_conn = get_connection()
-    # P0.5 leak (d) from decision #31: pull URLs first, then bulk-update,
-    # then emit per-row state transitions back to ready_to_apply.
-    _nh_urls = [r[0] for r in _boot_conn.execute(
-        "SELECT url FROM jobs WHERE apply_status='needs_human'"
-    ).fetchall()]
-    _nh_count = len(_nh_urls)
+    _nh_count = requeue_parked_jobs(get_connection())
     if _nh_count > 0:
-        _boot_conn.execute(
-            "UPDATE jobs SET apply_status=NULL, apply_category=NULL, "
-            "needs_human_reason=NULL, needs_human_url=NULL, "
-            "needs_human_instructions=NULL WHERE apply_status='needs_human'"
-        )
-        for _nh_url in _nh_urls:
-            try:
-                transition_state(
-                    _boot_conn, _nh_url, "ready_to_apply",
-                    reason="startup re-queue from needs_human",
-                    force=True,
-                )
-            except Exception:
-                logger.debug("startup re-queue transition failed for %s",
-                             _nh_url[:60], exc_info=True)
-        commit_with_retry(_boot_conn)
         console.print(f"[yellow]Re-queued {_nh_count} needs_human job(s) from previous session[/yellow]")
         logger.info("Startup: re-queued %d needs_human jobs from previous session", _nh_count)
 
