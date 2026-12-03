@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -195,10 +196,20 @@ def _load_canon(path: Path) -> dict[str, str]:
     return json.loads(path.read_text(encoding="utf-8"))["labels"]
 
 
+def write_text_atomic(path: Path, text: str) -> None:
+    """Write via a uniquely named temp file and rename, so concurrent writers and readers never see a partial file."""
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(text)
+        os.replace(tmp, path)
+    except BaseException:
+        os.unlink(tmp)
+        raise
+
+
 def _save_canon(path: Path, labels: dict[str, str]) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"labels": labels}, indent=2, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+    write_text_atomic(path, json.dumps({"labels": labels}, indent=2, sort_keys=True))
 
 
 def parse_canon(data: dict, names: list[str]) -> dict[str, str]:

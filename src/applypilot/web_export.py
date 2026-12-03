@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +21,7 @@ from applypilot.skill_dashboard import (
     resume_blocks,
     skill_classes,
     tailored_jobs,
+    write_text_atomic,
 )
 from applypilot.scoring.tailor import RETAILOR_STATES, master_changed_at, run_retailoring
 from applypilot.skill_match import ABSENT, DROPPED, IMPLIED, MATCHED, skills_current
@@ -226,10 +226,15 @@ def extract_pending_skills(client=None) -> int:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    """Write via rename so the web app never reads a half-written file."""
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
+    write_text_atomic(path, json.dumps(data, separators=(",", ":")))
+
+
+def _remove_stale_pages(jobs_dir: Path, current: set[str]) -> None:
+    # Preview pages go too: the page rebuilds them from their sidecars, re-judging if the master changed.
+    for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
+        if stale.name not in current:
+            # A concurrent export may have swept the same page first.
+            stale.unlink(missing_ok=True)
 
 
 def write_snapshot(out_dir: Path, client=None) -> None:
@@ -242,10 +247,7 @@ def write_snapshot(out_dir: Path, client=None) -> None:
         name = view.stem + JSON_SUFFIX
         _write_json(jobs_dir / name, skill_job(view, master_at))
         current.add(name)
-    # Preview pages go too: the page rebuilds them from their sidecars, re-judging if the master changed.
-    for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
-        if stale.name not in current:
-            stale.unlink()
+    _remove_stale_pages(jobs_dir, current)
     _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending, client))
     _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot())
 
