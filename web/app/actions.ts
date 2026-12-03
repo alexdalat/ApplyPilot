@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { refresh } from "next/cache";
+import { keptPreviousReason } from "@/lib/retailor";
 import { dataDir, EXPORT_MODULE, pythonBin } from "@/lib/snapshot";
 
 const run = promisify(execFile);
@@ -26,8 +27,8 @@ export async function refreshData(): Promise<void> {
 
 const retailoring = new Map<string, Promise<unknown>>();
 
-/** Re-tailor one job from the current master resume, then rewrite the snapshot. */
-export async function retailorJob(url: string): Promise<void> {
+/** Re-tailor one job from the current master resume, then rewrite the snapshot; returns the reason when the previous resume was kept. */
+export async function retailorJob(url: string): Promise<string | null> {
   let pending = retailoring.get(url);
   if (!pending) {
     // `--retailor=` keeps a URL that starts with "-" from parsing as a flag.
@@ -40,6 +41,12 @@ export async function retailorJob(url: string): Promise<void> {
     ).finally(() => retailoring.delete(url));
     retailoring.set(url, pending);
   }
-  await pending;
+  let kept: string | null = null;
+  try {
+    await pending;
+  } catch (error) {
+    kept = keptPreviousReason(error);
+  }
   refresh();
+  return kept;
 }
