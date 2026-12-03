@@ -506,31 +506,27 @@ def extract_with_llm(page, url: str) -> dict:
         content=content[:30000],
     )
 
-    try:
-        client = get_client()
-        t0 = time.time()
-        raw = client.ask(prompt, temperature=0.0, max_tokens=4096)
-        elapsed = time.time() - t0
-        log.info("LLM: %d chars in, %.1fs", len(prompt), elapsed)
+    client = get_client()
+    t0 = time.time()
+    raw = client.ask(prompt, temperature=0.0, max_tokens=4096)
+    elapsed = time.time() - t0
+    log.info("LLM: %d chars in, %.1fs", len(prompt), elapsed)
 
-        from applypilot.discovery.smartextract import extract_json
-        result = extract_json(raw)
-        desc = result.get("full_description")
-        apply_url = result.get("application_url")
+    from applypilot.discovery.smartextract import extract_json
+    result = extract_json(raw)
+    desc = result.get("full_description")
+    apply_url = result.get("application_url")
 
-        if desc:
-            desc = clean_description(desc)
+    if desc:
+        desc = clean_description(desc)
 
-        # Defense: LLM sometimes returns the literal href attribute (e.g.
-        # `/out?r=...` from SimplyHired). Resolve against the page URL so
-        # downstream stages see an absolute URL.
-        if apply_url and not apply_url.startswith(("http://", "https://")):
-            apply_url = urljoin(url, apply_url)
+    # Defense: LLM sometimes returns the literal href attribute (e.g.
+    # `/out?r=...` from SimplyHired). Resolve against the page URL so
+    # downstream stages see an absolute URL.
+    if apply_url and not apply_url.startswith(("http://", "https://")):
+        apply_url = urljoin(url, apply_url)
 
-        return {"full_description": desc, "application_url": apply_url}
-    except Exception as e:
-        log.error("LLM ERROR: %s", e)
-        return {"full_description": None, "application_url": None}
+    return {"full_description": desc, "application_url": apply_url}
 
 
 # -- Description cleaning ---------------------------------------------------
@@ -806,15 +802,19 @@ def scrape_detail_page(page, url: str) -> dict:
     tier2_apply = apply
 
     # Tier 3: LLM
-    llm_result = extract_with_llm(page, url)
+    result["tier_used"] = 3
+    try:
+        llm_result = extract_with_llm(page, url)
+    except Exception as e:
+        log.error("LLM ERROR: %s", e)
+        result["error"] = f"LLM error: {e}"[:200]
+        result["elapsed"] = time.time() - t0
+        return result
     result["full_description"] = llm_result.get("full_description")
     result["application_url"] = llm_result.get("application_url") or tier2_apply
-    result["tier_used"] = 3
 
     if result.get("full_description"):
         result["status"] = "ok" if result.get("application_url") else "partial"
-    elif result.get("application_url"):
-        result["status"] = "partial"
     else:
         result["status"] = "error"
         result["error"] = "no data extracted"

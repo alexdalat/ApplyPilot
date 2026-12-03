@@ -1,0 +1,124 @@
+"""Enrichment failures that must stay retriable instead of failing jobs for good."""
+
+import json
+
+import pytest
+
+from applypilot.enrichment import detail
+
+JOB_URL = "https://example.com/job/1"
+APPLY_URL = "https://example.com/apply/1"
+MAIN_TEXT_LEN = 300
+
+
+class _Response:
+    status = 200
+
+
+class _Element:
+    def __init__(self, href=None, text=""):
+        self._href = href
+        self._text = text
+
+    def evaluate(self, js):
+        return self._href if "href" in js else "a"
+
+    def inner_text(self):
+        return self._text
+
+    def inner_html(self):
+        return "<p>" + "x" * MAIN_TEXT_LEN + "</p>"
+
+
+class _PageWithoutDescriptionMarkup:
+    """A rendered page with an Apply link but no JSON-LD or known description block."""
+
+    url = JOB_URL
+
+    def goto(self, url, timeout=0):
+        return _Response()
+
+    def wait_for_load_state(self, *args, **kwargs):
+        pass
+
+    def title(self):
+        return "Job"
+
+    def evaluate(self, js):
+        return []
+
+    def query_selector_all(self, selector):
+        return [_Element(APPLY_URL, "Apply now")] if selector == "a" else []
+
+    def query_selector(self, selector):
+        if selector == "main":
+            return _Element(text="y" * MAIN_TEXT_LEN)
+        return None
+
+
+class _ExhaustedClient:
+    def ask(self, *args, **kwargs):
+        raise RuntimeError("all providers exhausted (429)")
+
+
+class _ClientReturning:
+    def __init__(self, payload: dict):
+        self._reply = json.dumps(payload)
+
+    def ask(self, *args, **kwargs):
+        return self._reply
+
+
+@pytest.fixture
+def llm_down(monkeypatch):
+    monkeypatch.setattr(detail, "get_client", lambda *a, **k: _ExhaustedClient())
+
+
+def _scrape_and_store(conn) -> dict:
+    result = detail.scrape_detail_page(_PageWithoutDescriptionMarkup(), JOB_URL)
+    detail._mark_enrich_result(
+        conn, JOB_URL,
+        status=result["status"],
+        full_description=result["full_description"],
+        application_url=result["application_url"],
+        error=result["error"],
+        tier=result["tier_used"],
+        retry_count=0,
+    )
+    conn.commit()
+    return dict(conn.execute(
+        "SELECT state, full_description, detail_error, detail_error_category, "
+        "enrich_next_retry_at FROM jobs WHERE url = ?", (JOB_URL,),
+    ).fetchone())
+
+
+def test_llm_outage_is_reported_as_an_llm_error(llm_down):
+    result = detail.scrape_detail_page(_PageWithoutDescriptionMarkup(), JOB_URL)
+
+    assert result["status"] == "error"
+    assert result["error"].startswith("LLM error")
+    assert "all providers exhausted" in result["error"]
+
+
+def test_llm_outage_leaves_the_job_queued_for_a_retry(tmp_db, seed_job, llm_down):
+    conn = tmp_db()
+    seed_job(conn, url_suffix="1", state="discovered", full_description=None)
+
+    row = _scrape_and_store(conn)
+
+    assert row["detail_error_category"] == "retriable"
+    assert row["enrich_next_retry_at"] is not None
+    assert row["state"] == "discovered"
+    assert row["full_description"] is None
+
+
+def test_page_with_apply_link_but_no_description_is_not_enriched(tmp_db, seed_job, monkeypatch):
+    monkeypatch.setattr(detail, "get_client", lambda *a, **k: _ClientReturning(
+        {"full_description": None, "application_url": APPLY_URL}))
+    conn = tmp_db()
+    seed_job(conn, url_suffix="1", state="discovered", full_description=None)
+
+    row = _scrape_and_store(conn)
+
+    assert row["state"] != "enriched"
+    assert row["detail_error"] == "no data extracted"
