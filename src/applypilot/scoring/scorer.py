@@ -260,13 +260,15 @@ def score_job(resume_text: str, job: dict, profile: dict | None = None) -> dict:
             "eligibility": "non_us_only",
         }
 
+    from applypilot.scoring.tailor import display_company
+
     try:
         candidate_summary = _build_candidate_summary(profile)
         score_prompt = SCORE_PROMPT_TEMPLATE.format(candidate_summary=candidate_summary)
 
         job_text = (
             f"TITLE: {job['title']}\n"
-            f"COMPANY: {job['site']}\n"
+            f"COMPANY: {display_company(job) or 'unknown (aggregator listing; employer may be named in the description)'}\n"
             f"LOCATION: {job.get('location', 'N/A')}\n\n"
             f"DESCRIPTION:\n{(job.get('full_description') or '')[:6000]}"
         )

@@ -1,7 +1,8 @@
-"""Scorer behaviors: the region pre-filter, failure retries and the score_failed give-up."""
+"""Scorer behaviors: the region pre-filter, the prompt's employer line, failure retries and the score_failed give-up."""
 
 import pytest
 
+from applypilot.scoring import scorer
 from applypilot.scoring.scorer import MAX_SCORE_RETRIES, _check_ineligible, _flush_score_batch
 
 OUT_OF_REGION = "out-of-region location"
@@ -63,3 +64,48 @@ def test_failure_before_the_limit_schedules_a_retry_and_stays_enriched(tmp_db, s
     assert row["state"] == "enriched"
     assert row["score_attempts"] == MAX_SCORE_RETRIES - 1
     assert row["score_next_retry_at"] is not None
+
+
+# ── Prompt employer line ────────────────────────────────────────────
+
+SCORE_PROFILE = {
+    "experience": {"education_level": "BS", "current_title": "Intern", "years_of_experience_total": 0},
+    "availability": {"earliest_start_date": "2026-06-01"},
+    "skills_boundary": {"programming_languages": ["Python"], "frameworks": ["PyTorch"]},
+}
+REPLY = "ELIGIBILITY: eligible\nSCORE: 8\nKEYWORDS: python\nREASONING: Good fit."
+
+
+class RecordingClient:
+    def __init__(self, reply: str):
+        self.reply = reply
+        self.messages: list[list[dict]] = []
+
+    def chat(self, messages, **kwargs):
+        self.messages.append(messages)
+        return self.reply
+
+
+def _score_prompt(monkeypatch, job: dict) -> str:
+    client = RecordingClient(REPLY)
+    monkeypatch.setattr(scorer, "get_client", lambda *a, **kw: client)
+    scorer.score_job("RESUME", job, SCORE_PROFILE)
+    return client.messages[0][1]["content"]
+
+
+def _aggregator_job(company):
+    return {"title": "Software Engineer", "site": "linkedin", "company": company,
+            "application_url": "https://www.linkedin.com/jobs/view/1",
+            "location": "Seattle, WA", "full_description": "Build things."}
+
+
+def test_score_prompt_names_the_employer_not_the_job_board(monkeypatch):
+    prompt = _score_prompt(monkeypatch, _aggregator_job("Acme Corp"))
+    assert "COMPANY: Acme Corp" in prompt
+    assert "COMPANY: linkedin" not in prompt
+
+
+def test_score_prompt_marks_an_unknown_employer_unknown(monkeypatch):
+    prompt = _score_prompt(monkeypatch, _aggregator_job(None))
+    assert "COMPANY: unknown" in prompt
+    assert "COMPANY: linkedin" not in prompt
