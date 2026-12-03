@@ -32,6 +32,27 @@ from applypilot.config import (
 console = Console()
 
 
+def _confirm_replace(dest: Path) -> bool:
+    """Ask before replacing an existing file (default: keep it).
+
+    On yes, unlink first so a symlinked destination (e.g. a synced master
+    resume) is replaced by a plain file instead of having its target overwritten.
+    """
+    if not (dest.exists() or dest.is_symlink()):
+        return True
+    if not Confirm.ask(f"Replace {dest}?", default=False):
+        console.print(f"[dim]Kept {dest}[/dim]")
+        return False
+    dest.unlink()
+    return True
+
+
+def _copy_into(src: Path, dest: Path) -> None:
+    if _confirm_replace(dest):
+        shutil.copy2(src, dest)
+        console.print(f"[green]Copied to {dest}[/green]")
+
+
 # ---------------------------------------------------------------------------
 # Resume
 # ---------------------------------------------------------------------------
@@ -54,14 +75,11 @@ def _setup_resume() -> None:
             continue
 
         if suffix == ".tex":
-            shutil.copy2(src, MASTER_RESUME_PATH)
-            console.print(f"[green]Copied to {MASTER_RESUME_PATH}[/green]")
+            _copy_into(src, MASTER_RESUME_PATH)
         elif suffix == ".txt":
-            shutil.copy2(src, RESUME_PATH)
-            console.print(f"[green]Copied to {RESUME_PATH}[/green]")
+            _copy_into(src, RESUME_PATH)
         elif suffix == ".pdf":
-            shutil.copy2(src, RESUME_PDF_PATH)
-            console.print(f"[green]Copied to {RESUME_PDF_PATH}[/green]")
+            _copy_into(src, RESUME_PDF_PATH)
 
             # Also ask for a plain-text version for LLM consumption
             txt_path_str = Prompt.ask(
@@ -71,8 +89,7 @@ def _setup_resume() -> None:
             if txt_path_str.strip():
                 txt_src = Path(txt_path_str.strip().strip('"').strip("'")).expanduser().resolve()
                 if txt_src.exists():
-                    shutil.copy2(txt_src, RESUME_PATH)
-                    console.print(f"[green]Copied to {RESUME_PATH}[/green]")
+                    _copy_into(txt_src, RESUME_PATH)
                 else:
                     console.print("[yellow]File not found, skipping plain-text copy.[/yellow]")
         break
@@ -85,6 +102,9 @@ def _setup_resume() -> None:
 def _setup_profile() -> dict:
     """Walk through profile questions and return a nested profile dict."""
     console.print(Panel("[bold]Step 2: Profile[/bold]\nTell ApplyPilot about yourself. This powers scoring, tailoring, and auto-fill."))
+
+    if PROFILE_PATH.exists() and not _confirm_replace(PROFILE_PATH):
+        return json.loads(PROFILE_PATH.read_text(encoding="utf-8"))
 
     profile: dict = {}
 
@@ -238,6 +258,9 @@ def _setup_ai_features() -> None:
 
     if not Confirm.ask("Enable AI scoring and resume tailoring?", default=True):
         console.print("[dim]Discovery-only mode. You can configure AI later with [bold]applypilot init[/bold].[/dim]")
+        return
+
+    if not _confirm_replace(ENV_PATH):
         return
 
     console.print("Supported providers: [bold]Gemini[/bold] (recommended, free tier), OpenAI, local (Ollama/llama.cpp)")
