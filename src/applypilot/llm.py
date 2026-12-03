@@ -38,11 +38,32 @@ class ModelEntry:
     api_key: str
 
 
-def _build_fallback_chain(primary_model: str, quality: bool = False) -> list[ModelEntry]:
+_PROVIDER_HOSTS = (
+    ("generativelanguage.googleapis.com", "gemini"),
+    ("api.openai.com", "openai"),
+    ("api.deepseek.com", "deepseek"),
+    ("api.anthropic.com", "anthropic"),
+)
+
+
+def _provider_for_url(base_url: str) -> str:
+    for host, provider in _PROVIDER_HOSTS:
+        if host in base_url:
+            return provider
+    return "local"
+
+
+def _build_fallback_chain(
+    primary_model: str,
+    quality: bool = False,
+    primary_base_url: str = "",
+    primary_api_key: str = "",
+) -> list[ModelEntry]:
     """Build a cross-provider fallback chain starting from the primary model.
 
-    Gemini models come first (free tier), then OpenAI (cheap), then Anthropic.
-    Only includes providers whose API keys are configured.
+    The configured primary is tried first, on whichever provider its base_url
+    names. Fallbacks follow: Gemini (free tier), OpenAI (cheap), DeepSeek,
+    Anthropic — each included only when its API key is configured.
     """
     gemini_key = os.environ.get("GEMINI_API_KEY", "")
     openai_key = os.environ.get("OPENAI_API_KEY", "")
@@ -79,52 +100,56 @@ def _build_fallback_chain(primary_model: str, quality: bool = False) -> list[Mod
     else:
         anthropic_models = ["claude-haiku-5-5"]
 
+    # DeepSeek fallbacks (cheap, OpenAI-compatible)
+    deepseek_models = ["deepseek-chat"]
+
     chain: list[ModelEntry] = []
 
-    # Start from the primary model in the Gemini chain
+    # The configured primary always leads, on the provider its base_url names.
+    # Seating it here rather than inside a per-provider branch is what makes an
+    # LLM_MODEL that appears in none of the lists below actually get called.
+    if primary_model and primary_base_url and primary_api_key:
+        chain.append(ModelEntry(
+            primary_model,
+            _provider_for_url(primary_base_url),
+            primary_base_url.rstrip("/"),
+            primary_api_key,
+        ))
+
     if gemini_key:
-        started = False
-        for m in gemini_models:
-            if m == primary_model:
-                started = True
-            if started:
-                chain.append(ModelEntry(m, "gemini", gemini_url, gemini_key))
-        # If primary wasn't found in chain, add full chain
-        if not started:
-            chain.append(ModelEntry(primary_model, "gemini", gemini_url, gemini_key))
-            for m in gemini_models:
-                if m != primary_model:
-                    chain.append(ModelEntry(m, "gemini", gemini_url, gemini_key))
+        # Enter the Gemini list at the primary's position — the models ahead of
+        # it were already superseded by the choice of primary.
+        start = gemini_models.index(primary_model) if primary_model in gemini_models else 0
+        for m in gemini_models[start:]:
+            chain.append(ModelEntry(m, "gemini", gemini_url, gemini_key))
 
-    # DeepSeek fallbacks (cheap, OpenAI-compatible)
-    if quality:
-        deepseek_models = ["deepseek-chat"]
-    else:
-        deepseek_models = ["deepseek-chat"]
-
-    # OpenAI fallbacks
     if openai_key:
         for m in openai_models:
             chain.append(ModelEntry(m, "openai", openai_url, openai_key))
 
-    # DeepSeek fallbacks
     if deepseek_key:
         for m in deepseek_models:
             chain.append(ModelEntry(m, "deepseek", deepseek_url, deepseek_key))
 
-    # Anthropic fallbacks
     if anthropic_key:
         for m in anthropic_models:
             chain.append(ModelEntry(m, "anthropic", anthropic_url, anthropic_key))
 
-    # If nothing was added (no keys), raise
     if not chain:
         raise RuntimeError(
             "No LLM provider configured. "
             "Set GEMINI_API_KEY, OPENAI_API_KEY, DEEPSEEK_API_KEY, or ANTHROPIC_API_KEY."
         )
 
-    return chain
+    seen: set[tuple[str, str]] = set()
+    deduped: list[ModelEntry] = []
+    for entry in chain:
+        key = (entry.provider, entry.name)
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(entry)
+    return deduped
 
 
 # ---------------------------------------------------------------------------
@@ -200,7 +225,10 @@ class LLMClient:
         self.model = model
         self.api_key = api_key
         self.quality = quality
-        self._fallback_chain = _build_fallback_chain(model, quality=quality)
+        self._fallback_chain = _build_fallback_chain(
+            model, quality=quality,
+            primary_base_url=base_url, primary_api_key=api_key,
+        )
         self._client = httpx.Client(timeout=_TIMEOUT)
         # Track which models are temporarily exhausted (daily limit)
         self._exhausted: dict[str, float] = {}

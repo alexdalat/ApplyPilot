@@ -165,6 +165,32 @@ class TestBuildFallbackChain(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 _build_fallback_chain("gemini-2.5-flash", quality=False)
 
+    def test_configured_primary_leads_chain_on_its_own_provider(self):
+        """An LLM_MODEL absent from every hardcoded list is still tried first."""
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "fake-openai"}, clear=True):
+            from applypilot.llm import _build_fallback_chain
+            chain = _build_fallback_chain(
+                "gpt-5.6-luna", quality=False,
+                primary_base_url="https://api.openai.com/v1",
+                primary_api_key="fake-openai",
+            )
+        self.assertEqual(chain[0].name, "gpt-5.6-luna")
+        self.assertEqual(chain[0].provider, "openai")
+        self.assertIn("gpt-4.1-nano", [e.name for e in chain[1:]],
+                      "Standard fallbacks should still follow the primary")
+
+    def test_primary_not_duplicated_when_already_a_fallback(self):
+        """A primary that IS in the fallback list appears exactly once."""
+        with patch.dict("os.environ", {"OPENAI_API_KEY": "fake-openai"}, clear=True):
+            from applypilot.llm import _build_fallback_chain
+            chain = _build_fallback_chain(
+                "gpt-4.1-nano", quality=False,
+                primary_base_url="https://api.openai.com/v1",
+                primary_api_key="fake-openai",
+            )
+        names = [e.name for e in chain]
+        self.assertEqual(names.count("gpt-4.1-nano"), 1, f"Got: {names}")
+        self.assertEqual(names[0], "gpt-4.1-nano")
 
 
 class TestRequestPayloadShape(unittest.TestCase):
