@@ -826,12 +826,23 @@ def get_jobs_by_category(category: str,
     return []
 
 
+# Categories of failed or parked attempts. applied, in_progress and
+# needs_human describe submitted or live work; re-queueing them could submit
+# a second application to the same employer.
+RESETTABLE_CATEGORIES = frozenset({
+    "blocked_auth", "blocked_technical", "manual_only",
+    "archived_ineligible", "archived_expired", "archived_platform",
+    "archived_no_url",
+})
+
+
 def reset_by_category(category: str,
                       conn: sqlite3.Connection | None = None) -> int:
     """Reset all jobs in a given category so they can be retried.
 
     Clears apply_status, apply_error, apply_attempts, apply_category,
-    and any HITL fields.
+    and any HITL fields. Raises ValueError for a category outside
+    RESETTABLE_CATEGORIES. Jobs with applied_at set are never reset.
 
     Args:
         category: The apply_category to reset (e.g., 'blocked_technical').
@@ -839,6 +850,11 @@ def reset_by_category(category: str,
     Returns:
         Number of jobs reset.
     """
+    if category not in RESETTABLE_CATEGORIES:
+        raise ValueError(
+            f"Cannot reset category {category!r}; allowed: "
+            f"{', '.join(sorted(RESETTABLE_CATEGORIES))}"
+        )
     if conn is None:
         conn = get_connection()
     cursor = conn.execute("""
@@ -848,7 +864,7 @@ def reset_by_category(category: str,
                        needs_human_reason = NULL,
                        needs_human_url = NULL,
                        needs_human_instructions = NULL
-        WHERE apply_category = ?
+        WHERE apply_category = ? AND applied_at IS NULL
     """, (category,))
     commit_with_retry(conn)
     return cursor.rowcount
