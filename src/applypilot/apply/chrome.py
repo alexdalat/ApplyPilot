@@ -59,10 +59,13 @@ def _get_or_create_extension_key() -> str:
 
 _DRY_RUN_GATE_JS = r"""
 (function() {
-  if (window.__ap_dry_run_gate_installed) return;
-  window.__ap_dry_run_gate_installed = true;
+  // Listen on the window but flag the document: a new tab's first commit can
+  // swap in a fresh document while keeping the window, and new-document
+  // scripts do not run for that swap.
+  if (document.__ap_dry_run_gate_installed) return;
+  document.__ap_dry_run_gate_installed = true;
   // Block form submits outright.
-  document.addEventListener('submit', e => {
+  window.addEventListener('submit', e => {
     e.preventDefault();
     e.stopImmediatePropagation();
     try { console.log('[ApplyPilot] dry-run: form submit blocked', e.target); } catch (_) {}
@@ -73,7 +76,7 @@ _DRY_RUN_GATE_JS = r"""
   // <div onclick>, not <button type="submit">.
   const SUBMIT_RE =
     /\b(submit application|submit my application|submit and apply|submit$|apply now|send application|finish application|complete application|complete and submit)\b/i;
-  document.addEventListener('click', e => {
+  window.addEventListener('click', e => {
     let t = e.target;
     if (!t) return;
     if (t.nodeType !== 1) t = t.parentElement;
@@ -101,100 +104,153 @@ _DRY_RUN_GATE_JS = r"""
 """
 
 
-def inject_dry_run_gate(cdp_port: int) -> bool:
-    """Install a JS gate that blocks form submits + submit-button clicks.
+DRY_RUN_GATE_TIMEOUT_S = 5.0
+_GATED_TARGET_TYPES = ("page", "iframe")
+_AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
 
-    Used when the apply pipeline runs with --dry-run. Connects to the
-    browser-level CDP target, calls Page.addScriptToEvaluateOnNewDocument
-    so the gate persists across navigations, and Runtime.evaluate the
-    same script in every existing page so it covers the current tab too.
 
-    Earlier, dry-run was prompt-only ("don't click submit"). Haiku
-    sometimes ignored that and submitted real applications. A code-side
-    gate is non-negotiable: even if the agent fires `browser_click
-    Submit`, the click event is intercepted at the capture phase and
-    preventDefault'd before any handler runs.
+class DryRunGateError(RuntimeError):
+    """The dry-run submit gate could not be installed."""
 
-    Returns True on success, False on any failure (in which case the
-    caller should fall back to the prompt-only override).
+
+class DryRunGate:
+    """Blocks form submits and submit-button clicks in every tab of a worker's Chrome.
+
+    Earlier, dry-run was prompt-only ("don't click submit") and Haiku sometimes
+    submitted real applications anyway. A one-shot inject did not help either:
+    Playwright MCP opens its own tab after the inject, and scripts added through
+    a CDP session are dropped when that session detaches. So the gate holds one
+    browser-level CDP connection open for the whole job and auto-attaches to
+    every target, pausing new ones until the gate script is registered.
     """
-    import urllib.request
-    import websocket  # type: ignore
 
-    try:
-        # Browser-level WS endpoint (covers all targets via the dispatcher).
-        info = json.loads(urllib.request.urlopen(
-            f"http://localhost:{cdp_port}/json/version", timeout=3,
-        ).read())
-        browser_ws = info.get("webSocketDebuggerUrl")
-        if not browser_ws:
-            return False
-    except Exception:
-        logger.debug("dry_run_gate: could not fetch CDP /json/version", exc_info=True)
-        return False
+    def __init__(self, cdp_port: int):
+        self._port = cdp_port
+        self._ws = None
+        self._lock = threading.Lock()
+        self._next_id = 0
+        self._pending: dict[int, list] = {}
+        self._installs: list[threading.Event] = []
+        self._install_errors: list[str] = []
+        self._closing = False
 
-    msg_id = [0]
+    def __enter__(self) -> "DryRunGate":
+        return self.start()
 
-    def _send(ws, method, params=None, session_id=None):
-        msg_id[0] += 1
-        req = {"id": msg_id[0], "method": method}
-        if params is not None:
-            req["params"] = params
-        if session_id is not None:
-            req["sessionId"] = session_id
-        ws.send(json.dumps(req))
-        # Drain until we see our response (skip events).
-        for _ in range(40):
-            raw = ws.recv()
-            try:
-                resp = json.loads(raw)
-            except Exception:
-                continue
-            if resp.get("id") == msg_id[0]:
-                return resp
-        return None
+    def __exit__(self, *exc) -> None:
+        self.close()
 
-    try:
-        ws = websocket.create_connection(browser_ws, timeout=5)
-    except Exception:
-        logger.debug("dry_run_gate: ws connect failed", exc_info=True)
-        return False
+    def start(self) -> "DryRunGate":
+        """Connect and gate every existing tab; raises DryRunGateError on failure."""
+        import websocket  # type: ignore
 
-    try:
-        # Find every page target so we can inject into each one.
-        targets_resp = _send(ws, "Target.getTargets") or {}
-        page_targets = [
-            t for t in (targets_resp.get("result", {}).get("targetInfos", []) or [])
-            if t.get("type") == "page"
-        ]
-        installed = 0
-        for tgt in page_targets:
-            attach = _send(ws, "Target.attachToTarget",
-                           {"targetId": tgt["targetId"], "flatten": True})
-            if not attach:
-                continue
-            sid = attach.get("result", {}).get("sessionId")
-            if not sid:
-                continue
-            try:
-                _send(ws, "Page.enable", session_id=sid)
-                _send(ws, "Page.addScriptToEvaluateOnNewDocument",
-                      {"source": _DRY_RUN_GATE_JS}, session_id=sid)
-                # Also evaluate immediately so the current page is gated.
-                _send(ws, "Runtime.evaluate",
-                      {"expression": _DRY_RUN_GATE_JS, "awaitPromise": False},
-                      session_id=sid)
-                installed += 1
-            finally:
-                # Best-effort detach so we don't leave a session pinned.
-                _send(ws, "Target.detachFromTarget", {"sessionId": sid})
-        logger.info("Installed dry-run submit-blocker on %d page target(s)", installed)
-        return installed > 0
-    finally:
         try:
-            ws.close()
+            info = json.loads(_ureq.urlopen(
+                f"http://localhost:{self._port}/json/version",
+                timeout=DRY_RUN_GATE_TIMEOUT_S,
+            ).read())
+            # Chrome only accepts the Origin listed in --remote-allow-origins;
+            # websocket-client sends one with the port, which Chrome rejects.
+            self._ws = websocket.create_connection(
+                info["webSocketDebuggerUrl"], timeout=None, suppress_origin=True,
+            )
+        except Exception as e:
+            raise DryRunGateError(
+                f"cannot connect to Chrome DevTools on port {self._port}: {e}"
+            ) from e
+        threading.Thread(target=self._read_loop, daemon=True,
+                         name=f"dry-run-gate-{self._port}").start()
+        try:
+            # Existing targets are announced (and their installs queued)
+            # before this call returns.
+            self._call("Target.setAutoAttach", _AUTO_ATTACH)
+            with self._lock:
+                existing = list(self._installs)
+            for done in existing:
+                if not done.wait(DRY_RUN_GATE_TIMEOUT_S):
+                    raise DryRunGateError("timed out gating an existing tab")
+            if self._install_errors:
+                raise DryRunGateError("; ".join(self._install_errors))
         except Exception:
-            pass
+            self.close()
+            raise
+        logger.info("Dry-run submit gate active on port %d", self._port)
+        return self
+
+    def close(self) -> None:
+        self._closing = True
+        if self._ws is not None:
+            self._ws.close()
+
+    def _call(self, method: str, params: dict | None = None,
+              session_id: str | None = None) -> dict:
+        done = threading.Event()
+        slot = [done, None]
+        with self._lock:
+            self._next_id += 1
+            msg_id = self._next_id
+            self._pending[msg_id] = slot
+        msg = {"id": msg_id, "method": method, "params": params or {}}
+        if session_id is not None:
+            msg["sessionId"] = session_id
+        self._ws.send(json.dumps(msg))
+        if not done.wait(DRY_RUN_GATE_TIMEOUT_S):
+            raise DryRunGateError(f"{method}: no reply from Chrome")
+        resp = slot[1]
+        if "error" in resp:
+            raise DryRunGateError(f"{method}: {resp['error']}")
+        return resp.get("result", {})
+
+    def _read_loop(self) -> None:
+        while True:
+            try:
+                msg = json.loads(self._ws.recv())
+            except Exception:
+                if not self._closing:
+                    logger.error("Dry-run submit gate lost its Chrome connection "
+                                 "on port %d; tabs opened from now on are not gated",
+                                 self._port, exc_info=True)
+                return
+            if "id" in msg:
+                with self._lock:
+                    slot = self._pending.pop(msg["id"], None)
+                if slot is not None:
+                    slot[1] = msg
+                    slot[0].set()
+            elif msg.get("method") == "Target.attachedToTarget":
+                done = threading.Event()
+                with self._lock:
+                    self._installs.append(done)
+                threading.Thread(target=self._on_attached,
+                                 args=(msg["params"], done), daemon=True).start()
+
+    def _on_attached(self, params: dict, done: threading.Event) -> None:
+        sid = params["sessionId"]
+        target = params["targetInfo"]
+        waiting = params.get("waitingForDebugger", False)
+        try:
+            if target["type"] in _GATED_TARGET_TYPES:
+                self._call("Page.enable", session_id=sid)
+                self._call("Page.addScriptToEvaluateOnNewDocument",
+                           {"source": _DRY_RUN_GATE_JS}, sid)
+                # A tab opened with a URL is paused with that document
+                # already committed, so the new-document script misses it.
+                self._call("Runtime.evaluate", {"expression": _DRY_RUN_GATE_JS}, sid)
+                # Cross-origin iframes (embedded ATS forms) are separate targets.
+                self._call("Target.setAutoAttach", _AUTO_ATTACH, sid)
+        except Exception as e:
+            error = f"{target['type']} {target.get('url', '')[:80]}: {e}"
+            self._install_errors.append(error)
+            if not self._closing:
+                logger.error("Dry-run submit gate not installed on %s", error)
+        finally:
+            if waiting and not self._closing:
+                try:
+                    self._call("Runtime.runIfWaitingForDebugger", session_id=sid)
+                except Exception:
+                    logger.error("Dry-run gate could not resume %s", target.get("url"),
+                                 exc_info=True)
+            done.set()
 
 
 def _patch_manifest_key(manifest_path: Path) -> None:

@@ -2070,18 +2070,6 @@ def run_job(job: dict, port: int, worker_id: int = 0,
     if not skip_tab_reset:
         _reset_browser_tabs(port)
 
-    # Hard dry-run gate: install a CDP-side script that blocks form
-    # submits and clicks on submit-style buttons. Belt to the prompt's
-    # suspenders — even if the model ignores the prompt instruction
-    # (Haiku has done this), the click never reaches a handler.
-    if dry_run:
-        try:
-            from applypilot.apply.chrome import inject_dry_run_gate
-            inject_dry_run_gate(port)
-        except Exception:
-            logger.debug("dry_run gate injection failed; falling back to prompt-only",
-                         exc_info=True)
-
     # Wipe stale resume / cover-letter / MCP-config copies from the previous
     # job BEFORE build_prompt writes the fresh files. Earlier this wipe sat
     # AFTER build_prompt and silently deleted the resume the agent was
@@ -2193,6 +2181,14 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         f"Score: {job.get('fit_score', 'N/A')}/10\n"
         f"{'=' * 60}\n"
     )
+
+    # Hard dry-run gate: blocks form submits and submit-button clicks in every
+    # tab until the job ends, even if the model ignores the prompt (Haiku has).
+    # It raises when it cannot be installed so a dry run never runs unguarded.
+    dry_run_gate = None
+    if dry_run:
+        from applypilot.apply.chrome import DryRunGate
+        dry_run_gate = DryRunGate(port).start()
 
     start = time.time()
     stats: dict = {}
@@ -2517,6 +2513,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
             _claude_procs.pop(worker_id, None)
         if proc is not None and proc.poll() is None:
             _kill_process_tree(proc.pid)
+        if dry_run_gate is not None:
+            dry_run_gate.close()
 
 
 # ---------------------------------------------------------------------------

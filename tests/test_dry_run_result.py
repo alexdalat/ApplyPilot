@@ -88,6 +88,19 @@ class _FakeChrome:
     pid = 999_998
 
 
+class _FakeDryRunGate:
+    """Stands in for the CDP submit gate, which needs a real Chrome."""
+
+    def __init__(self, port: int):
+        pass
+
+    def start(self) -> "_FakeDryRunGate":
+        return self
+
+    def close(self) -> None:
+        pass
+
+
 @pytest.fixture
 def apply_env(tmp_db, seed_job, tmp_path, monkeypatch):
     from applypilot import config
@@ -120,7 +133,7 @@ def apply_env(tmp_db, seed_job, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "chrome-sessions")
     monkeypatch.setattr(successful_paths, "PATHS_DIR", paths_dir)
 
-    monkeypatch.setattr(chrome, "inject_dry_run_gate", lambda port: True)
+    monkeypatch.setattr(chrome, "DryRunGate", _FakeDryRunGate)
     monkeypatch.setattr(chrome, "_get_real_user_agent", lambda: "Mozilla/5.0 test")
     monkeypatch.setattr(launcher, "_reset_browser_tabs", lambda port: None)
     monkeypatch.setattr(launcher, "_activate_agent_tab", lambda port, timeout=20.0: None)
