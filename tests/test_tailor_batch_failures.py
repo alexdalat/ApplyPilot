@@ -1,8 +1,9 @@
-"""How a tailor batch handles failures that are not about the job: DB flush errors and Claude CLI outages."""
+"""What a tailor batch takes on and how it handles failures that are not about the job (DB flush, Claude CLI outages)."""
 
 import shutil
 import sqlite3
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -14,6 +15,7 @@ from test_master_tailor import FIXTURE, FakeLLM, entry_json, reply
 
 PROFILE = {"personal": {"full_name": "Jane Doe"}}
 SCORED = "scored"
+AGE_WINDOW_DAYS = 14
 
 
 @pytest.fixture
@@ -134,3 +136,34 @@ def test_cli_outage_in_a_parallel_batch_spends_no_tailor_attempts(env, pending, 
     with pytest.raises(ClaudeCliError):
         tailor.run_tailoring(limit=10, max_age_days=0, workers=2)
     assert [_row(url) for url in urls] == [{"state": SCORED, "tailor_attempts": 0}] * 2
+
+
+def test_job_keyed_by_ats_slug_counts_toward_the_per_company_cap(env, pending, seed_job, monkeypatch):
+    monkeypatch.setitem(config.DEFAULTS, "max_tailored_per_company", 1)
+    seed_job(env, url_suffix="acme-done", company=None, site="linkedin", state="tailored",
+             application_url="https://job-boards.greenhouse.io/acme/jobs/1")
+    url = seed_job(env, url_suffix="acme-next", company=None, site="linkedin", state=SCORED,
+                   application_url="https://job-boards.greenhouse.io/acme/jobs/2",
+                   tailored_resume_path=None, cover_letter_path=None)["url"]
+    _clients(monkeypatch, FakeLLM(_invalid_reply()))
+
+    tailor.run_tailoring(limit=10, max_age_days=AGE_WINDOW_DAYS)
+
+    assert _row(url) == {"state": SCORED, "tailor_attempts": 0}
+
+
+def test_tailored_job_discovered_before_the_age_window_does_not_count_toward_the_cap(
+    env, pending, seed_job, monkeypatch,
+):
+    monkeypatch.setitem(config.DEFAULTS, "max_tailored_per_company", 1)
+    cutoff = datetime.now(timezone.utc) - timedelta(days=AGE_WINDOW_DAYS)
+    # Same calendar date as the cutoff but earlier, so only a timestamp comparison (not a string one) excludes it.
+    before_window = cutoff.replace(hour=0, minute=0, second=0, microsecond=0)
+    seed_job(env, url_suffix="acme-old", company="acme", state="tailored", discovered_at=before_window.isoformat())
+    url = seed_job(env, url_suffix="acme-new", company="acme", state=SCORED,
+                   tailored_resume_path=None, cover_letter_path=None)["url"]
+    _clients(monkeypatch, FakeLLM(_invalid_reply()))
+
+    tailor.run_tailoring(limit=10, max_age_days=AGE_WINDOW_DAYS)
+
+    assert _row(url) == {"state": "tailor_failed", "tailor_attempts": 1}

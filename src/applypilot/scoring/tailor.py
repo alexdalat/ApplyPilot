@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 from pathlib import Path
@@ -409,43 +410,17 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                              min_score=min_score, max_age_days=max_age_days,
                              limit=limit)
 
-    # Per-company tailor cap: don't tailor more than N resumes per company
-    # in the fresh window. Existing tailored docs count against the cap.
-    #
-    # Company key resolution:
-    #   1. Prefer `company` column (extracted from application_url domain).
-    #   2. If NULL, fall back to `site` ONLY for direct-employer scrapers
-    #      (greenhouse_api, workday_api) where `site` is the actual employer.
-    #   3. For aggregator sites (linkedin, indeed, simplyhired, etc.) the
-    #      `site` is not the employer — exempt those from the cap since we
-    #      can't accurately bucket them.
+    # Per-company tailor cap: don't tailor more than N resumes per company in the fresh window.
+    # Existing tailored docs count against the cap, bucketed by the same resolve_company_key as new
+    # jobs; jobs it can't bucket (aggregator listings with no known employer) are exempt.
     cap = DEFAULTS["max_tailored_per_company"]
-
-    # (resolve_company_key is defined at module level for reuse)
-
-    existing_rows = conn.execute("""
-        SELECT LOWER(company) AS key, COUNT(*) AS n
-        FROM jobs
-        WHERE tailored_resume_path IS NOT NULL
-          AND company IS NOT NULL AND TRIM(company) != ''
-          AND discovered_at > datetime('now', ?)
-        GROUP BY key
-        UNION ALL
-        SELECT LOWER(site) AS key, COUNT(*) AS n
-        FROM jobs
-        WHERE tailored_resume_path IS NOT NULL
-          AND (company IS NULL OR TRIM(company) = '')
-          AND strategy IN ('greenhouse_api', 'workday_api', 'lever_api',
-                           'ashby_api', 'amazon_jobs', 'microsoft_careers',
-                           'apple_jobs', 'google_careers')
-          AND site IS NOT NULL AND TRIM(site) != ''
-          AND discovered_at > datetime('now', ?)
-        GROUP BY key
-    """, (f"-{max_age_days or DEFAULTS['max_job_age_days']} days",
-          f"-{max_age_days or DEFAULTS['max_job_age_days']} days")).fetchall()
-    existing: dict[str, int] = {}
-    for r in existing_rows:
-        existing[r["key"]] = existing.get(r["key"], 0) + r["n"]
+    # datetime() normalizes the stored ISO-8601 'T...+00:00' form so it compares as a timestamp.
+    tailored_rows = conn.execute(
+        "SELECT company, application_url, strategy, site FROM jobs "
+        "WHERE tailored_resume_path IS NOT NULL AND datetime(discovered_at) > datetime('now', ?)",
+        (f"-{max_age_days or DEFAULTS['max_job_age_days']} days",),
+    ).fetchall()
+    existing = Counter(key for key in (resolve_company_key(dict(r)) for r in tailored_rows) if key)
 
     added_per_company: dict[str, int] = {}
     capped_jobs: list[dict] = []
