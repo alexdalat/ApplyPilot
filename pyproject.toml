@@ -28,8 +28,7 @@ dependencies = [
     "pyyaml>=6.0",
     "pandas>=2.0",
     "mcp>=1.9",
-    "python-jobspy>=1.1",
-    "markdownify>=0.14.1",
+    "python-jobspy>=1.1.82,<1.2",  # 1.5 drops tls-client and Country.from_string, which jobspy.py patches
     "websocket-client>=1.0",
     "python-docx>=1.1",
     "pypdf>=6.13.3",  # CVE-2026-48156/48155/48735/49461/49460/54531/54530 + GHSA-jm82-fx9c-mx94
@@ -55,6 +54,10 @@ packages = ["src/applypilot"]
 
 [tool.hatch.build]
 artifacts = ["src/applypilot/config/*.yaml"]
+
+[tool.uv]
+# python-jobspy pins numpy==1.26.3, which has no wheels for Python 3.13.
+override-dependencies = ["numpy>=1.26"]
 
 [tool.ruff]
 target-version = "py311"
