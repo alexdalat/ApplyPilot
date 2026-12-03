@@ -294,7 +294,7 @@ MAX_SCORE_RETRIES = 5
 
 
 def _score_backoff_minutes(retry_count: int) -> int:
-    """Exponential backoff for scoring retries: 5, 20, 80, ~5h, ~21h."""
+    """Exponential backoff for scoring retries: 5, 20, 80 min, ~5h."""
     return min(5 * (4 ** retry_count), 24 * 60)
 
 
