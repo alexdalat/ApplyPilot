@@ -30,6 +30,7 @@ from applypilot.skill_match import (
     sibling,
     skills_current,
     term_pattern,
+    unmatched_skills,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -341,3 +342,25 @@ def test_master_judge_rejects_sources_on_any_verdict(skills, master):
     _judge_master(skills, master, client)
 
     assert "id 8: sources must be empty" in client.prompts[1]
+
+
+def test_short_term_does_not_match_a_hyphenated_compound():
+    assert _found("C", "briefed the C-suite") == []
+    assert _found("Go", "Go-to-market plan") == []
+
+
+def test_short_term_does_not_match_an_ampersand_compound():
+    assert _found("R", "Led R&D team") == []
+
+
+def test_short_term_still_matches_before_punctuation():
+    assert _found("C", "Built in C and Python; C/C++ drivers") == ["C", "C"]
+    assert _found("Go", "services in Go.") == ["Go"]
+
+
+def test_language_named_only_by_a_c_suite_mention_goes_to_the_judge():
+    assert unmatched_skills([Skill("C", "required", "technical")], "Presented to the C-suite") == [0]
+
+
+def test_punctuation_only_alias_matches_nothing():
+    assert term_pattern(("Kubernetes", "-")).search("Wrote docs. Shipped fixes.") is None
