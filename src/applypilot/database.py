@@ -521,11 +521,11 @@ def transition_state(conn: sqlite3.Connection, job_url: str, to_state: str,
                      reason: str | None = None,
                      metadata: dict | None = None,
                      force: bool = False) -> bool:
-    """Atomically transition a job to a new state and write an audit row.
+    """Transition a job to a new state and write an audit row.
 
     Validates the transition against VALID_TRANSITIONS unless force=True.
-    Uses BEGIN IMMEDIATE so concurrent writers don't race on the state
-    column. Returns True on success, False if the transition is illegal.
+    Does not commit: the caller commits, together with any related column
+    writes. Returns True on success, False if the transition is illegal.
 
     metadata, when provided, is serialized to JSON and stored.
     """
@@ -1896,22 +1896,15 @@ def update_tracking_status(job_url: str, new_status: str,
             "UPDATE jobs SET tracking_status = ?, tracking_updated_at = ? WHERE url = ?",
             (new_status, now, job_url),
         )
-        commit_with_retry(conn)
-        # Also emit a state-machine transition so the canonical `state`
-        # column matches. transition_state validates against
-        # VALID_TRANSITIONS — if the job isn't in a state that legally
-        # moves to the target (e.g. still "applying"), the call returns
-        # False and `tracking_status` is left as-is. We don't propagate
-        # the failure since email-driven updates are advisory.
+        # Forced: an email is evidence of what the employer did, and the
+        # graph lacks edges such as applied -> interview or ghosted -> rejected.
         target_state = _TRACKING_TO_STATE.get(new_status)
         if target_state:
-            try:
-                transition_state(
-                    conn, job_url, target_state,
-                    reason=f"tracking:{new_status}",
-                )
-            except (ValueError, sqlite3.OperationalError):
-                pass
+            transition_state(
+                conn, job_url, target_state,
+                reason=f"tracking:{new_status}", force=True,
+            )
+        commit_with_retry(conn)
         return True
     return False
 
