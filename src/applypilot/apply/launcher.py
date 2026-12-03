@@ -248,6 +248,8 @@ _TRUSTED_LOCAL_HOSTS = ("localhost", "127.0.0.1")
 _PAGE_ORIGIN_PATHS = frozenset({"/api/status", "/api/add-job"})
 _PAGE_ORIGIN_PREFIXES = ("/api/done/", "/api/action-log/")
 _EXTENSION_SCHEME = "chrome-extension://"
+# Jobs the apply stage can still act on; the popup Jobs tab lists only these.
+_POPUP_JOB_STATES = ("ready_to_apply", "apply_failed", "needs_human")
 _SOURCE_EXTENSION_MANIFEST = Path(__file__).parent / "extension" / "manifest.json"
 
 
@@ -756,18 +758,16 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             try:
                 from applypilot.database import get_connection
                 conn = get_connection()
-                rows = conn.execute("""
+                rows = conn.execute(f"""
                     SELECT url, title, company, site, fit_score,
                            apply_status, apply_category, apply_error,
                            tailored_resume_path, cover_letter_path
                     FROM jobs
-                    WHERE fit_score IS NOT NULL AND fit_score >= 6
-                      AND (apply_status IS NULL
-                           OR apply_status NOT IN ('applied', 'manual', 'in_progress'))
+                    WHERE state IN ({", ".join("?" * len(_POPUP_JOB_STATES))})
                       AND (eligibility IS NULL OR eligibility = 'eligible')
                     ORDER BY fit_score DESC, discovered_at DESC
                     LIMIT ?
-                """, (limit,)).fetchall()
+                """, (*_POPUP_JOB_STATES, limit)).fetchall()
                 self._json_ok({"jobs": [dict(r) for r in rows]})
             except Exception as e:
                 logger.debug("jobs_list error: %s", e)
@@ -851,6 +851,15 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                     transition_state(conn, url, "apply_failed",
                         reason="HTTP handler error", force=True)
                 elif action == "reset":
+                    row = conn.execute(
+                        "SELECT tailored_resume_path FROM jobs WHERE url=?", (url,)
+                    ).fetchone()
+                    if row is None or row["tailored_resume_path"] is None:
+                        self.send_response(409)
+                        self._send_cors()
+                        self.end_headers()
+                        self.wfile.write(b"no tailored resume")
+                        return
                     conn.execute("""UPDATE jobs SET apply_status=NULL, apply_category='pending',
                         apply_error=NULL, apply_attempts=0, agent_id=NULL WHERE url=?""", (url,))
                     transition_state(conn, url, "ready_to_apply",

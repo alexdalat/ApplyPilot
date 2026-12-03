@@ -234,3 +234,41 @@ def test_clear_ats_session_raises_on_path_traversal_slug(tmp_path, monkeypatch):
     with pytest.raises(ValueError):
         chrome.clear_ats_session("../chrome-sessions")
     assert sessions.exists()
+
+
+# --- extension-http-5: popup Jobs list and reset ---------------------------
+
+def test_jobs_list_shows_only_apply_stage_jobs(server, seed_job):
+    conn = server["conn"]
+    ready = _seed_ready(seed_job, conn, state="ready_to_apply")
+    failed = _seed_ready(seed_job, conn, state="apply_failed")
+    parked = _seed_ready(seed_job, conn, state="needs_human")
+    _seed_ready(seed_job, conn, state="enriched", fit_score=6, tailored_resume_path=None)
+    _seed_ready(seed_job, conn, state="archived", fit_score=9)
+    _seed_ready(seed_job, conn, state="applied", fit_score=9)
+
+    status, _, body = _request(server["port"], "GET", "/api/jobs?limit=50")
+    assert status == 200
+    assert {j["url"] for j in json.loads(body)["jobs"]} == {ready, failed, parked}
+
+
+def test_reset_refuses_job_without_tailored_resume(server, seed_job):
+    conn = server["conn"]
+    url = _seed_ready(seed_job, conn, state="enriched", fit_score=6, tailored_resume_path=None)
+    status, _, _ = _request(server["port"], "POST", "/api/jobs/mark",
+                            body=json.dumps({"url": url, "action": "reset"}))
+    assert status == 409
+    row = conn.execute("SELECT state, apply_category FROM jobs WHERE url = ?", (url,)).fetchone()
+    assert row["state"] == "enriched"
+    assert row["apply_category"] is None
+
+
+def test_reset_requeues_failed_job_with_tailored_resume(server, seed_job):
+    conn = server["conn"]
+    url = _seed_ready(seed_job, conn, state="apply_failed", apply_status="failed")
+    status, _, _ = _request(server["port"], "POST", "/api/jobs/mark",
+                            body=json.dumps({"url": url, "action": "reset"}))
+    assert status == 200
+    row = conn.execute("SELECT state, apply_status FROM jobs WHERE url = ?", (url,)).fetchone()
+    assert row["state"] == "ready_to_apply"
+    assert row["apply_status"] is None

@@ -726,6 +726,7 @@ async function handleJobAction(e) {
 
   try {
     let ok = false;
+    let refusal = null;
     for (const w of workers) {
       try {
         const r = await apiCall(w.workerId, '/api/jobs/mark', {
@@ -733,9 +734,11 @@ async function handleJobAction(e) {
           body: JSON.stringify({ url, action }),
         });
         if (r.ok) { ok = true; break; }
+        if (r.status === 409) { refusal = await r.text(); break; }
       } catch { /* skip */ }
     }
 
+    if (refusal) throw new Error(refusal);
     if (!ok) throw new Error('No active workers. Run: applypilot apply');
 
     // Visual feedback — hide card after brief delay for destructive actions
