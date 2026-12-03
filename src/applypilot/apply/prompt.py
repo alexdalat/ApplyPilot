@@ -13,6 +13,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_all_qa
+from applypilot.scoring.tailor import display_company
 
 logger = logging.getLogger(__name__)
 
@@ -710,7 +711,7 @@ IMPORTANT: You are running on a REAL computer with FULL filesystem access. You a
 == JOB ==
 URL: {job.get('application_url') or job['url']}
 Title: {job['title']}
-Company: {job.get('site', 'Unknown')}
+Company: {display_company(job) or 'unknown (infer from the job description; never name the job board)'}
 Fit Score: {job.get('fit_score', 'N/A')}/10
 
 == FILES ==
