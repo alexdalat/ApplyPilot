@@ -288,16 +288,20 @@ def gap_ranking(views: list[JobView], client=None, path: Path | None = None) -> 
     gaps = [(view, r) for view in views for r in view.match.results if r.status in GAP_CLASS]
     labels = canonical_labels([r.skill.name for _, r in gaps], _client_factory(client), path or canon_path())
 
+    # Canon labels from separate LLM batches can differ only in case; they are one gap.
+    display: dict[str, str] = {}
     per_job: dict[tuple[int, str], list] = defaultdict(list)
     for view, result in gaps:
-        per_job[(id(view), labels[result.skill.name.casefold()])].append(result)
+        label = labels[result.skill.name.casefold()]
+        display.setdefault(label.casefold(), label)
+        per_job[(id(view), label.casefold())].append(result)
 
     rows: dict[str, Gap] = {}
     kinds: dict[str, Counter] = defaultdict(Counter)
     variants: dict[str, Counter] = defaultdict(Counter)
     weights: dict[str, int] = defaultdict(int)
-    for (_, label), results in per_job.items():
-        gap = rows.setdefault(label.casefold(), Gap(name=label, kind=""))
+    for (_, key), results in per_job.items():
+        gap = rows.setdefault(key, Gap(name=display[key], kind=""))
         # One count per job: a job listing two variants of the same gap still lacks it once.
         if any(r.status == DROPPED for r in results):
             gap.dropped += 1

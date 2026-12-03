@@ -125,3 +125,14 @@ def test_ranking_keeps_at_most_top_gaps_per_kind(tmp_path, monkeypatch):
     ranked = gap_ranking(views, _identity(rust, go, mentoring), tmp_path / "canon.json")
 
     assert [(g.name, g.kind) for g in ranked] == [("Go", "technical"), ("Mentoring", "soft")]
+
+
+def test_one_job_counts_once_for_labels_differing_only_in_case(tmp_path):
+    ml = Skill("ML", "required", "technical")
+    ml_experience = Skill("Machine learning experience", "required", "technical")
+    path = tmp_path / "canon.json"
+    path.write_text(_labels({"ml": "Machine Learning", "machine learning experience": "Machine learning"}))
+
+    ranked = gap_ranking([_view([(ml, ABSENT), (ml_experience, ABSENT)])], NoClient(), path)
+
+    assert [(g.name.casefold(), g.absent, g.required) for g in ranked] == [("machine learning", 1, 1)]
