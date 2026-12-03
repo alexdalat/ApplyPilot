@@ -348,11 +348,12 @@ def mark_needs_human(url: str, reason: str, stuck_url: str,
     _db_retry_commit(conn)
 
 
-def reset_needs_human(url: str | None = None) -> int:
-    """Reset parked jobs (needs_human) back to NULL so they can be retried.
+def reset_needs_human(url: str | None = None, worker_id: int | None = None) -> int:
+    """Resume parked (needs_human) jobs.
 
     Args:
-        url: Reset a specific job URL. If None, resets all parked jobs.
+        url: Re-lock this job to ``worker_id``, which resumes it after the
+            pause. If None, unlock all parked jobs so any worker can retry them.
 
     Returns:
         Number of jobs reset.
@@ -361,15 +362,18 @@ def reset_needs_human(url: str | None = None) -> int:
     conn = get_connection()
 
     if url:
+        if worker_id is None:
+            raise ValueError("reset_needs_human(url) needs the worker_id resuming the job")
         cursor = _db_retry_execute(conn, """
-            UPDATE jobs SET apply_status = NULL,
+            UPDATE jobs SET apply_status = 'in_progress',
                            needs_human_reason = NULL,
                            needs_human_url = NULL,
                            needs_human_instructions = NULL,
-                           agent_id = NULL,
+                           agent_id = ?,
+                           last_attempted_at = ?,
                            apply_category = NULL
             WHERE url = ? AND apply_status = 'needs_human'
-        """, (url,))
+        """, (f"worker-{worker_id}", datetime.now(timezone.utc).isoformat(), url))
         if cursor.rowcount:
             transition_state(conn, url, "applying",
                 reason="needs_human resolved, re-acquired",
@@ -663,7 +667,7 @@ def _run_hitl(
         return None
 
     # 9. Reset DB row.
-    reset_needs_human(job["url"])
+    reset_needs_human(job["url"], worker_id=worker_id)
 
     # 9b. Pop the action log POSTed by the extension during the pause and
     # format it for the agent's resume prompt (spec §4.4). If no log was

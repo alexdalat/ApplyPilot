@@ -92,7 +92,7 @@ def test_reset_needs_human_transitions_to_applying(tmp_db, seed_job):
     url = row["url"]
 
     from applypilot.apply.launcher import reset_needs_human
-    count = reset_needs_human(url=url)
+    count = reset_needs_human(url=url, worker_id=0)
 
     assert count == 1, f"Expected 1 row reset, got {count}"
     assert current_state(conn, url) == "applying"
