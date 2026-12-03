@@ -76,6 +76,11 @@ _stdin_fallback_lock = threading.Lock()
 _action_log_cache: dict[str, dict] = {}
 _action_log_cache_lock = threading.Lock()
 
+# The banner's /api/done POST fires hitl_event at once; content.js posts the
+# action log after its next 500 ms poll plus a service-worker round trip.
+ACTION_LOG_WAIT_S = 3.0
+_ACTION_LOG_POLL_S = 0.1
+
 
 # ---------------------------------------------------------------------------
 # Constants
@@ -516,6 +521,17 @@ def _format_action_log(payload: dict) -> str | None:
     return f"USER ACTIONS DURING PAUSE:\n{body}"
 
 
+def _await_action_log(job_hash: str) -> dict | None:
+    """Pop the extension's action log for ``job_hash``, waiting up to ACTION_LOG_WAIT_S."""
+    deadline = time.monotonic() + ACTION_LOG_WAIT_S
+    while True:
+        with _action_log_cache_lock:
+            payload = _action_log_cache.pop(job_hash, None)
+        if payload is not None or time.monotonic() >= deadline:
+            return payload
+        time.sleep(_ACTION_LOG_POLL_S)
+
+
 # ---------------------------------------------------------------------------
 # Main HITL pause/resume cycle
 # ---------------------------------------------------------------------------
@@ -669,12 +685,11 @@ def _run_hitl(
     # 9. Reset DB row.
     reset_needs_human(job["url"], worker_id=worker_id)
 
-    # 9b. Pop the action log POSTed by the extension during the pause and
-    # format it for the agent's resume prompt (spec §4.4). If no log was
-    # posted (extension not ready, or user used the stdin fallback), this
-    # is a no-op and we resume without USER ACTIONS context.
-    with _action_log_cache_lock:
-        log_payload = _action_log_cache.pop(job_hash, None)
+    # 9b. Take the action log POSTed by the extension during the pause and
+    # format it for the agent's resume prompt (spec §4.4). If no log arrives
+    # (extension not ready, or user used the stdin fallback), we resume
+    # without USER ACTIONS context.
+    log_payload = _await_action_log(job_hash)
     action_log_section = _format_action_log(log_payload) if log_payload else None
 
     # 10. Re-launch agent with transient-error retry.

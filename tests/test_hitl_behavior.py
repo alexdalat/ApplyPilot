@@ -1,13 +1,18 @@
 """Behavior of the HITL pause: banner placement, Done signal, resume context."""
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import sys
 import threading
+import time
+import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
-from applypilot.apply import hitl, human_review
+from applypilot.apply import hitl, human_review, launcher
 
 AGENT_TAB_URL = "https://boards.greenhouse.io/acme/jobs/1/step3"
 APPLICATION_URL = "https://boards.greenhouse.io/acme/jobs/1"
@@ -85,3 +90,96 @@ def test_banner_opens_the_job_when_no_page_is_loaded(banner_calls):
         cdp.close()
 
     assert f"/json/new?{APPLICATION_URL}" in cdp.requests
+
+
+# Binds HITL_LISTEN_BASE_PORT + this id (7475): run this file under the ports lock.
+HITL_TEST_WORKER_ID = 95
+ACTION_LOG_DELAY_S = 1.0
+STATUS_POLL_S = 0.05
+
+
+def _post(port: int, path: str, payload: dict | None = None) -> None:
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{port}{path}",
+        data=json.dumps(payload or {}).encode(),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=2):
+        pass
+
+
+def _status(port: int) -> str:
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=2) as r:
+        return json.load(r)["status"]
+
+
+@pytest.fixture
+def paused_worker(tmp_db, seed_job, banner_calls, monkeypatch):
+    """A worker with a parked job, its always-on server, and a recorded agent relaunch."""
+    conn = tmp_db()
+    job = seed_job(conn, apply_status="in_progress",
+                   agent_id=f"worker-{HITL_TEST_WORKER_ID}")
+    cdp = _StubCDP([_page("agent", AGENT_TAB_URL)])
+
+    monkeypatch.setattr(human_review, "_start_done_watcher", lambda *a: None)
+    monkeypatch.setattr(hitl, "_send_desktop_notification", lambda *a: None)
+    stdin_r, stdin_w = os.pipe()
+    monkeypatch.setattr(sys, "stdin", os.fdopen(stdin_r))
+
+    relaunches: list[dict] = []
+
+    def _agent(job, port, worker_id, model, dry_run, skip_tab_reset, extra_context):
+        relaunches.append({"extra_context": extra_context})
+        return "applied", 1000, []
+
+    monkeypatch.setattr(launcher, "run_job", _agent)
+
+    with launcher._worker_state_lock:
+        launcher._worker_state[HITL_TEST_WORKER_ID] = {"status": "applying", "job": job}
+    server_port = launcher._start_worker_listener(HITL_TEST_WORKER_ID)
+
+    yield {"job": job, "cdp_port": cdp.port, "server_port": server_port,
+           "relaunches": relaunches, "conn": conn}
+
+    launcher._stop_worker_listener(HITL_TEST_WORKER_ID)
+    cdp.close()
+    # Unblock the stdin-fallback reader so it releases its lock.
+    os.write(stdin_w, b"ignored\n")
+    os.close(stdin_w)
+
+
+def _run_hitl(paused, **kwargs):
+    return hitl._run_hitl(
+        HITL_TEST_WORKER_ID, paused["cdp_port"], paused["job"], "captcha",
+        "Solve the CAPTCHA.", AGENT_TAB_URL, 5000, **kwargs)
+
+
+def _user_clicks_done(paused, action_log: dict | None) -> threading.Thread:
+    """Click Done in the banner, then let content.js post its log a moment later."""
+    port = paused["server_port"]
+    job_hash = hashlib.sha256(paused["job"]["url"].encode()).hexdigest()[:12]
+
+    def _user():
+        while _status(port) != "waiting_human":
+            time.sleep(STATUS_POLL_S)
+        _post(port, f"/api/done/{job_hash}")
+        if action_log is not None:
+            time.sleep(ACTION_LOG_DELAY_S)
+            _post(port, f"/api/action-log/{job_hash}", action_log)
+
+    thread = threading.Thread(target=_user, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_resumed_agent_gets_action_log_posted_after_done(paused_worker):
+    action_log = {"events": [{"type": "click", "t": 1, "text": "Submit-XYZ"}],
+                  "snapshots": {}}
+    _user_clicks_done(paused_worker, action_log)
+
+    assert _run_hitl(paused_worker) == ("applied", 1000, [])
+
+    extra = paused_worker["relaunches"][0]["extra_context"]
+    assert "USER ACTIONS DURING PAUSE" in extra
+    assert "Submit-XYZ" in extra

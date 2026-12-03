@@ -113,9 +113,9 @@ function _installEventCapture() {
 }
 
 // Read form-field final values for the snapshot Done payload (spec §4.1
-// step 5). Skips passwords. Capped at 64 chars per value to keep the
+// step 5). Skips passwords. Capped at 200 chars per value to keep the
 // snapshot small.
-window.__ap_form_snapshot = function () {
+function _formSnapshot() {
   const fields = {};
   for (const el of document.querySelectorAll('input, select, textarea')) {
     if (!el.name && !el.id) continue;
@@ -126,26 +126,23 @@ window.__ap_form_snapshot = function () {
     if (val) fields[key] = val;
   }
   return fields;
-};
+}
 
 // --- Pause-cycle Done detection (spec §4.1) -----------------------------
 //
-// The CDP-injected banner sets `window.__ap_hitl_done = HASH` and POSTs
-// /api/done/{HASH} when the user clicks Done. We detect the same flag
-// transitioning from null→hash and post our action-log + form snapshots
-// to /api/action-log/{HASH} so the launcher can thread it into the
-// agent's resume prompt as a USER ACTIONS DURING PAUSE section.
-//
-// We POST BEFORE the Node-based watcher's /api/done call lands by piggy-
-// backing on the same flag — the order is best-effort, but the launcher
-// caches the action log payload by hash and reads it lazily after
-// hitl_event fires, so race-ordering doesn't matter as long as both posts
-// arrive before _run_hitl reaches its run_job call.
+// The CDP-injected banner sets `data-ap-hitl-done = HASH` on <html> and
+// POSTs /api/done/{HASH} when the user clicks Done. The banner runs in the
+// page's main world; this script runs in an isolated world that cannot see
+// its window globals, so the shared DOM attribute carries the signal. We
+// detect it transitioning from unset→hash and post our action-log + form
+// snapshots to /api/action-log/{HASH} so the launcher can thread it into
+// the agent's resume prompt as a USER ACTIONS DURING PAUSE section.
+// _run_hitl waits briefly for this POST after the Done signal fires.
 
 let _lastHitlHash = null;
 
 async function _maybePostActionLog() {
-  const h = window.__ap_hitl_done;
+  const h = document.documentElement.dataset.apHitlDone;
   if (!h || h === _lastHitlHash) return;
   _lastHitlHash = h;
 
@@ -162,7 +159,7 @@ async function _maybePostActionLog() {
   // Form snapshot for THIS tab keyed by current URL.
   const snapshots = {};
   try {
-    snapshots[location.href] = window.__ap_form_snapshot();
+    snapshots[location.href] = _formSnapshot();
   } catch (_e) { /* fail silently */ }
 
   if (!_workerPort) await findWorker();

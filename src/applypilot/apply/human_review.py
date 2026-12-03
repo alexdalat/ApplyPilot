@@ -125,6 +125,9 @@ def _build_banner_js(hash_: str, title: str, company: str,
 
   function _signalDone(customInstructions) {{
     window.__ap_hitl_done = HASH;
+    // content.js runs in an isolated world and cannot see window globals;
+    // the DOM is shared, so it reads this attribute instead.
+    document.documentElement.dataset.apHitlDone = HASH;
     var body = customInstructions ? JSON.stringify({{instructions: customInstructions}}) : null;
     fetch('http://localhost:' + PORT + '/api/done/' + HASH, {{
       method: 'POST',
