@@ -18,13 +18,16 @@ from applypilot.skill_match import (
     MATCHED,
     SKILLS_SCHEMA_VERSION,
     SKILLS_SUFFIX,
+    TAILORED_JUDGE,
     Skill,
     Verdict,
     jd_body,
     judge_skills,
     load_or_extract_skills,
     load_or_judge,
+    load_or_judge_cached,
     match_job,
+    match_key,
     parse_skills,
     segments,
     sibling,
@@ -364,3 +367,22 @@ def test_language_named_only_by_a_c_suite_mention_goes_to_the_judge():
 
 def test_punctuation_only_alias_matches_nothing():
     assert term_pattern(("Kubernetes", "-")).search("Wrote docs. Shipped fixes.") is None
+
+
+def _absent(skill_id: int) -> dict:
+    return {"id": skill_id, "status": "absent", "evidence": [], "sources": [], "note": "Not in the resume"}
+
+
+def test_judge_cache_written_under_older_literal_rules_is_rejudged(tmp_path, master):
+    # Before short terms stopped matching inside "C-suite", C was a literal hit and the judge never saw it.
+    skills = [Skill("C", "required", "technical"), Skill("Rust", "required", "technical")]
+    resume = "Presented to the C-suite\n"
+    cache = tmp_path / f"job{MATCH_SUFFIX}"
+    cache.write_text(json.dumps({
+        "key": match_key(skills, resume, master, TAILORED_JUDGE), "verdicts": [_absent(1)],
+    }), encoding="utf-8")
+    client = FakeClient(json.dumps({"verdicts": [_absent(0), _absent(1)]}))
+
+    verdicts = load_or_judge_cached(cache, skills, resume, master, lambda: client, TAILORED_JUDGE, "job")
+
+    assert {i: v.status for i, v in verdicts.items()} == {0: ABSENT, 1: ABSENT}

@@ -473,11 +473,14 @@ def match_key(skills: list[Skill], resume_text: str, master: Master, mode: Judge
 
 
 def match_cache_current(cache: Path, skills: list[Skill], resume_text: str, master: Master, mode: JudgeMode) -> bool:
-    """Whether a match sidecar was judged from these exact skills, resume, master and judge prompt."""
+    """Whether a match sidecar was judged from these exact skills, resume, master, judge prompt and literal misses."""
     if not cache.exists():
         return False
-    key = match_key(skills, resume_text, master, mode)
-    return json.loads(cache.read_text(encoding="utf-8")).get("key") == key
+    data = json.loads(cache.read_text(encoding="utf-8"))
+    if data.get("key") != match_key(skills, resume_text, master, mode):
+        return False
+    # The key does not cover term_pattern's rules, so a rule change can alter which skills the judge must answer.
+    return sorted(v["id"] for v in data["verdicts"]) == unmatched_skills(skills, resume_text)
 
 
 def match_current(tailored_txt: Path, skills: list[Skill], master: Master) -> bool:
