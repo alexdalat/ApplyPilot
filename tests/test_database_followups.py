@@ -5,8 +5,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from applypilot.database import get_jobs_by_stage, write_with_retry
+from applypilot.database import (
+    count_jobs_by_stage,
+    get_jobs_by_stage,
+    write_with_retry,
+)
 
+MIN_SCORE = 8
 MAX_AGE_DAYS = 14
 
 
@@ -66,3 +71,50 @@ def test_failed_write_leaves_no_pending_transaction(tmp_db, exc):
     conn.execute("UPDATE jobs SET title = title")
     conn.commit()
     assert _rows_written(conn, url) == 0
+
+
+def _seed_stage_boundaries(conn, seed_job):
+    """Rows on both sides of every pending_score/tailor/cover clause."""
+    old = _iso(MAX_AGE_DAYS + 16)
+    future = _iso(-1)
+    unscored = dict(fit_score=None, tailored_resume_path=None, cover_letter_path=None)
+    # pending_score
+    seed_job(conn, **unscored)
+    seed_job(conn, **unscored, score_error="llm", score_attempts=2)
+    seed_job(conn, **unscored, score_error="llm", score_attempts=5)
+    seed_job(conn, **unscored, score_error="llm", score_attempts=1, score_next_retry_at=future)
+    seed_job(conn, **unscored, full_description=None)
+    seed_job(conn, **unscored, discovered_at=old)
+    # pending_tailor
+    untailored = dict(fit_score=9, tailored_resume_path=None, cover_letter_path=None)
+    seed_job(conn, **untailored)
+    seed_job(conn, **{**untailored, "fit_score": MIN_SCORE - 1})
+    seed_job(conn, **untailored, tailor_attempts=5)
+    seed_job(conn, **untailored, eligibility="non_us_only")
+    seed_job(conn, **untailored, eligibility="eligible", site="greenhouse")
+    seed_job(conn, **untailored, discovered_at=old)
+    # pending_cover
+    tailored = dict(fit_score=9, tailored_resume_path="/tmp/r.txt", cover_letter_path=None,
+                    state="tailored")
+    seed_job(conn, **tailored)
+    seed_job(conn, **{**tailored, "cover_letter_path": "", "state": "cover_failed"})
+    seed_job(conn, **{**tailored, "state": "applied"})
+    seed_job(conn, **tailored, cover_attempts=5)
+    seed_job(conn, **{**tailored, "cover_letter_path": "/tmp/cl.txt"})
+    seed_job(conn, **{**tailored, "fit_score": MIN_SCORE - 1})
+    seed_job(conn, **tailored, discovered_at=old)
+
+
+@pytest.mark.parametrize("stage", ["pending_score", "pending_tailor", "pending_cover"])
+@pytest.mark.parametrize("max_age_days, expected", [(MAX_AGE_DAYS, 2), (0, 3)])
+def test_count_matches_the_jobs_the_runner_selects(tmp_db, seed_job, stage, max_age_days, expected):
+    conn = tmp_db()
+    _seed_stage_boundaries(conn, seed_job)
+
+    count = count_jobs_by_stage(conn, stage=stage, min_score=MIN_SCORE,
+                                max_age_days=max_age_days)
+    selected = get_jobs_by_stage(conn, stage=stage, min_score=MIN_SCORE,
+                                 max_age_days=max_age_days, limit=0)
+
+    assert count == expected
+    assert count == len(selected)

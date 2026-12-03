@@ -439,9 +439,9 @@ def _count_pending(stage: str, min_score: int | None = None,
     if stage == "pdf":
         return _pending_documents(doc_format)
     if stage in _PENDING_STAGE:
-        from applypilot.database import get_jobs_by_stage
-        return len(get_jobs_by_stage(stage=_PENDING_STAGE[stage], min_score=min_score,
-                                     max_age_days=max_age_days, limit=0))
+        from applypilot.database import count_jobs_by_stage
+        return count_jobs_by_stage(stage=_PENDING_STAGE[stage], min_score=min_score,
+                                   max_age_days=max_age_days)
     return 0
 
 

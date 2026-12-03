@@ -1556,10 +1556,47 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
     Returns:
         List of job dicts.
     """
-    from applypilot.config import DEFAULTS
-
     if conn is None:
         conn = get_connection()
+
+    where, params = _stage_where(stage, min_score, max_age_days)
+
+    query = f"""
+        SELECT * FROM (
+            SELECT *, ROW_NUMBER() OVER (
+                PARTITION BY COALESCE(site, 'unknown')
+                ORDER BY discovered_at DESC
+            ) AS _site_rank
+            FROM jobs WHERE {where}
+        )
+        ORDER BY fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
+    """
+    if limit > 0:
+        query += " LIMIT ?"
+        params.append(limit)
+
+    rows = conn.execute(query, params).fetchall()
+    if rows and not isinstance(rows[0], dict):
+        columns = rows[0].keys()
+        rows = [dict(zip(columns, r)) for r in rows]
+    return rows
+
+
+def count_jobs_by_stage(conn: sqlite3.Connection | None = None,
+                        stage: str = "discovered",
+                        min_score: int | None = None,
+                        max_age_days: int | None = None) -> int:
+    """Number of jobs get_jobs_by_stage returns with limit=0, without loading them."""
+    if conn is None:
+        conn = get_connection()
+    where, params = _stage_where(stage, min_score, max_age_days)
+    return conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {where}", params).fetchone()[0]
+
+
+def _stage_where(stage: str, min_score: int | None,
+                 max_age_days: int | None) -> tuple[str, list]:
+    """WHERE clause and params selecting a stage's jobs; None arguments use config.DEFAULTS."""
+    from applypilot.config import DEFAULTS
 
     if min_score is None:
         min_score = DEFAULTS["min_score"]
@@ -1627,25 +1664,7 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
         where += " AND datetime(discovered_at) > datetime('now', ?)"
         params.append(f"-{max_age_days} days")
 
-    query = f"""
-        SELECT * FROM (
-            SELECT *, ROW_NUMBER() OVER (
-                PARTITION BY COALESCE(site, 'unknown')
-                ORDER BY discovered_at DESC
-            ) AS _site_rank
-            FROM jobs WHERE {where}
-        )
-        ORDER BY fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
-    """
-    if limit > 0:
-        query += " LIMIT ?"
-        params.append(limit)
-
-    rows = conn.execute(query, params).fetchall()
-    if rows and not isinstance(rows[0], dict):
-        columns = rows[0].keys()
-        rows = [dict(zip(columns, r)) for r in rows]
-    return rows
+    return where, params
 
 
 def get_needs_human_jobs(conn: sqlite3.Connection | None = None) -> list[dict]:
