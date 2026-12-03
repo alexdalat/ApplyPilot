@@ -232,31 +232,27 @@ def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str =
     cl_path = COVER_LETTER_DIR / f"{prefix}_CL.txt"
     cl_path.write_text(letter, encoding="utf-8")
 
-    doc_path = None
-    try:
-        from applypilot.scoring.pdf import convert_letter_to_pdf, convert_to_pdf
-        personal = profile.get("personal", {})
-        full_name = personal.get("full_name") or personal.get("preferred_name") or ""
-        job_title = (job.get("title") or "").strip()[:150]
-        site = (job.get("site") or "").strip()[:80]
-        cl_metadata = {
-            "title": f"Cover Letter — {full_name} for {job_title}" if full_name else f"Cover Letter — {job_title}",
-            "subject": job_title,
-            "author": full_name,
-            "category": "Cover Letter",
-            "keywords": _extract_keywords(job, profile),
-            "comments": (
-                f"Cover letter for: {job_title}\n"
-                f"Source: {site}\n"
-                f"Date: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
-            ),
-        }
-        if doc_format == "pdf":
-            doc_path = str(convert_letter_to_pdf(cl_path, metadata=cl_metadata))
-        else:
-            doc_path = str(convert_to_pdf(cl_path, doc_format=doc_format, metadata=cl_metadata))
-    except Exception:
-        log.debug("Document generation failed for %s", cl_path, exc_info=True)
+    from applypilot.scoring.pdf import convert_letter_to_pdf, convert_to_pdf
+    personal = profile.get("personal", {})
+    full_name = personal.get("full_name") or personal.get("preferred_name") or ""
+    job_title = (job.get("title") or "").strip()[:150]
+    site = (job.get("site") or "").strip()[:80]
+    cl_metadata = {
+        "title": f"Cover Letter — {full_name} for {job_title}" if full_name else f"Cover Letter — {job_title}",
+        "subject": job_title,
+        "author": full_name,
+        "category": "Cover Letter",
+        "keywords": _extract_keywords(job, profile),
+        "comments": (
+            f"Cover letter for: {job_title}\n"
+            f"Source: {site}\n"
+            f"Date: {datetime.now(timezone.utc).strftime('%Y-%m-%d')}"
+        ),
+    }
+    if doc_format == "pdf":
+        doc_path = str(convert_letter_to_pdf(cl_path, metadata=cl_metadata))
+    else:
+        doc_path = str(convert_to_pdf(cl_path, doc_format=doc_format, metadata=cl_metadata))
 
     return {
         "url": job["url"],
@@ -449,9 +445,7 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
 
     def _flush_cover_results(conn, results, now):
         for r in results:
-            # Prefer the generated DOCX/PDF path; fall back to text path
-            # if conversion failed (apply layer will flag as invalid).
-            stored_path = r.get("pdf_path") or r.get("path")
+            stored_path = r["pdf_path"]
             _mark_cover_result(
                 conn, r["url"], stored_path,
                 error=r.get("error"), now=now,
