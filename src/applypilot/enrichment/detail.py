@@ -934,7 +934,7 @@ _PENDING_DETAIL_WHERE = (
     "(" + " AND ".join(f"site != '{s}'" for s in SKIP_DETAIL_SITES) + ") AND ("
     "  detail_scraped_at IS NULL "
     "  OR (detail_error_category = 'retriable' "
-    "      AND (enrich_next_retry_at IS NULL OR enrich_next_retry_at <= datetime('now')))"
+    "      AND (enrich_next_retry_at IS NULL OR datetime(enrich_next_retry_at) <= datetime('now')))"
     ")"
 )
 

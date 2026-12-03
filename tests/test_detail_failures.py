@@ -122,3 +122,20 @@ def test_page_with_apply_link_but_no_description_is_not_enriched(tmp_db, seed_jo
 
     assert row["state"] != "enriched"
     assert row["detail_error"] == "no data extracted"
+
+
+def test_retriable_job_is_due_once_its_retry_time_has_passed_on_the_same_day(tmp_db, seed_job):
+    from datetime import datetime, timedelta, timezone
+
+    conn = tmp_db()
+    seed_job(conn, url_suffix="1", full_description=None)
+    # Same ISO format _classify_detail_error writes, one minute in the past.
+    retry_due_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+    conn.execute(
+        "UPDATE jobs SET detail_scraped_at = ?, detail_error_category = 'retriable', "
+        "enrich_next_retry_at = ? WHERE url = ?",
+        (retry_due_at.isoformat(), retry_due_at.isoformat(), JOB_URL),
+    )
+    conn.commit()
+
+    assert detail.count_pending_detail(conn) == 1
