@@ -325,7 +325,7 @@ def run_tracking(
     Flow:
       1. Search Gmail for metadata only (no body reads)
       2. Deduplicate against tracking_emails table
-      3. Triage with pure Python (auto-classify confirmations/rejections/noise)
+      3. Triage with pure Python (auto-classify rejections/noise)
       4. Read bodies only for LLM-needed emails
       5. LLM classify ambiguous/interview/offer emails
       6. Match all classified emails to jobs and store
@@ -388,14 +388,12 @@ def run_tracking(
     classified_count = 0
     error_count = 0
 
-    # 4. Process auto-classified emails (no body needed)
+    # 4. Process auto-rejections (no body needed)
     for email, triage in triage_results:
-        if triage.classification in ("confirmation", "rejection"):
+        if triage.classification == "rejection":
             result = triage.to_classifier_dict()
             classified_count += 1
             _process_classified_email(email, result, applied_jobs, dry_run, conn, counters)
-        elif triage.classification == "noise":
-            pass  # Skip entirely
 
     # 5. Read bodies only for LLM-needed emails
     llm_emails = [email for email, triage in triage_results if triage.classification == "llm_needed"]

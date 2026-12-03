@@ -1,13 +1,17 @@
 """Pure-Python email triage to minimize LLM usage.
 
-Pattern-matches on sender domain, subject, and snippet to auto-classify
-~70-80% of emails without an LLM call. Priority order (first match wins):
+Pattern-matches on sender domain and subject. The Gmail MCP search returns
+only ID/Subject/From/Date, so triage never sees a snippet or body. Priority
+order (first match wins):
 
 1. LLM-required: interview, offer, assessment keywords → always LLM
 2. Noise: job alerts, newsletters, known non-application senders → skip
-3. Auto-confirm: ATS sender + "thank you for applying" patterns → confirmation
-4. Auto-reject: "unfortunately" / "not moving forward" patterns → rejection
-5. Ambiguous: → send to LLM
+3. Auto-reject: "unfortunately" / "not moving forward" patterns → rejection
+4. Everything else → LLM, after the body is read
+
+Confirmations are never auto-classified: ATS rejections often reuse the
+"Thank you for applying" subject of the original thread, so only the body
+can tell them apart.
 """
 
 import re
@@ -31,17 +35,6 @@ LLM_REQUIRED_SUBJECT_PATTERNS = [
         r"\bonboarding\b",
         r"\bcompensation\b",
         r"\bsalary\b",
-    ]
-]
-
-LLM_REQUIRED_SNIPPET_PATTERNS = [
-    re.compile(p, re.IGNORECASE) for p in [
-        r"\bschedule\s+(?:a|an|your)\s+interview\b",
-        r"\binvit(?:e|ed|ing)\s+you\s+to\b",
-        r"\bnext\s+steps?\b",
-        r"\boffer\s+letter\b",
-        r"\bcoding\s+(?:challenge|assessment|test)\b",
-        r"\btake[\s-]home\b",
     ]
 ]
 
@@ -78,7 +71,6 @@ NOISE_SUBJECT_PATTERNS = [
     ]
 ]
 
-# --- Priority 3: Auto-confirm patterns ---
 # Known ATS notification sender domains
 ATS_SENDER_DOMAINS = {
     "greenhouse.io", "lever.co", "icims.com", "myworkdayjobs.com",
@@ -89,19 +81,7 @@ ATS_SENDER_DOMAINS = {
 
 ATS_SENDER_PREFIXES = {"noreply", "no-reply", "notifications", "careers", "jobs", "talent", "recruiting"}
 
-CONFIRM_PATTERNS = [
-    re.compile(p, re.IGNORECASE) for p in [
-        r"thank\s+you\s+for\s+(?:your\s+)?appl(?:ying|ication)",
-        r"application\s+(?:received|submitted|confirmed)",
-        r"we\s+(?:have\s+)?received\s+your\s+application",
-        r"successfully\s+(?:submitted|applied)",
-        r"your\s+application\s+(?:has\s+been\s+)?(?:received|submitted)",
-        r"thanks?\s+for\s+(?:your\s+)?interest",
-        r"we(?:'ve|'ll|\s+will)\s+review\s+your\s+(?:application|resume|profile)",
-    ]
-]
-
-# --- Priority 4: Auto-reject patterns ---
+# --- Priority 3: Auto-reject patterns ---
 REJECT_PATTERNS = [
     re.compile(p, re.IGNORECASE) for p in [
         r"\bunfortunately\b",
@@ -122,7 +102,7 @@ REJECT_PATTERNS = [
 @dataclass
 class TriageResult:
     """Result of pure-Python email triage."""
-    classification: str        # confirmation, rejection, noise, or "llm_needed"
+    classification: str        # rejection, noise, or "llm_needed"
     confidence: float
     summary: str = ""
     reason: str = ""           # Why this classification was chosen
@@ -146,14 +126,13 @@ class TriageResult:
 class TriageStats:
     """Aggregate triage statistics for logging."""
     total: int = 0
-    auto_confirmed: int = 0
     auto_rejected: int = 0
     noise: int = 0
     llm_needed: int = 0
 
     @property
     def auto_classified(self) -> int:
-        return self.auto_confirmed + self.auto_rejected
+        return self.auto_rejected
 
     @property
     def savings_pct(self) -> float:
@@ -195,19 +174,14 @@ def triage_email(email: dict) -> TriageResult:
     """Triage a single email using pure pattern matching.
 
     Args:
-        email: Normalized email dict with subject, sender, snippet, etc.
-               Does NOT need body — works on metadata only.
+        email: Normalized email dict with subject and sender.
 
     Returns:
         TriageResult with classification or "llm_needed" if ambiguous.
     """
     subject = email.get("subject", "")
     sender = email.get("sender", "")
-    snippet = email.get("snippet", "")
     sender_domain = _sender_domain(sender)
-
-    # Combine subject + snippet for pattern matching
-    text = f"{subject} {snippet}"
 
     # --- Priority 1: LLM-required (interviews, offers, assessments) ---
     if _matches_any(subject, LLM_REQUIRED_SUBJECT_PATTERNS):
@@ -215,12 +189,6 @@ def triage_email(email: dict) -> TriageResult:
             classification="llm_needed",
             confidence=0.0,
             reason="subject matches LLM-required pattern",
-        )
-    if _matches_any(snippet, LLM_REQUIRED_SNIPPET_PATTERNS):
-        return TriageResult(
-            classification="llm_needed",
-            confidence=0.0,
-            reason="snippet matches LLM-required pattern",
         )
 
     # --- Priority 2: Noise ---
@@ -237,18 +205,8 @@ def triage_email(email: dict) -> TriageResult:
             reason="noise subject pattern",
         )
 
-    # --- Priority 3: Auto-confirm (ATS + confirmation language) ---
-    if _matches_any(text, CONFIRM_PATTERNS):
-        conf = 0.95 if _is_ats_sender(sender) else 0.85
-        return TriageResult(
-            classification="confirmation",
-            confidence=conf,
-            summary=f"Application confirmation from {sender_domain}",
-            reason="confirmation pattern match" + (" + ATS sender" if conf == 0.95 else ""),
-        )
-
-    # --- Priority 4: Auto-reject ---
-    if _matches_any(text, REJECT_PATTERNS):
+    # --- Priority 3: Auto-reject ---
+    if _matches_any(subject, REJECT_PATTERNS):
         conf = 0.92 if _is_ats_sender(sender) else 0.82
         return TriageResult(
             classification="rejection",
@@ -257,7 +215,7 @@ def triage_email(email: dict) -> TriageResult:
             reason="rejection pattern match" + (" + ATS sender" if conf == 0.92 else ""),
         )
 
-    # --- Priority 5: Ambiguous → LLM ---
+    # --- Priority 4: Ambiguous or confirmation → body read + LLM ---
     return TriageResult(
         classification="llm_needed",
         confidence=0.0,
@@ -280,8 +238,6 @@ def triage_batch(emails: list[dict]) -> tuple[list[tuple[dict, TriageResult]], T
 
         if result.classification == "noise":
             stats.noise += 1
-        elif result.classification == "confirmation":
-            stats.auto_confirmed += 1
         elif result.classification == "rejection":
             stats.auto_rejected += 1
         elif result.classification == "llm_needed":
