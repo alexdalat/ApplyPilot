@@ -242,6 +242,29 @@ class _ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
 
+_TRUSTED_LOCAL_HOSTS = ("localhost", "127.0.0.1")
+# Job pages may call only what the injected HITL banner and content.js need:
+# in MV3 a content-script fetch carries the page's Origin, not the extension's.
+_PAGE_ORIGIN_PATHS = frozenset({"/api/status", "/api/add-job"})
+_PAGE_ORIGIN_PREFIXES = ("/api/done/", "/api/action-log/")
+_EXTENSION_SCHEME = "chrome-extension://"
+_SOURCE_EXTENSION_MANIFEST = Path(__file__).parent / "extension" / "manifest.json"
+
+
+def _trusted_extension_origins() -> frozenset[str]:
+    """Our extension's origins: the per-install key and the source manifest key.
+
+    The source key covers an unpacked load of the extension directory and
+    workers where the per-install key patch failed.
+    """
+    from applypilot.apply.chrome import _applypilot_ext_id, _compute_extension_id
+    source_key = json.loads(_SOURCE_EXTENSION_MANIFEST.read_text(encoding="utf-8"))["key"]
+    return frozenset(
+        f"{_EXTENSION_SCHEME}{ext_id}"
+        for ext_id in (_applypilot_ext_id(), _compute_extension_id(source_key))
+    )
+
+
 def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
     """Start the always-on HTTP server for a worker.
 
@@ -296,14 +319,50 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
     _handback_events[worker_id] = handback_event
 
     class _Handler(BaseHTTPRequestHandler):
+        def _guard(self) -> bool:
+            """Refuse foreign Host headers and origins outside the extension and page allowlist."""
+            self._cors_origin = None
+            port = self.server.server_address[1]
+            if self.headers.get("Host") not in {f"{h}:{port}" for h in _TRUSTED_LOCAL_HOSTS}:
+                self._forbid()
+                return False
+            origin = self.headers.get("Origin")
+            if origin is None:
+                return True
+            path = self.path.split("?", 1)[0]
+            page_callable = (path in _PAGE_ORIGIN_PATHS
+                             or path.startswith(_PAGE_ORIGIN_PREFIXES))
+            from_extension = (origin.startswith(_EXTENSION_SCHEME)
+                              and origin in _trusted_extension_origins())
+            if page_callable or from_extension:
+                self._cors_origin = origin
+                return True
+            self._forbid()
+            return False
+
+        def _forbid(self) -> None:
+            self.close_connection = True
+            self.send_response(403)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def _send_cors(self) -> None:
+            if self._cors_origin:
+                self.send_header("Access-Control-Allow-Origin", self._cors_origin)
+                self.send_header("Vary", "Origin")
+
         def do_OPTIONS(self):
+            if not self._guard():
+                return
             self.send_response(200)
-            self.send_header("Access-Control-Allow-Origin", "*")
+            self._send_cors()
             self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
             self.end_headers()
 
         def do_GET(self):
+            if not self._guard():
+                return
             if self.path in ("/", ""):
                 self._handle_homepage()
             elif self.path == "/api/status":
@@ -326,7 +385,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 self._handle_accounts_list()
             else:
                 self.send_response(404)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
 
         def do_POST(self):
@@ -336,6 +395,8 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             # bytes as the next request, causing a deadlock where the server
             # waits for a valid request line and the client waits for a response.
             self.close_connection = True
+            if not self._guard():
+                return
             if self.path == "/api/takeover":
                 self._handle_takeover()
             elif self.path == "/api/run-task":
@@ -366,7 +427,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 self._handle_session_mutate()
             else:
                 self.send_response(404)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
 
         def _read_body(self) -> dict:
@@ -382,7 +443,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             body = json.dumps(data).encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Access-Control-Allow-Origin", "*")
+            self._send_cors()
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -390,7 +451,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
         def _text_ok(self, text: bytes = b"ok") -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/plain")
-            self.send_header("Access-Control-Allow-Origin", "*")
+            self._send_cors()
             self.send_header("Content-Length", str(len(text)))
             self.end_headers()
             self.wfile.write(text)
@@ -576,7 +637,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             if not instructions:
                 self.send_response(400)
                 self.send_header("Content-Type", "text/plain")
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"instructions required")
                 return
@@ -594,7 +655,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
-            self.send_header("Access-Control-Allow-Origin", "*")
+            self._send_cors()
             self.end_headers()
             proc = state.get("mini_proc")
             if not proc:
@@ -679,7 +740,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             hash_ = self.path.rsplit("/", 1)[-1].split("?", 1)[0].strip()
             if not hash_:
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 return
             payload = self._read_body()
@@ -711,7 +772,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("jobs_list error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -723,7 +784,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             title = (body.get("title") or "").strip()
             if not url or not url.startswith("http"):
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"url required")
                 return
@@ -749,7 +810,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("add_job error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -763,7 +824,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             valid  = ("applied", "skip", "error", "reset")
             if not url or action not in valid:
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"url and action required")
                 return
@@ -800,7 +861,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.error("HTTP _handle_jobs_mark failed for %s: %s", url, e, exc_info=True)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -824,7 +885,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("accounts_list error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -866,13 +927,13 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                     self._json_ok({"status": "updated", "id": row_id})
                     return
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"action must be 'update' or 'delete'")
             except Exception as e:
                 logger.debug("account_mutate error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -887,7 +948,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             action = (body.get("action") or "").strip()
             if action != "clear":
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"action must be 'clear'")
                 return
@@ -899,7 +960,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("session_mutate error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -918,7 +979,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             entry = self._PREFS_FILES.get(key)
             if not entry:
                 self.send_response(404)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 return
             path, fmt = entry
@@ -934,7 +995,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("prefs_get error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -944,7 +1005,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             entry = self._PREFS_FILES.get(key)
             if not entry:
                 self.send_response(404)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 return
             path, fmt = entry
@@ -952,7 +1013,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             text = body.get("text")
             if not isinstance(text, str):
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"text required")
                 return
@@ -966,7 +1027,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                     yaml.safe_load(text)
             except Exception as e:
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(f"parse error: {e}".encode())
                 return
@@ -992,7 +1053,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.warning("prefs_save error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -1045,7 +1106,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("qa_list error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -1056,7 +1117,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             answer   = (body.get("answer")   or "").strip()
             if not question or not answer:
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"question and answer required")
                 return
@@ -1071,7 +1132,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("qa_create error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -1128,13 +1189,13 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                     self._json_ok({"status": "updated", "id": row_id})
                     return
                 self.send_response(400)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"action must be 'update' or 'delete'")
             except Exception as e:
                 logger.debug("qa_mutate error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
@@ -1153,7 +1214,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             except Exception as e:
                 logger.debug("integrations error: %s", e)
                 self.send_response(500)
-                self.send_header("Access-Control-Allow-Origin", "*")
+                self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
