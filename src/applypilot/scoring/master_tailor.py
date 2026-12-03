@@ -44,7 +44,15 @@ _NUMBER_RE = re.compile(r"\d+(?:\.\d+)?")
 _THOUSANDS_RE = re.compile(r"(?<=\d),(?=\d{3})")
 _TERM_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9+#]*")
 _PLAIN_CAPITALIZED_RE = re.compile(r"^[A-Z][a-z]+$")
-_SENTENCE_END = ".!?:;"
+# A colon or semicolon does not start a sentence: "Infra: Terraform modules" must still back "Terraform".
+_SENTENCE_END = ".!?"
+_PAST_TENSE_SUFFIX = "ed"
+# Irregular past-tense verbs that open bullets; regular ones are caught by _PAST_TENSE_SUFFIX.
+_ACTION_VERBS = frozenset({
+    "began", "brought", "built", "chose", "cut", "drove", "found", "gave", "grew", "held", "kept", "led", "made",
+    "met", "oversaw", "ran", "rebuilt", "rewrote", "set", "sold", "spent", "sped", "spun", "taught", "took",
+    "troubleshot", "won", "wrote",
+})
 EXPERIENCE_TITLE = "EXPERIENCE"
 _HEADER_END = r"\end{center}"
 _SCHEME_RE = re.compile(r"^https?://")
@@ -146,7 +154,13 @@ def _vocabulary(master: Master) -> set[str]:
     return {term.lower() for text in corpus for term in _TERM_RE.findall(_strip_latex(text))}
 
 
+def _is_action_verb(word: str) -> bool:
+    word = word.lower()
+    return word.endswith(_PAST_TENSE_SUFFIX) or word in _ACTION_VERBS
+
+
 def _unbacked_terms(text: str, vocabulary: set[str]) -> list[str]:
+    """Capitalized or mixed-case terms missing from the master; lowercase words are skipped (no dictionary to tell a tool from prose)."""
     plain = _strip_latex(text)
     found = []
     for match in _TERM_RE.finditer(plain):
@@ -155,7 +169,7 @@ def _unbacked_terms(text: str, vocabulary: set[str]) -> list[str]:
             continue
         before = plain[: match.start()].rstrip()
         starts_sentence = not before or before[-1] in _SENTENCE_END
-        if starts_sentence and _PLAIN_CAPITALIZED_RE.match(term):
+        if starts_sentence and _PLAIN_CAPITALIZED_RE.match(term) and _is_action_verb(term):
             continue
         found.append(term)
     return found
