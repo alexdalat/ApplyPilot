@@ -116,6 +116,11 @@ _stop_event = threading.Event()
 # releases the lock on it instead of recording an application.
 DRY_RUN_RESULT = "dry_run"
 
+# Scraped site names can hold path separators (HN sites are "HN: {company}"),
+# which would point the per-job log file at a missing subdirectory.
+_LOG_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
+_LOG_NAME_SITE_CHARS = 20
+
 # Track active Claude Code processes for skip (Ctrl+C) handling
 _claude_procs: dict[int, subprocess.Popen] = {}
 _claude_lock = threading.Lock()
@@ -2359,7 +2364,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         duration_ms = int((time.time() - start) * 1000)
 
         ts = datetime.now().strftime("%Y%m%d_%H%M%S")
-        job_log = config.LOG_DIR / f"claude_{ts}_w{worker_id}_{job.get('site', 'unknown')[:20]}.txt"
+        site_slug = _LOG_NAME_UNSAFE.sub("_", job.get("site") or "unknown")[:_LOG_NAME_SITE_CHARS]
+        job_log = config.LOG_DIR / f"claude_{ts}_w{worker_id}_{site_slug}.txt"
         job_log.write_text(output, encoding="utf-8")
 
         if stats:

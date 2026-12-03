@@ -1,0 +1,201 @@
+"""run_job and the worker loop survive odd job data, hung agents and infra faults.
+
+The claude CLI subprocess and Chrome are the external boundaries and are
+faked (or replaced by a real sleeping child process); the launcher,
+orchestrator, dashboard and DB run for real.
+"""
+from __future__ import annotations
+
+import io
+import json
+import subprocess
+import sys
+import time
+
+import pytest
+import yaml
+from rich.console import Console
+
+SLASHED_SITE = "HN: Vohuman / Agentastic"
+SESSION_CAP_SECONDS = 1
+HUNG_AGENT_SECONDS = 30
+
+_PROFILE = {
+    "personal": {
+        "full_name": "Test User",
+        "preferred_name": "Test",
+        "email": "test@example.com",
+        "phone": "555-000-0000",
+        "address": "1 Main St",
+        "city": "Seattle",
+        "province_state": "WA",
+        "country": "USA",
+        "postal_code": "98101",
+    },
+    "work_authorization": {
+        "legally_authorized": True,
+        "needs_sponsorship": False,
+        "citizenships": ["United States"],
+    },
+    "availability": {"earliest_start_date": "Immediately"},
+    "compensation": {"salary_expectation": "150000", "salary_currency": "USD"},
+    "experience": {
+        "years_of_experience_total": "1",
+        "current_job_title": "Software Engineer",
+    },
+    "eeo_voluntary": {},
+    "skills_boundary": {},
+    "resume_facts": {},
+    "site_credentials": {},
+    "files": {},
+}
+
+_SEARCH = {"location": {"primary": "Seattle", "accept_patterns": ["Seattle"]}}
+
+
+def _stream(*texts: str) -> list[str]:
+    """stream-json lines the claude CLI prints for assistant text blocks."""
+    return [
+        json.dumps({"type": "assistant", "message": {"content": [
+            {"type": "text", "text": text},
+        ]}}) + "\n"
+        for text in texts
+    ]
+
+
+class _FakeStdin:
+    def write(self, _data: str) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeClaude:
+    """Stands in for the `claude -p` subprocess."""
+
+    pid = 999_999
+    returncode = 0
+
+    def __init__(self, lines: list[str]):
+        self.stdin = _FakeStdin()
+        self.stdout = iter(lines)
+
+    def wait(self, timeout=None) -> int:
+        return 0
+
+    def poll(self) -> int:
+        return 0
+
+
+class _FakeChrome:
+    pid = 999_998
+
+
+@pytest.fixture
+def apply_env(tmp_db, seed_job, tmp_path, monkeypatch):
+    from applypilot import config
+    from applypilot.apply import (
+        chrome, dashboard, launcher, orchestrator, result_handlers, successful_paths,
+    )
+
+    conn = tmp_db()
+
+    profile_path = tmp_path / "profile.json"
+    profile_path.write_text(json.dumps(_PROFILE), encoding="utf-8")
+    search_path = tmp_path / "searches.yaml"
+    search_path.write_text(yaml.safe_dump(_SEARCH), encoding="utf-8")
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    resume_pdf_dir = tmp_path / "resumes"
+    resume_pdf_dir.mkdir()
+    tailored_dir = tmp_path / "tailored_resumes"
+    tailored_dir.mkdir()
+    resume_txt = tailored_dir / "Test_User_SWE_abc.txt"
+    resume_txt.write_text("Test User\nSoftware Engineer", encoding="utf-8")
+    (resume_pdf_dir / "Test_User_SWE_abc.pdf").write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(config, "PROFILE_PATH", profile_path)
+    monkeypatch.setattr(config, "SEARCH_CONFIG_PATH", search_path)
+    monkeypatch.setattr(config, "LOG_DIR", log_dir)
+    monkeypatch.setattr(config, "RESUME_PDF_DIR", resume_pdf_dir)
+    monkeypatch.setattr(config, "APPLY_WORKER_DIR", tmp_path / "apply-workers")
+    monkeypatch.setattr(config, "CHROME_WORKER_DIR", tmp_path / "chrome-workers")
+    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "chrome-sessions")
+    monkeypatch.setattr(successful_paths, "PATHS_DIR", tmp_path / "successful_paths")
+    monkeypatch.setattr(result_handlers, "_FAILED_LOG", log_dir / "failed_actions.log")
+
+    monkeypatch.setattr(chrome, "_get_real_user_agent", lambda: "Mozilla/5.0 test")
+    monkeypatch.setattr(launcher, "_reset_browser_tabs", lambda port: None)
+    monkeypatch.setattr(launcher, "_activate_agent_tab", lambda port, timeout=20.0: None)
+    monkeypatch.setattr(launcher, "_refresh_gmail_token", lambda: False)
+    monkeypatch.setattr(orchestrator, "probe_existing_chrome", lambda port, profile_dir: None)
+    monkeypatch.setattr(orchestrator, "launch_chrome", lambda *a, **kw: _FakeChrome())
+    monkeypatch.setattr(orchestrator, "cleanup_worker", lambda worker_id, proc: None)
+
+    monkeypatch.setattr(dashboard, "_events", [])
+    dashboard.init_worker(0)
+
+    def make_job(**overrides) -> dict:
+        fields = {"tailored_resume_path": str(resume_txt),
+                  "cover_letter_path": None, "state": "ready_to_apply"}
+        fields.update(overrides)
+        return seed_job(conn, **fields)
+
+    def set_agent_output(*texts: str) -> None:
+        lines = _stream(*texts)
+        monkeypatch.setattr(launcher.subprocess, "Popen",
+                            lambda *a, **kw: _FakeClaude(lines))
+
+    yield {
+        "conn": conn,
+        "log_dir": log_dir,
+        "make_job": make_job,
+        "set_agent_output": set_agent_output,
+    }
+
+    launcher._stop_event.clear()
+
+
+def _run_worker(job_url: str) -> tuple[int, int]:
+    from applypilot.apply.orchestrator import _worker_loop_body
+    return _worker_loop_body(
+        worker_id=0, limit=1, target_url=job_url,
+        min_score=0, max_score=None, max_age_days=None, headless=True,
+        model="sonnet", dry_run=False, fresh_sessions=False,
+        applied=0, failed=0, continuous=False, jobs_done=0, empty_polls=0,
+        port=9222, total_workers=1, no_hitl=True,
+    )
+
+
+def _render_events() -> str:
+    from applypilot.apply.dashboard import render_full
+    console = Console(file=io.StringIO(), width=200, color_system=None)
+    console.print(render_full())
+    return console.file.getvalue()
+
+
+# --- launcher-4: per-job log filename ---------------------------------------
+
+def test_applied_job_with_slash_in_site_is_reported_applied(apply_env):
+    from applypilot.apply.launcher import run_job
+
+    job = apply_env["make_job"](site=SLASHED_SITE)
+    apply_env["set_agent_output"]("Submitted.\nRESULT:APPLIED")
+
+    status, _, _ = run_job(job, port=9222, worker_id=0)
+
+    assert status == "applied"
+
+
+def test_job_log_for_slash_site_is_written_directly_in_log_dir(apply_env):
+    from applypilot.apply.launcher import run_job
+
+    job = apply_env["make_job"](site=SLASHED_SITE)
+    apply_env["set_agent_output"]("Submitted.\nRESULT:APPLIED")
+
+    run_job(job, port=9222, worker_id=0)
+
+    logs = list(apply_env["log_dir"].glob("claude_*.txt"))
+    assert len(logs) == 1
+    assert "RESULT:APPLIED" in logs[0].read_text(encoding="utf-8")
