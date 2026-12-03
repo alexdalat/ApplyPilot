@@ -485,10 +485,7 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                 attempts=r.get("attempts"), now=now,
             )
 
-    try:
-        write_with_retry(conn, _flush_tailor_results, conn, results, now)
-    except Exception as flush_err:
-        log.exception("DB flush failed for tailor batch: %s", flush_err)
+    write_with_retry(conn, _flush_tailor_results, conn, results, now)
 
     elapsed = time.time() - t0
     log.info(
