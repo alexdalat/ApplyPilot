@@ -124,7 +124,11 @@ async function Overview({
       </nav>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <FilterBar filters={filters} />
+        {/* Search params keep this segment's state, so remount to reset the uncontrolled inputs to the URL after back/forward. */}
+        <FilterBar
+          key={`${filters.tab}|${filters.stage ?? ""}|${filters.minScore}|${filters.query}`}
+          filters={filters}
+        />
         <span className="text-[12.5px] text-muted tabular-nums">
           {view.matching.toLocaleString()} jobs
           {view.omitted > 0 &&
