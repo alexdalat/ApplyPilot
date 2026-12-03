@@ -857,7 +857,11 @@ def reset_by_category(category: str,
         )
     if conn is None:
         conn = get_connection()
-    cursor = conn.execute("""
+    urls = [r[0] for r in conn.execute(
+        "SELECT url FROM jobs WHERE apply_category = ? AND applied_at IS NULL",
+        (category,),
+    ).fetchall()]
+    conn.execute("""
         UPDATE jobs SET apply_status = NULL, apply_error = NULL,
                        apply_attempts = 0, agent_id = NULL,
                        apply_category = NULL,
@@ -866,8 +870,11 @@ def reset_by_category(category: str,
                        needs_human_instructions = NULL
         WHERE apply_category = ? AND applied_at IS NULL
     """, (category,))
+    for url in urls:
+        transition_state(conn, url, "ready_to_apply",
+                         reason=f"reset_by_category {category}", force=True)
     commit_with_retry(conn)
-    return cursor.rowcount
+    return len(urls)
 
 
 def get_stats(conn: sqlite3.Connection | None = None) -> dict:

@@ -39,3 +39,16 @@ def test_leaves_job_with_applied_at_untouched(tmp_db, seed_job):
                    applied_at="2026-11-01T00:00:00+00:00")["url"]
     assert reset_by_category("blocked_technical", conn) == 0
     assert _apply_columns(conn, url) == ("failed", "blocked_technical")
+
+
+def test_reset_moves_state_back_to_ready_to_apply(tmp_db, seed_job):
+    from applypilot.database import current_state, state_history, transition_state
+    conn = tmp_db()
+    url = seed_job(conn, apply_status="failed", apply_error="captcha",
+                   apply_category="blocked_technical")["url"]
+    transition_state(conn, url, "apply_failed", reason="test setup", force=True)
+    conn.commit()
+    reset_by_category("blocked_technical", conn)
+    assert current_state(conn, url) == "ready_to_apply"
+    latest = state_history(conn, url)[0]
+    assert (latest["from_state"], latest["to_state"]) == ("apply_failed", "ready_to_apply")
