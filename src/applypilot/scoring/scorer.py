@@ -191,14 +191,17 @@ def _parse_score_response(response: str) -> dict:
         eligibility is one of: 'eligible' | 'non_us_only'.
         Older models that omit ELIGIBILITY default to 'eligible' (preserves
         prior behavior; new prompt requires the line so absence is rare).
+
+    Raises:
+        ValueError: the reply has no SCORE line with a number.
     """
-    score = 0
+    score = None
     keywords = ""
     reasoning = response
     eligibility = "eligible"
 
     for line in response.split("\n"):
-        line = line.strip()
+        line = line.strip().replace("**", "")
         if line.startswith("ELIGIBILITY:"):
             value = line.replace("ELIGIBILITY:", "").strip().lower()
             value = re.sub(r"[\[\]\s]+", "_", value).strip("_")
@@ -207,16 +210,16 @@ def _parse_score_response(response: str) -> dict:
             else:
                 eligibility = "eligible"
         elif line.startswith("SCORE:"):
-            try:
-                score = int(re.search(r"\d+", line).group())
-                score = max(1, min(10, score))
-            except (AttributeError, ValueError):
-                score = 0
+            number = re.search(r"\d+", line)
+            if number:
+                score = max(1, min(10, int(number.group())))
         elif line.startswith("KEYWORDS:"):
             keywords = line.replace("KEYWORDS:", "").strip()
         elif line.startswith("REASONING:"):
             reasoning = line.replace("REASONING:", "").strip()
 
+    if score is None:
+        raise ValueError(f"no SCORE line with a number in reply: {response[:200]!r}")
     return {"score": score, "keywords": keywords, "reasoning": reasoning,
             "eligibility": eligibility}
 

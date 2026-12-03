@@ -109,3 +109,31 @@ def test_score_prompt_marks_an_unknown_employer_unknown(monkeypatch):
     prompt = _score_prompt(monkeypatch, _aggregator_job(None))
     assert "COMPANY: unknown" in prompt
     assert "COMPANY: linkedin" not in prompt
+
+
+# ── Unparseable replies ─────────────────────────────────────────────
+
+def _score_reply(monkeypatch, reply: str) -> dict:
+    client = RecordingClient(reply)
+    monkeypatch.setattr(scorer, "get_client", lambda *a, **kw: client)
+    return scorer.score_job("RESUME", _aggregator_job("Acme Corp"), SCORE_PROFILE)
+
+
+def test_markdown_bold_score_line_is_parsed(monkeypatch):
+    reply = "**ELIGIBILITY:** eligible\n**SCORE:** 8\n**KEYWORDS:** python\n**REASONING:** Good fit."
+    result = _score_reply(monkeypatch, reply)
+    assert result["score"] == 8
+    assert result["keywords"] == "python"
+    assert result["reasoning"] == "Good fit."
+
+
+def test_reply_without_a_score_line_is_an_error_not_a_zero(monkeypatch):
+    result = _score_reply(monkeypatch, "ELIGIBILITY: eligible\nKEYWORDS: python\nREASONING: Good fit.")
+    assert result["score"] is None
+    assert "SCORE" in result["error"]
+
+
+def test_score_line_without_a_number_is_an_error(monkeypatch):
+    result = _score_reply(monkeypatch, "ELIGIBILITY: eligible\nSCORE: N/A\nREASONING: Unclear.")
+    assert result["score"] is None
+    assert "SCORE" in result["error"]
