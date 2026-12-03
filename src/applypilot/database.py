@@ -710,8 +710,11 @@ _INELIGIBLE_ERRORS = {
     "not_eligible_location", "not_eligible_salary", "contract_only",
 }
 
+# The employer reported an application already on file.
+ALREADY_APPLIED_ERROR = "already_applied"
+
 _EXPIRED_ERRORS = {
-    "expired", "already_applied",
+    "expired", ALREADY_APPLIED_ERROR,
 }
 
 _PLATFORM_ERRORS = {
@@ -844,7 +847,8 @@ def reset_by_category(category: str,
 
     Clears apply_status, apply_error, apply_attempts, apply_category,
     and any HITL fields. Raises ValueError for a category outside
-    RESETTABLE_CATEGORIES. Jobs with applied_at set are never reset.
+    RESETTABLE_CATEGORIES. Jobs with applied_at set, or that the employer
+    reported as already applied, are never reset.
 
     Args:
         category: The apply_category to reset (e.g., 'blocked_technical').
@@ -859,19 +863,21 @@ def reset_by_category(category: str,
         )
     if conn is None:
         conn = get_connection()
+    resettable = ("apply_category = ? AND applied_at IS NULL "
+                  "AND COALESCE(apply_error, '') != ?")
+    params = (category, ALREADY_APPLIED_ERROR)
     urls = [r[0] for r in conn.execute(
-        "SELECT url FROM jobs WHERE apply_category = ? AND applied_at IS NULL",
-        (category,),
+        f"SELECT url FROM jobs WHERE {resettable}", params,
     ).fetchall()]
-    conn.execute("""
+    conn.execute(f"""
         UPDATE jobs SET apply_status = NULL, apply_error = NULL,
                        apply_attempts = 0, agent_id = NULL,
                        apply_category = NULL,
                        needs_human_reason = NULL,
                        needs_human_url = NULL,
                        needs_human_instructions = NULL
-        WHERE apply_category = ? AND applied_at IS NULL
-    """, (category,))
+        WHERE {resettable}
+    """, params)
     for url in urls:
         transition_state(conn, url, "ready_to_apply",
                          reason=f"reset_by_category {category}", force=True)

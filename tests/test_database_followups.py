@@ -8,6 +8,7 @@ import pytest
 from applypilot.database import (
     count_jobs_by_stage,
     get_jobs_by_stage,
+    reset_by_category,
     write_with_retry,
 )
 
@@ -118,3 +119,33 @@ def test_count_matches_the_jobs_the_runner_selects(tmp_db, seed_job, stage, max_
 
     assert count == expected
     assert count == len(selected)
+
+
+def _apply_columns(conn, url):
+    return tuple(conn.execute(
+        "SELECT apply_status, apply_error, apply_category FROM jobs WHERE url = ?", (url,)
+    ).fetchone())
+
+
+def test_reset_keeps_job_the_employer_reported_as_already_applied(tmp_db, seed_job):
+    conn = tmp_db()
+    url = seed_job(conn, apply_status="failed", apply_error="already_applied",
+                   apply_category="archived_expired")["url"]
+
+    reset = reset_by_category("archived_expired", conn)
+
+    assert reset == 0
+    assert _apply_columns(conn, url) == ("failed", "already_applied", "archived_expired")
+
+
+def test_reset_requeues_expired_job_without_prior_application(tmp_db, seed_job):
+    conn = tmp_db()
+    url = seed_job(conn, apply_status="failed", apply_error="expired",
+                   apply_category="archived_expired")["url"]
+    seed_job(conn, apply_status="failed", apply_error="already_applied",
+             apply_category="archived_expired")
+
+    reset = reset_by_category("archived_expired", conn)
+
+    assert reset == 1
+    assert _apply_columns(conn, url) == (None, None, None)
