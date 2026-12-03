@@ -196,7 +196,7 @@ PERMANENT_FAILURES: set[str] = {
     "already_applied", "not_a_job_application", "unsafe_permissions",
     "unsafe_verification", "contract_only",
     "site_blocked", "cloudflare_blocked", "blocked_by_cloudflare",
-    "credits_exhausted", "file_upload_blocked",
+    "file_upload_blocked",
     "account_creation_broken",
     "application_limit_exceeded",
 }
