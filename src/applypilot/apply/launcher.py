@@ -274,6 +274,11 @@ _POPUP_JOB_STATES = ("ready_to_apply", "apply_failed", "needs_human")
 _SOURCE_EXTENSION_MANIFEST = Path(__file__).parent / "extension" / "manifest.json"
 
 
+def _is_local_host(host: str | None, port: int) -> bool:
+    """Whether a Host header names this loopback listener; refusing others blocks DNS rebinding."""
+    return host in {f"{h}:{port}" for h in _TRUSTED_LOCAL_HOSTS}
+
+
 def _trusted_extension_origins() -> frozenset[str]:
     """Our extension's origins: the per-install key and the source manifest key.
 
@@ -345,8 +350,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
         def _guard(self) -> bool:
             """Refuse foreign Host headers and origins outside the extension and page allowlist."""
             self._cors_origin = None
-            port = self.server.server_address[1]
-            if self.headers.get("Host") not in {f"{h}:{port}" for h in _TRUSTED_LOCAL_HOSTS}:
+            if not _is_local_host(self.headers.get("Host"), self.server.server_address[1]):
                 self._forbid()
                 return False
             origin = self.headers.get("Origin")
