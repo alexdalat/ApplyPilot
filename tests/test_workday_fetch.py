@@ -136,3 +136,22 @@ def test_detail_fetch_retries_a_429_and_keeps_the_description(monkeypatch, sleep
 
     assert "detail_error" not in job
     assert job["full_description"].startswith("Build distributed systems")
+
+
+def test_detail_is_fetched_only_for_postings_not_already_stored(monkeypatch, sleeps, tmp_db, seed_job):
+    conn = tmp_db()
+    known, fresh = "/job/Seattle/Known_R1", "/job/Seattle/Fresh_R2"
+    seed_job(conn, url=f"{EMPLOYER['base_url']}/{EMPLOYER['site_id']}{known}")
+    page = {"total": 2, "jobPostings": [_posting(known), _posting(fresh)]}
+    monkeypatch.setattr(workday, "workday_search", _scripted([page]))
+    fetched: list[str] = []
+
+    def _fake_detail(_emp, path):
+        fetched.append(path)
+        return _detail(path)
+    monkeypatch.setattr(workday, "workday_detail", _fake_detail)
+
+    result = workday._process_one(EMPLOYER_KEY, EMPLOYERS, "software engineer", False, [], [])
+
+    assert fetched == [fresh]
+    assert (result["found"], result["new"], result["existing"]) == (2, 1, 1)

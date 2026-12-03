@@ -369,6 +369,26 @@ def fetch_details(employer: dict, jobs: list[dict]) -> list[dict]:
 
 # -- DB storage --------------------------------------------------------------
 
+def _posting_url(job: dict, employers: dict) -> str:
+    """The URL a posting is stored under before its detail (and externalUrl) is known."""
+    emp = employers.get(job.get("employer_key", ""), {})
+    if emp and job.get("external_path"):
+        return f"{emp['base_url']}/{emp['site_id']}{job['external_path']}"
+    return ""
+
+
+def _drop_stored(conn: sqlite3.Connection, jobs: list[dict], employers: dict) -> list[dict]:
+    """Return the jobs whose posting URL is not yet in ``jobs``."""
+    urls = [_posting_url(job, employers) for job in jobs]
+    wanted = [u for u in urls if u]
+    if not wanted:
+        return jobs
+    placeholders = ",".join("?" * len(wanted))
+    stored = {row[0] for row in conn.execute(
+        f"SELECT url FROM jobs WHERE url IN ({placeholders})", wanted)}
+    return [job for job, url in zip(jobs, urls) if url not in stored]
+
+
 def store_results(conn: sqlite3.Connection, jobs: list[dict], employers: dict) -> tuple[int, int]:
     """Store corporate jobs in DB. Returns (new, existing)."""
     now = datetime.now(timezone.utc).isoformat()
@@ -378,11 +398,7 @@ def store_results(conn: sqlite3.Connection, jobs: list[dict], employers: dict) -
         counts["new"] = 0
         counts["existing"] = 0
         for job in jobs:
-            url = job.get("apply_url", "")
-            if not url:
-                emp = employers.get(job.get("employer_key", ""), {})
-                if emp and job.get("external_path"):
-                    url = f"{emp['base_url']}/{emp['site_id']}{job['external_path']}"
+            url = job.get("apply_url", "") or _posting_url(job, employers)
             if not url:
                 continue
 
@@ -446,13 +462,19 @@ def _process_one(
         return {"employer": emp["name"], "query": search_text,
                 "found": 0, "new": 0, "existing": 0, **error}
 
+    conn = get_connection()
+    # Most search hits are postings stored on an earlier run; fetching their
+    # details again only costs time and Workday rate-limit budget.
+    unseen = _drop_stored(conn, jobs, employers)
+    already_stored = len(jobs) - len(unseen)
+
     try:
-        jobs = fetch_details(emp, jobs)
+        unseen = fetch_details(emp, unseen)
     except Exception as e:
         log.error("%s: ERROR fetching details for '%s': %s", emp["name"], search_text, e)
 
-    conn = get_connection()
-    new, existing = store_results(conn, jobs, employers)
+    new, existing = store_results(conn, unseen, employers)
+    existing += already_stored
     log.info("%s: %d new, %d already in DB", emp["name"], new, existing)
 
     return {"employer": emp["name"], "query": search_text,
