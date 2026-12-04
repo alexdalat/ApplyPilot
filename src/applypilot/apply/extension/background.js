@@ -398,6 +398,63 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 loadTabSet().then(seedPrimaryTab);
 
 // ---------------------------------------------------------------------------
+// Worker API relay for content.js
+// ---------------------------------------------------------------------------
+// A content-script fetch is attributed to the page, and Chrome's Local
+// Network Access check blocks a public page from reaching loopback. The
+// service worker's fetch comes from the extension origin with host
+// permissions, so content.js asks us to make its few calls, always to this
+// browser's own worker.
+
+const WORKER_API_TIMEOUT_MS = 5000;
+const JOB_HASH_RE = /^[0-9a-f]{12}$/;
+
+async function callOwnWorker(path, body) {
+  if (typeof WORKER_CONFIG === 'undefined' || WORKER_CONFIG.workerId == null) {
+    return { ok: false, error: 'Not a worker browser' };
+  }
+  try {
+    const resp = await fetch(`http://localhost:${WORKER_CONFIG.serverPort}${path}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(WORKER_API_TIMEOUT_MS),
+    });
+    const text = await resp.text();
+    let data = null;
+    try { data = JSON.parse(text); } catch (_e) { /* plain-text reply */ }
+    return { ok: resp.ok, status: resp.status, data };
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
+  }
+}
+
+function relayRequest(msg) {
+  if (msg.type === 'worker-status') return callOwnWorker('/api/status');
+  if (msg.type === 'add-job') {
+    return callOwnWorker('/api/add-job', { url: msg.url, title: msg.title });
+  }
+  if (!JOB_HASH_RE.test(msg.hash || '')) {
+    return Promise.resolve({ ok: false, error: 'Bad job hash' });
+  }
+  if (msg.type === 'hitl-done') {
+    return callOwnWorker(`/api/done/${msg.hash}`,
+      msg.instructions ? { instructions: msg.instructions } : {});
+  }
+  return callOwnWorker(`/api/action-log/${msg.hash}`,
+    { events: msg.events, snapshots: msg.snapshots });
+}
+
+const RELAYED_TYPES = new Set(['worker-status', 'add-job', 'hitl-done', 'action-log']);
+
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (!RELAYED_TYPES.has(msg.type)) return false;
+  if (sender.id !== chrome.runtime.id) return false;
+  relayRequest(msg).then(sendResponse);
+  return true;
+});
+
+// ---------------------------------------------------------------------------
 // Action-log ring buffer (spec §4.4)
 // ---------------------------------------------------------------------------
 // Filtered events captured by content.js (clicks, navs, form submits, tab

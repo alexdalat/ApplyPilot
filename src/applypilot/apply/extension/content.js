@@ -8,13 +8,13 @@
 //
 // "In-set" = this tab is part of a worker's per-job tab set, tracked by
 // background.js via openerTabId chains.
-
-const BASE_WORKER_PORT = 7380;
-const MAX_WORKERS = 5;
+//
+// Every worker API call goes through background.js: in MV3 a content-script
+// fetch counts as the page's own request, and Chrome's Local Network Access
+// check stops a public job page from reaching the loopback worker server.
 
 let _inSet = false;          // is this tab in a worker's in-set?
 let _myWorkerId = null;      // which worker owns us (null if not in-set)
-let _workerPort = null;      // port of the live worker we found
 let _pill = null;
 let _state = 'idle';
 
@@ -130,14 +130,15 @@ function _formSnapshot() {
 
 // --- Pause-cycle Done detection (spec §4.1) -----------------------------
 //
-// The CDP-injected banner sets `data-ap-hitl-done = HASH` on <html> and
-// POSTs /api/done/{HASH} when the user clicks Done. The banner runs in the
-// page's main world; this script runs in an isolated world that cannot see
-// its window globals, so the shared DOM attribute carries the signal. We
-// detect it transitioning from unset→hash and post our action-log + form
-// snapshots to /api/action-log/{HASH} so the launcher can thread it into
+// The CDP-injected banner sets `data-ap-hitl-done = HASH` on <html> (and
+// `data-ap-hitl-instructions` for custom instructions) when the user clicks
+// Done. The banner runs in the page's main world; this script runs in an
+// isolated world that cannot see its window globals, so the shared DOM
+// attribute carries the signal. On its unset→hash transition we have the
+// service worker POST /api/done/{HASH}, then our action log + form
+// snapshots to /api/action-log/{HASH} so the launcher can thread them into
 // the agent's resume prompt as a USER ACTIONS DURING PAUSE section.
-// _run_hitl waits briefly for this POST after the Done signal fires.
+// _run_hitl waits briefly for the log after the Done signal fires.
 
 let _lastHitlHash = null;
 
@@ -168,17 +169,9 @@ async function _maybePostActionLog() {
     snapshots[location.href] = _formSnapshot();
   } catch (_e) { /* fail silently */ }
 
-  if (!_workerPort) await findWorker();
-  if (!_workerPort) return;
-
-  try {
-    await fetch(`http://localhost:${_workerPort}/api/action-log/${h}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ events, snapshots }),
-      signal: AbortSignal.timeout(3000),
-    });
-  } catch (_e) { /* best effort */ }
+  const instructions = document.documentElement.dataset.apHitlInstructions || null;
+  await workerRequest({ type: 'hitl-done', hash: h, instructions });
+  await workerRequest({ type: 'action-log', hash: h, events, snapshots });
 }
 
 function _installDoneWatcher() {
@@ -250,21 +243,10 @@ async function captureJob() {
   const url   = location.href;
   const title = document.title.replace(/\s*[-|].*$/, '').trim();
 
-  if (!_workerPort) await findWorker();
-  if (!_workerPort) {
-    setPillState('error', 'No active workers');
-    return;
-  }
-
   try {
-    const resp = await fetch(`http://localhost:${_workerPort}/api/add-job`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, title }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-    const data = await resp.json();
+    const reply = await workerRequest({ type: 'add-job', url, title });
+    if (!reply.ok) throw new Error(reply.error || `HTTP ${reply.status}`);
+    const data = reply.data;
 
     if (data.status === 'queued') {
       setPillState('success');
@@ -275,22 +257,17 @@ async function captureJob() {
       setPillState('error', 'Unexpected response');
     }
   } catch (err) {
-    _workerPort = null;
     setPillState('error', err.message.slice(0, 40));
   }
 }
 
-async function findWorker() {
-  for (let i = 0; i < MAX_WORKERS; i++) {
-    const port = BASE_WORKER_PORT + i;
-    try {
-      const resp = await fetch(`http://localhost:${port}/api/status`, {
-        signal: AbortSignal.timeout(1000),
-      });
-      if (resp.ok) { _workerPort = port; return port; }
-    } catch { /* skip */ }
+// Resolves to background.js's {ok, status, data, error} reply.
+async function workerRequest(msg) {
+  try {
+    return await chrome.runtime.sendMessage(msg);
+  } catch (e) {
+    return { ok: false, error: String(e.message || e) };
   }
-  return null;
 }
 
 // --- Bootstrap ----------------------------------------------------------
@@ -316,8 +293,8 @@ async function init() {
   // Pill is job-page-gated as before.
   if (!looksLikeJobPage()) return;
 
-  const port = await findWorker();
-  if (!port) return;
+  const status = await workerRequest({ type: 'worker-status' });
+  if (!status.ok) return;
 
   _pill = createPill();
   setPillState('idle');

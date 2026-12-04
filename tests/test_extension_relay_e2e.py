@@ -1,0 +1,233 @@
+"""The deployed extension reaches the worker API from a public job page.
+
+Chrome's Local Network Access check stops a public page, and a content script
+running in it, from fetching the loopback worker server. Chromium's
+--ip-address-space-overrides switch makes a local test server count as a
+public site, so these tests reproduce a real job board offline.
+
+Runs Chrome for Testing with the extension as setup_worker_profile deploys
+it (skipped when the binary is missing). The worker listener, the database
+and the banner helpers are the real ones.
+"""
+from __future__ import annotations
+
+import subprocess
+import threading
+import time
+import urllib.request
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+import pytest
+
+from test_dry_run_gate import CFT_BIN, CHROME_START_TIMEOUT_S, _Cdp, _free_port
+
+WORKER_ID = 94
+JOB_PATH = "/jobs/4242"
+JOB_PAGE = (b"<html><head><title>Software Engineer job - Apply</title></head>"
+            b"<body><form><input name=email value=me@example.com></form></body></html>")
+WAIT_S = 15.0
+POLL_S = 0.1
+EXTENSION_SETTLE_S = 2.0
+CUSTOM_INSTRUCTIONS = "Skip the cover letter field and submit"
+BANNER_BUTTON_JS = ("Array.from(document.querySelectorAll('#__ap_banner_root button'))"
+                    ".find(b => b.textContent.includes('{label}'))")
+
+pytestmark = pytest.mark.skipif(not CFT_BIN.exists(),
+                                reason=f"Chrome for Testing not installed at {CFT_BIN}")
+
+
+def _wait_for(check, what: str):
+    deadline = time.time() + WAIT_S
+    while time.time() < deadline:
+        try:
+            value = check()
+        except RuntimeError:
+            value = None  # no execution context while a page is committing
+        if value:
+            return value
+        time.sleep(POLL_S)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+class _JobPage(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(JOB_PAGE)))
+        self.end_headers()
+        self.wfile.write(JOB_PAGE)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def public_site():
+    """A job page Chrome treats as a public internet site."""
+    server = HTTPServer(("127.0.0.1", 0), _JobPage)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield server.server_address[1]
+    server.shutdown()
+
+
+@pytest.fixture
+def listener(tmp_db, tmp_path, monkeypatch):
+    from applypilot import config
+    from applypilot.apply import launcher
+
+    conn = tmp_db()
+    monkeypatch.setattr(config, "CHROME_WORKER_DIR", tmp_path / "chrome-workers")
+    port = launcher._start_worker_listener(WORKER_ID)
+    yield {"port": port, "conn": conn, "state": launcher._worker_state[WORKER_ID]}
+    launcher._stop_worker_listener(WORKER_ID)
+    with launcher._worker_state_lock:
+        launcher._worker_state.pop(WORKER_ID, None)
+
+
+def _launch_chrome(tmp_path, site_port: int, extension_dir=None) -> tuple[subprocess.Popen, int]:
+    cdp_port = _free_port()
+    cmd = [str(CFT_BIN), "--headless=new", f"--user-data-dir={tmp_path / 'profile'}",
+           f"--remote-debugging-port={cdp_port}", "--remote-allow-origins=http://localhost",
+           "--no-first-run", "--no-default-browser-check", "--deny-permission-prompts",
+           f"--ip-address-space-overrides=127.0.0.1:{site_port}=public"]
+    if extension_dir is not None:
+        cmd.append(f"--load-extension={extension_dir}")
+    proc = subprocess.Popen(cmd + ["about:blank"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    deadline = time.time() + CHROME_START_TIMEOUT_S
+    while True:
+        try:
+            urllib.request.urlopen(f"http://localhost:{cdp_port}/json/version", timeout=1)
+            return proc, cdp_port
+        except OSError:
+            if time.time() > deadline:
+                proc.kill()
+                raise
+            time.sleep(POLL_S)
+
+
+def _open_job_page(cdp: _Cdp, site_port: int) -> str:
+    """Load the job page in the startup tab, the tab the extension tracks as the worker's."""
+    target = _wait_for(lambda: cdp.page_targets(), "the startup tab")[0]
+    session = cdp.attach(target)
+    cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{site_port}{JOB_PATH}"}, session)
+    _wait_for(lambda: cdp.evaluate(session, "location.pathname === '/jobs/4242'"
+                                            " && document.readyState === 'complete'"),
+              "the job page")
+    return session
+
+
+@pytest.fixture
+def worker_browser(listener, public_site, tmp_path):
+    """Worker Chrome with the deployed extension, showing the public job page."""
+    from applypilot import config
+    from applypilot.apply import chrome
+
+    chrome.setup_worker_profile(WORKER_ID)
+    extension_dir = config.CHROME_WORKER_DIR / "extensions" / f"worker-{WORKER_ID}"
+    proc, cdp_port = _launch_chrome(tmp_path, public_site, extension_dir)
+    cdp = _Cdp(cdp_port)
+    try:
+        time.sleep(EXTENSION_SETTLE_S)  # the service worker seeds its tab set at startup
+        session = _open_job_page(cdp, public_site)
+        yield {**listener, "cdp": cdp, "session": session, "cdp_port": cdp_port,
+               "job_url": f"http://127.0.0.1:{public_site}{JOB_PATH}"}
+    finally:
+        cdp.close()
+        proc.kill()
+        proc.wait()
+
+
+@pytest.fixture
+def plain_browser(listener, public_site, tmp_path):
+    """Worker Chrome without the extension, showing the public job page."""
+    proc, cdp_port = _launch_chrome(tmp_path, public_site)
+    cdp = _Cdp(cdp_port)
+    try:
+        session = _open_job_page(cdp, public_site)
+        yield {**listener, "cdp": cdp, "session": session, "cdp_port": cdp_port,
+               "job_url": f"http://127.0.0.1:{public_site}{JOB_PATH}"}
+    finally:
+        cdp.close()
+        proc.kill()
+        proc.wait()
+
+
+def _pause(browser, label: str) -> tuple[threading.Event, str]:
+    """Start a HITL pause on the job, paint the banner and click one of its buttons."""
+    from applypilot.apply.human_review import _inject_banner, _job_hash
+
+    event = threading.Event()
+    browser["state"]["hitl_event"] = event
+    job = {"url": browser["job_url"], "title": "Software Engineer", "site": "acme",
+           "fit_score": 9, "needs_human_instructions": "Solve the captcha."}
+    assert _inject_banner(browser["cdp_port"], job)
+    cdp, session = browser["cdp"], browser["session"]
+    button = BANNER_BUTTON_JS.format(label=label)
+    _wait_for(lambda: cdp.evaluate(session, f"!!({button})"), "the banner")
+    if label == "Submit Instructions":
+        cdp.evaluate(session, f"{BANNER_BUTTON_JS.format(label='Other')}.click()")
+        cdp.evaluate(session, f"document.querySelector('#__ap_other_panel textarea').value"
+                              f" = {CUSTOM_INSTRUCTIONS!r}")
+    cdp.evaluate(session, f"{button}.click()")
+    return event, _job_hash(browser["job_url"])
+
+
+def test_public_page_cannot_fetch_the_worker_api(plain_browser):
+    cdp, session = plain_browser["cdp"], plain_browser["session"]
+    result = cdp.call("Runtime.evaluate", {
+        "expression": f"fetch('http://localhost:{plain_browser['port']}/api/status')"
+                      ".then(r => 'reached').catch(e => 'blocked')",
+        "awaitPromise": True}, session)["result"]["value"]
+
+    assert result == "blocked"
+
+
+def test_pill_on_a_public_job_page_adds_the_job(worker_browser):
+    cdp, session = worker_browser["cdp"], worker_browser["session"]
+    _wait_for(lambda: cdp.evaluate(session, "!!document.getElementById('applypilot-capture-pill')"),
+              "the Add to ApplyPilot pill")
+
+    cdp.evaluate(session, "document.getElementById('applypilot-capture-pill').click()")
+
+    _wait_for(lambda: worker_browser["conn"].execute(
+        "SELECT 1 FROM jobs WHERE url = ?", (worker_browser["job_url"],)).fetchone(),
+        "the job row")
+
+
+def test_banner_done_on_a_public_page_resumes_the_pause(worker_browser):
+    event, _ = _pause(worker_browser, "Done")
+
+    assert event.wait(WAIT_S)
+
+
+def test_banner_done_delivers_the_action_log_to_the_resume(worker_browser):
+    from applypilot.apply import hitl
+
+    _, job_hash = _pause(worker_browser, "Done")
+
+    log = _wait_for(lambda: hitl._await_action_log(job_hash), "the action log")
+    assert any(e["type"] == "click" and "Done" in e["text"] for e in log["events"])
+    assert log["snapshots"][worker_browser["job_url"]]["email"] == "me@example.com"
+
+
+def test_custom_instructions_from_the_banner_reach_the_worker(worker_browser):
+    event, _ = _pause(worker_browser, "Submit Instructions")
+
+    assert event.wait(WAIT_S)
+    assert worker_browser["state"]["handback_instructions"] == CUSTOM_INSTRUCTIONS
+
+
+def test_done_watcher_resumes_the_pause_without_the_extension(plain_browser):
+    from applypilot.apply.human_review import _start_done_watcher, _job_hash
+
+    watcher = _start_done_watcher(plain_browser["cdp_port"], plain_browser["port"],
+                                  _job_hash(plain_browser["job_url"]))
+    try:
+        event, _ = _pause(plain_browser, "Submit Instructions")
+
+        assert event.wait(WAIT_S)
+        assert plain_browser["state"]["handback_instructions"] == CUSTOM_INSTRUCTIONS
+    finally:
+        watcher.kill()
+        watcher.wait()

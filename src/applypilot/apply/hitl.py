@@ -80,8 +80,8 @@ STDIN_POLL_S = 0.5
 _action_log_cache: dict[str, dict] = {}
 _action_log_cache_lock = threading.Lock()
 
-# The banner's /api/done POST fires hitl_event at once; content.js posts the
-# action log after its next 500 ms poll plus a service-worker round trip.
+# Done can arrive first from the CDP done watcher; content.js posts the action
+# log after its next 500 ms poll and two service-worker round trips.
 ACTION_LOG_WAIT_S = 3.0
 _ACTION_LOG_POLL_S = 0.1
 
@@ -340,7 +340,7 @@ def _inject_banner_for_worker(worker_id: int, cdp_port: int, job: dict,
         instructions = get_hitl_instruction(reason)
     banner_job["needs_human_instructions"] = instructions
 
-    result = _inject_banner(cdp_port, banner_job, server_port=server_port)
+    result = _inject_banner(cdp_port, banner_job)
 
     # Un-minimize Chrome so the user sees the HITL request
     bring_to_foreground()

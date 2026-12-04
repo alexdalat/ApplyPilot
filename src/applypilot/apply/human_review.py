@@ -6,7 +6,7 @@ deleted in plan 5 — its only remaining caller was the launcher-restart
 path, which is now covered by `_run_hitl`'s own pause-survival logic.
 
 Public surface (still imported by launcher.py):
-- `_inject_banner(port, job, server_port)` — paint banner via CDP.
+- `_inject_banner(port, job)` — paint banner via CDP.
 - `_navigate_chrome(port, url)` — show the working tab, or open url if none.
 - `_start_done_watcher(cdp_port, server_port, hash)` — CDP poller of
   window.__ap_hitl_done that POSTs /api/done/{hash} on click.
@@ -58,7 +58,7 @@ with sync_playwright() as p:
 _INJECT_BANNER_TIMEOUT_S = 30
 
 
-def _inject_banner(port: int, job: dict, server_port: int = 7373) -> bool:
+def _inject_banner(port: int, job: dict) -> bool:
     """Inject the HITL banner overlay into every open page over CDP.
 
     Returns True on success, False if injection failed.
@@ -72,7 +72,7 @@ def _inject_banner(port: int, job: dict, server_port: int = 7373) -> bool:
         .replace("\\", "\\\\").replace("'", "\\'")
     )
 
-    js = _build_banner_js(h, title, company, score, instructions, server_port=server_port)
+    js = _build_banner_js(h, title, company, score, instructions)
     try:
         result = subprocess.run(
             [sys.executable, "-c", _INJECT_BANNER_SCRIPT, f"http://localhost:{port}"],
@@ -96,8 +96,7 @@ def _escape_line_breaks(text: str) -> str:
 
 
 def _build_banner_js(hash_: str, title: str, company: str,
-                     score: int | str, instructions: str,
-                     server_port: int = 7373) -> str:
+                     score: int | str, instructions: str) -> str:
     """Build the JavaScript banner overlay that persists across navigations.
 
     Features:
@@ -126,26 +125,27 @@ def _build_banner_js(hash_: str, title: str, company: str,
   // a pause, so an earlier pause of this job can have left its Done flag and a
   // spent banner here; left alone, the new pause would resolve itself at once.
   window.__ap_hitl_done = null;
+  window.__ap_hitl_instructions = null;
   delete document.documentElement.dataset.apHitlDone;
+  delete document.documentElement.dataset.apHitlInstructions;
   ['__ap_banner_root', '__ap_pill'].forEach(function(id) {{
     var stale = document.getElementById(id);
     if (stale) stale.remove();
   }});
   var HASH = '{hash_}';
-  var PORT = {server_port};
   var STORAGE_KEY = '__ap_banner_collapsed_' + HASH;
 
+  // A public job page cannot reach the loopback worker API (Chrome's Local
+  // Network Access check), so the page only raises flags. content.js reads
+  // the DOM attributes (it cannot see window globals) and relays Done
+  // through the extension; the CDP done watcher reads the window globals.
   function _signalDone(customInstructions) {{
+    if (customInstructions) {{
+      window.__ap_hitl_instructions = customInstructions;
+      document.documentElement.dataset.apHitlInstructions = customInstructions;
+    }}
     window.__ap_hitl_done = HASH;
-    // content.js runs in an isolated world and cannot see window globals;
-    // the DOM is shared, so it reads this attribute instead.
     document.documentElement.dataset.apHitlDone = HASH;
-    var body = customInstructions ? JSON.stringify({{instructions: customInstructions}}) : null;
-    fetch('http://localhost:' + PORT + '/api/done/' + HASH, {{
-      method: 'POST',
-      headers: body ? {{'Content-Type': 'application/json'}} : {{}},
-      body: body || undefined
-    }}).catch(function() {{}});
   }}
 
   function _disableAllBtns() {{

@@ -13,8 +13,6 @@ from applypilot.apply.human_review import _build_banner_js
 from test_dry_run_gate import PAGE_LOAD_TIMEOUT_S, _Cdp, chrome_port  # noqa: F401  (fixture)
 
 JOB_HASH = "abc123def456"
-# The banner POSTs Done here; nothing listens, and the script ignores the failure.
-UNUSED_PORT = 9
 PAGE_URL = "data:text/html," + urllib.parse.quote("<title>job</title><p>application form</p>")
 BANNER_WAIT_S = 5.0
 DONE_BUTTON_JS = (
@@ -48,7 +46,7 @@ def page(chrome_port):  # noqa: F811
 
 
 def _show_banner(cdp, session) -> None:
-    cdp.evaluate(session, _build_banner_js(JOB_HASH, "Engineer", "Acme", 9, "Solve the captcha.", UNUSED_PORT))
+    cdp.evaluate(session, _build_banner_js(JOB_HASH, "Engineer", "Acme", 9, "Solve the captcha."))
     deadline = time.time() + BANNER_WAIT_S
     while time.time() < deadline:
         if cdp.evaluate(session, f"!!({DONE_BUTTON_JS})"):
