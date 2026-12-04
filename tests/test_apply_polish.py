@@ -22,6 +22,7 @@ from test_dry_run_gate import (
     cdp,  # noqa: F401  (fixture)
     chrome_port,  # noqa: F401  (fixture)
 )
+from test_apply_prompt_content import _job_block, render  # noqa: F401  (fixture)
 from test_dry_run_gate_failures import _FAILING_METHOD, _REPLY_WAIT_S, _FakeChrome, _wait_for
 from test_hitl_behavior import (
     STATUS_POLL_S,
@@ -40,6 +41,9 @@ _EARLIER_PAUSE_AGE_MS = 10 * 60 * 1000
 # _run_hitl checks its stop event every 5 s; wait past one check.
 _PAUSE_HOLD_S = 6.0
 _HINT = re.compile(r"applypilot ([a-z][\w-]*)")
+_AMAZON_JOB = {"site": "amazon", "strategy": "amazon_jobs", "company": None,
+               "url": "https://www.amazon.jobs/en/jobs/2900001/software-dev-engineer",
+               "application_url": "https://www.amazon.jobs/en/jobs/2900001/software-dev-engineer"}
 
 
 @pytest.mark.parametrize("output", [
@@ -207,3 +211,23 @@ def test_human_needed_alert_names_only_existing_commands(tmp_path, monkeypatch, 
     alert = capsys.readouterr().err
     commands = typer.main.get_command(cli.app).commands
     assert [c for c in _HINT.findall(alert) if c not in commands] == []
+
+
+def _acquire_amazon_job_by_url(tmp_db, seed_job) -> dict:
+    from applypilot.apply.launcher import acquire_job
+
+    seed_job(tmp_db(), state="ready_to_apply", **_AMAZON_JOB)
+    return acquire_job(target_url=_AMAZON_JOB["url"], worker_id=0)
+
+
+def test_job_named_by_url_carries_its_discovery_strategy(tmp_db, seed_job):
+    assert _acquire_amazon_job_by_url(tmp_db, seed_job)["strategy"] == "amazon_jobs"
+
+
+def test_prompt_names_the_direct_employer_of_a_job_named_by_url(tmp_db, seed_job, render):  # noqa: F811
+    job = _acquire_amazon_job_by_url(tmp_db, seed_job)
+    documents = ("tailored_resume_path", "cover_letter_path")
+
+    block = _job_block(render(**{k: v for k, v in job.items() if k not in documents}))
+
+    assert "Company: amazon" in block

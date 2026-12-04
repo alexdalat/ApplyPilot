@@ -1530,7 +1530,7 @@ def _db_retry_commit(conn: "sqlite3.Connection", timeout: float = 300.0) -> None
 
 _TARGET_JOB_COLUMNS = """url, title, site, application_url, tailored_resume_path,
        fit_score, location, full_description, cover_letter_path, company,
-       apply_status"""
+       apply_status, strategy"""
 _TARGET_BLOCKING_STATUSES = ("in_progress", "applied")
 
 
