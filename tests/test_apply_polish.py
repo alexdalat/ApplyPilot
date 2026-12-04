@@ -1,9 +1,25 @@
 """Follow-up fixes in the apply stage: success inference, dry-run gate, HITL, --url selection."""
 from __future__ import annotations
 
+import time
+
 import pytest
 
+from applypilot.apply.chrome import DRY_RUN_GATE_TIMEOUT_S, DryRunGate
 from applypilot.apply.result_handlers import _infer_result_from_output
+from test_dry_run_gate import (
+    UNSUBMITTED_TITLE,
+    _open_form_tab,
+    _title_after_clicking_submit,
+    cdp,  # noqa: F401  (fixture)
+    chrome_port,  # noqa: F401  (fixture)
+)
+from test_dry_run_gate_failures import _FAILING_METHOD, _FakeChrome, _wait_for
+
+_SESSION_NOT_FOUND = {"code": -32001, "message": "Session with given id not found."}
+_TAB_CHURN = 60
+# A target closed mid-install can leave a call unanswered until the gate's timeout.
+_INSTALLS_SETTLE_S = DRY_RUN_GATE_TIMEOUT_S + 1
 
 
 @pytest.mark.parametrize("output", [
@@ -24,3 +40,76 @@ def test_negation_after_success_phrase_keeps_it_applied(output):
 ])
 def test_negation_before_success_phrase_in_same_clause_cancels_it(output):
     assert _infer_result_from_output(output) != "applied"
+
+
+class _ChromeWithClosingTabs(_FakeChrome):
+    """Fails gate installs with Chrome's session-not-found error; lists only live tabs."""
+
+    def __init__(self):
+        super().__init__()
+        self.live_targets: set[str] = set()
+
+    def _handle(self, msg: dict) -> None:
+        self.received.append(msg)
+        reply = {"id": msg["id"]}
+        if "sessionId" in msg:
+            reply["sessionId"] = msg["sessionId"]
+        if msg["method"] == "Target.getTargets":
+            reply["result"] = {"targetInfos": [
+                {"targetId": t, "type": "page", "url": ""} for t in self.live_targets]}
+        elif msg["method"] == _FAILING_METHOD and msg.get("sessionId") in self.failing_sessions:
+            reply["error"] = _SESSION_NOT_FOUND
+        else:
+            reply["result"] = {}
+        self.send(reply)
+
+
+@pytest.fixture
+def closing_chrome():
+    chrome = _ChromeWithClosingTabs()
+    yield chrome
+    chrome.close()
+
+
+def test_tab_closed_while_being_gated_is_not_a_gate_failure(closing_chrome):
+    gate = DryRunGate(closing_chrome.port).start()
+    try:
+        closing_chrome.open_tab("gone", fail_install=True)
+
+        assert not _wait_for(lambda: gate.failure is not None, timeout=1.0)
+    finally:
+        gate.close()
+
+
+def test_lost_session_on_a_tab_that_still_exists_fails_the_gate(closing_chrome):
+    gate = DryRunGate(closing_chrome.port).start()
+    try:
+        closing_chrome.live_targets.add("alive")
+        closing_chrome.open_tab("alive", fail_install=True)
+
+        assert _wait_for(lambda: gate.failure is not None)
+        assert not closing_chrome.resumed("alive")
+    finally:
+        gate.close()
+
+
+def _churn_tabs(cdp_client) -> None:
+    for _ in range(_TAB_CHURN):
+        target = cdp_client.call("Target.createTarget", {"url": "about:blank"})["targetId"]
+        cdp_client.call("Target.closeTarget", {"targetId": target})
+
+
+def test_rapidly_opened_and_closed_tabs_do_not_fail_the_gate(chrome_port, cdp):  # noqa: F811
+    with DryRunGate(chrome_port) as gate:
+        _churn_tabs(cdp)
+        time.sleep(_INSTALLS_SETTLE_S)
+
+        assert gate.failure is None
+
+
+def test_gate_still_blocks_submit_in_a_tab_opened_after_tab_churn(chrome_port, cdp):  # noqa: F811
+    with DryRunGate(chrome_port):
+        _churn_tabs(cdp)
+        title = _title_after_clicking_submit(cdp, _open_form_tab(cdp))
+
+    assert title == UNSUBMITTED_TITLE

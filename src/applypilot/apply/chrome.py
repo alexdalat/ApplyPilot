@@ -107,10 +107,15 @@ _DRY_RUN_GATE_JS = r"""
 DRY_RUN_GATE_TIMEOUT_S = 5.0
 _GATED_TARGET_TYPES = ("page", "iframe")
 _AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
+_CDP_SESSION_NOT_FOUND = -32001
 
 
 class DryRunGateError(RuntimeError):
     """The dry-run submit gate could not be installed."""
+
+
+class _SessionGone(DryRunGateError):
+    """Chrome no longer knows the CDP session the call was sent on."""
 
 
 class DryRunGate:
@@ -132,6 +137,7 @@ class DryRunGate:
         self._pending: dict[int, list] = {}
         self._installs: list[threading.Event] = []
         self._install_errors: list[str] = []
+        self._detached: set[str] = set()
         self._closing = False
         self.failed = threading.Event()
         self.failure: str | None = None
@@ -209,7 +215,9 @@ class DryRunGate:
             raise DryRunGateError(f"{method}: no reply from Chrome")
         resp = slot[1]
         if "error" in resp:
-            raise DryRunGateError(f"{method}: {resp['error']}")
+            error_cls = (_SessionGone if resp["error"].get("code") == _CDP_SESSION_NOT_FOUND
+                         else DryRunGateError)
+            raise error_cls(f"{method}: {resp['error']}")
         return resp.get("result", {})
 
     def _read_loop(self) -> None:
@@ -231,6 +239,9 @@ class DryRunGate:
                     self._installs.append(done)
                 threading.Thread(target=self._on_attached,
                                  args=(msg["params"], done), daemon=True).start()
+            elif msg.get("method") == "Target.detachedFromTarget":
+                with self._lock:
+                    self._detached.add(msg["params"]["sessionId"])
 
     def _on_attached(self, params: dict, done: threading.Event) -> None:
         sid = params["sessionId"]
@@ -249,6 +260,10 @@ class DryRunGate:
                 self._call("Target.setAutoAttach", _AUTO_ATTACH, sid)
             installed = True
         except Exception as e:
+            if self._target_closed(sid, target["targetId"], e):
+                logger.debug("Dry-run gate skipped %s: closed while being gated (%s)",
+                             target.get("url"), e)
+                return
             error = f"not installed on {target['type']} {target.get('url', '')[:80]}: {e}"
             self._install_errors.append(error)
             self._fail(error)
@@ -261,6 +276,25 @@ class DryRunGate:
                     logger.error("Dry-run gate could not resume %s", target.get("url"),
                                  exc_info=True)
             done.set()
+
+    def _target_closed(self, sid: str, target_id: str, error: Exception) -> bool:
+        """True when an install failed because the target itself is gone.
+
+        Short-lived targets (ad iframes, OAuth popups) can close while being
+        gated; a closed target cannot submit, so that failure is harmless. A
+        live target whose install failed is not, so the browser is asked
+        whether the target still exists before the failure is excused.
+        """
+        with self._lock:
+            detached = sid in self._detached
+        if not (detached or isinstance(error, _SessionGone)):
+            return False
+        try:
+            infos = self._call("Target.getTargets")["targetInfos"]
+        except Exception:
+            # Not knowing whether the target lives counts as a failure.
+            return False
+        return all(t["targetId"] != target_id for t in infos)
 
 
 def _patch_manifest_key(manifest_path: Path) -> None:
