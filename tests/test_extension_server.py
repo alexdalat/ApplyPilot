@@ -14,9 +14,8 @@ import threading
 import time
 import unittest
 import urllib.request
-import unittest.mock as mock
 from pathlib import Path
-from unittest.mock import MagicMock, patch, call
+from unittest.mock import MagicMock, patch
 
 # Make sure the src package is importable
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
@@ -322,7 +321,6 @@ class TestRaiseX11Window(unittest.TestCase):
 
     def test_returns_false_when_libx11_unavailable(self):
         """Returns False gracefully when libX11.so.6 can't be loaded."""
-        import ctypes
         with patch("ctypes.CDLL", side_effect=OSError("libX11.so.6: not found")):
             from applypilot.apply import chrome as chrome_mod
             # Reload to pick up patched CDLL

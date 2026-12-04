@@ -5,11 +5,7 @@ All tests are written BEFORE the implementation so they fail first.
 After implementing the changes, all should pass.
 """
 
-import json
-import sqlite3
-from unittest.mock import patch
 
-import pytest
 
 from applypilot.database import current_state, state_history, transition_state
 

@@ -14,7 +14,6 @@ import json
 import sys
 from pathlib import Path
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 
@@ -172,7 +171,6 @@ class TestPromptDocFormat:
         # Strip out all lines that contain `doc_format.upper()` — those are
         # the intentional dynamic references.
         lines = [ln for ln in text.splitlines() if "doc_format.upper()" not in ln]
-        joined = "\n".join(lines)
         # A bare \bPDF\b token now should be a bug. Allow PDF in comments
         # like 'PDF rendering' only if they don't appear in f-string instructions.
         hits = [

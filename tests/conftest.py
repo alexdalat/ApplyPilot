@@ -11,7 +11,6 @@ Adaptation notes vs. original plan:
 """
 
 import sqlite3
-from pathlib import Path
 
 import pytest
 

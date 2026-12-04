@@ -11,7 +11,6 @@ Tests written to fail first, pass after implementation.
 
 import sqlite3
 
-import pytest
 
 
 # ---------------------------------------------------------------------------

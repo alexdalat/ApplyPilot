@@ -14,7 +14,6 @@ by the CLI tests; no separate HTTP integration test is added here
 (see commit message for rationale).
 """
 
-import pytest
 
 from applypilot.database import current_state, state_history
 
