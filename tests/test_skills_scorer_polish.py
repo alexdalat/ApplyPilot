@@ -27,6 +27,10 @@ class FakeClient:
         return self.reply
 
 
+def _no_client():
+    raise AssertionError("LLM must not be called")
+
+
 @pytest.fixture
 def master():
     return load_master(MASTER)
@@ -75,3 +79,16 @@ def test_judge_cache_written_before_acronyms_matched_compounds_is_rejudged(tmp_p
     verdicts = load_or_judge_cached(cache, skills, resume, master, lambda: client, TAILORED_JUDGE, "job")
 
     assert {i: v.status for i, v in verdicts.items()} == {1: ABSENT}
+
+
+# ── Item 2: a job with no literal misses ─────────────────────────────
+
+def test_all_literal_job_reloads_from_cache_without_a_judge_call(tmp_path, master):
+    skills = [Skill("Python", "required", "technical"), Skill("SQL", "required", "technical")]
+    resume = "Wrote Python services backed by SQL\n"
+    cache = tmp_path / f"job{MATCH_SUFFIX}"
+
+    first = load_or_judge_cached(cache, skills, resume, master, _no_client, TAILORED_JUDGE, "job")
+    second = load_or_judge_cached(cache, skills, resume, master, _no_client, TAILORED_JUDGE, "job")
+
+    assert (first, second) == ({}, {})

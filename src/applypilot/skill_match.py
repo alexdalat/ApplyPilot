@@ -498,6 +498,8 @@ def load_or_judge_cached(
     """Judge verdicts from the sidecar at `cache`, judging and caching when stale."""
     asked = unmatched_skills(skills, resume_text)
     if match_cache_current(cache, skills, resume_text, master, mode):
+        if not asked:
+            return {}
         data = json.loads(cache.read_text(encoding="utf-8"))
         return parse_verdicts(data, asked, len(resume_lines(resume_text)), master_source_labels(master), mode)
     try:
