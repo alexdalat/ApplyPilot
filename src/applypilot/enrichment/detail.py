@@ -578,6 +578,12 @@ SITE_DELAYS = {
 RETRYABLE_STATUSES = {408, 429, 500, 502, 503, 504}
 PERMANENT_FAILURES = {404, 410, 451}
 
+# Cloudflare's interstitial carries an inline script setting _cf_chl_opt.
+# Normal pages on the same sites also load /cdn-cgi/challenge-platform/, so
+# that path is no signal.
+BOT_CHALLENGE_ERROR = "bot challenge"
+_BOT_CHALLENGE_JS = "() => [...document.scripts].some(s => s.text.includes('_cf_chl_opt'))"
+
 # Max enrichment retries before giving up and marking a job as permanently failed.
 MAX_DETAIL_RETRIES = 5
 
@@ -589,7 +595,7 @@ _RETRIABLE_PATTERNS = (
     "timeout", "LLM error", "Client error",
     "HTTP 408", "HTTP 429", "HTTP 500", "HTTP 502", "HTTP 503", "HTTP 504",
     "ERR_CONNECTION", "ERR_NAME_NOT_RESOLVED", "ERR_INTERNET_DISCONNECTED",
-    "net::ERR",
+    "net::ERR", BOT_CHALLENGE_ERROR,
 ) + _BROWSER_GONE_PATTERNS
 
 # Error strings that mean the posting is definitively gone.
@@ -757,7 +763,7 @@ def scrape_detail_page(page, url: str) -> dict:
 
     try:
         resp = page.goto(url, timeout=45000)
-        if resp and resp.status in PERMANENT_FAILURES:
+        if resp and resp.status in PERMANENT_FAILURES | RETRYABLE_STATUSES:
             result["error"] = f"HTTP {resp.status}"
             result["elapsed"] = time.time() - t0
             return result
@@ -772,6 +778,11 @@ def scrape_detail_page(page, url: str) -> dict:
             result["error"] = "timeout"
         else:
             result["error"] = err_str[:200]
+        result["elapsed"] = time.time() - t0
+        return result
+
+    if page.evaluate(_BOT_CHALLENGE_JS):
+        result["error"] = BOT_CHALLENGE_ERROR
         result["elapsed"] = time.time() - t0
         return result
 

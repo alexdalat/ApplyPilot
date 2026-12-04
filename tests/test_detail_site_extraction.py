@@ -2,7 +2,8 @@
 
 Fixtures are trimmed copies of pages fetched on 2026-12-04 through the
 enrichment browser. The browser is real; every request is answered from the
-fixtures and anything else is aborted, so the tests run offline.
+fixtures and the browser's proxy is a dead port, so nothing reaches
+the network.
 """
 
 from pathlib import Path
@@ -15,10 +16,15 @@ from applypilot.enrichment import detail
 FIXTURES = Path(__file__).parent / "fixtures" / "detail"
 
 WWR_JOB_URL = "https://weworkremotely.com/remote-jobs/oddball-integration-engineer"
+WWR_CHALLENGED_URL = "https://weworkremotely.com/remote-jobs/sitecare-wordpress-developer-1"
 STARTUP_JOBS_URL = "https://startup.jobs/ai-engineer-seekr-10928095"
+STARTUP_JOBS_CHALLENGED_URL = "https://startup.jobs/ai-engineer-knowunity-gmbh-10930794"
 BUILTIN_URL = "https://builtin.com/job/senior-agentic-software-engineer/12620034"
 
 HTTP_OK = 200
+HTTP_FORBIDDEN = 403
+HTTP_TOO_MANY = 429
+DEAD_PROXY = "http://127.0.0.1:9"
 
 
 def _html(name: str) -> str:
@@ -42,7 +48,7 @@ def browser():
     with sync_playwright() as p:
         if not Path(p.chromium.executable_path).exists():
             pytest.skip("patchright chromium is not installed")
-        b = p.chromium.launch(headless=True)
+        b = p.chromium.launch(headless=True, proxy={"server": DEAD_PROXY})
         yield b
         b.close()
 
@@ -70,6 +76,23 @@ def scrape(browser):
     yield _scrape
     for context in contexts:
         context.close()
+
+
+def _store(conn, url: str, result: dict) -> dict:
+    detail._mark_enrich_result(
+        conn, url,
+        status=result["status"],
+        full_description=result.get("full_description"),
+        application_url=result.get("application_url"),
+        error=result.get("error"),
+        tier=result.get("tier_used"),
+        retry_count=0,
+    )
+    conn.commit()
+    return dict(conn.execute(
+        "SELECT state, detail_error, detail_error_category, enrich_next_retry_at "
+        "FROM jobs WHERE url = ?", (url,),
+    ).fetchone())
 
 
 def test_weworkremotely_description_comes_from_json_ld_with_raw_newlines(scrape):
@@ -102,3 +125,40 @@ def test_builtin_job_that_failed_enrichment_yields_its_description(scrape):
 
     assert result["tier_used"] == 1
     assert "hospitality-specific software solutions" in result["full_description"]
+
+
+@pytest.mark.parametrize(("url", "fixture"), [
+    (STARTUP_JOBS_CHALLENGED_URL, "startup_jobs_cloudflare_challenge.html"),
+    (WWR_CHALLENGED_URL, "weworkremotely_cloudflare_challenge.html"),
+])
+def test_cloudflare_challenge_is_recorded_as_a_bot_challenge(scrape, url, fixture):
+    result = scrape(url, {url: (HTTP_FORBIDDEN, _html(fixture), {})})
+
+    assert result["status"] == "error"
+    assert result["error"] == detail.BOT_CHALLENGE_ERROR
+
+
+def test_cloudflare_challenge_leaves_the_job_queued_for_retry(scrape, tmp_db, seed_job):
+    conn = tmp_db()
+    seed_job(conn, url=STARTUP_JOBS_CHALLENGED_URL, state="discovered")
+    result = scrape(STARTUP_JOBS_CHALLENGED_URL, {
+        STARTUP_JOBS_CHALLENGED_URL: (HTTP_FORBIDDEN, _html("startup_jobs_cloudflare_challenge.html"), {}),
+    })
+
+    row = _store(conn, STARTUP_JOBS_CHALLENGED_URL, result)
+
+    assert row["state"] == "discovered"
+    assert row["detail_error_category"] == "retriable"
+    assert row["enrich_next_retry_at"] is not None
+
+
+def test_rate_limited_response_leaves_the_job_queued_for_retry(scrape, tmp_db, seed_job):
+    conn = tmp_db()
+    seed_job(conn, url=BUILTIN_URL, state="discovered")
+    result = scrape(BUILTIN_URL, {BUILTIN_URL: (HTTP_TOO_MANY, "Too Many Requests", {})})
+
+    row = _store(conn, BUILTIN_URL, result)
+
+    assert row["detail_error"] == "HTTP 429"
+    assert row["state"] == "discovered"
+    assert row["detail_error_category"] == "retriable"
