@@ -271,6 +271,7 @@ _TRUSTED_LOCAL_HOSTS = ("localhost", "127.0.0.1")
 _EXTENSION_SCHEME = "chrome-extension://"
 # Jobs the apply stage can still act on; the popup Jobs tab lists only these.
 _POPUP_JOB_STATES = ("ready_to_apply", "apply_failed", "needs_human")
+_ACCOUNT_PASSWORD_PATH = re.compile(r"/api/accounts/(?P<id>\d+)/password")
 _SOURCE_EXTENSION_MANIFEST = Path(__file__).parent / "extension" / "manifest.json"
 
 
@@ -410,6 +411,8 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 self._handle_prefs_get()
             elif self.path == "/api/accounts":
                 self._handle_accounts_list()
+            elif _ACCOUNT_PASSWORD_PATH.fullmatch(self.path):
+                self._handle_account_password()
             else:
                 self.send_response(404)
                 self._send_cors()
@@ -900,28 +903,35 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 self.wfile.write(str(e).encode())
 
         def _handle_accounts_list(self):
-            """List all rows in the accounts table for the credentials editor.
-
-            Returns full rows including passwords — the page is on
-            chrome-extension://{id} which is already a trusted origin for
-            this user. The UI hides passwords by default with a
-            click-to-reveal toggle.
-            """
+            """List the accounts table for the credentials editor, without passwords."""
             try:
                 from applypilot.database import get_connection
                 conn = get_connection()
                 rows = conn.execute(
-                    "SELECT id, site, domain, email, password, "
+                    "SELECT id, site, domain, email, "
+                    "       COALESCE(password, '') != '' AS has_password, "
                     "       created_at, job_url, notes "
                     "FROM accounts ORDER BY created_at DESC"
                 ).fetchall()
-                self._json_ok({"rows": [dict(r) for r in rows]})
+                self._json_ok({"rows": [{**dict(r), "has_password": bool(r["has_password"])}
+                                        for r in rows]})
             except Exception as e:
                 logger.debug("accounts_list error: %s", e)
                 self.send_response(500)
                 self._send_cors()
                 self.end_headers()
                 self.wfile.write(str(e).encode())
+
+        def _handle_account_password(self):
+            """One account's stored password, for the editor's reveal control."""
+            from applypilot.database import get_connection
+            row_id = int(_ACCOUNT_PASSWORD_PATH.fullmatch(self.path)["id"])
+            row = get_connection().execute(
+                "SELECT password FROM accounts WHERE id = ?", (row_id,)).fetchone()
+            if row is None:
+                self._refuse(404)
+                return
+            self._json_ok({"id": row_id, "password": row["password"]})
 
         def _handle_account_mutate(self):
             """Update or delete an account row by ID."""

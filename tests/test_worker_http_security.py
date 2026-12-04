@@ -115,7 +115,7 @@ def test_extension_origin_reads_accounts(server):
                                      origin=INSTALL_EXT_ORIGIN)
     assert status == 200
     assert headers["Access-Control-Allow-Origin"] == INSTALL_EXT_ORIGIN
-    assert json.loads(body)["rows"][0]["password"] == SECRET_PASSWORD
+    assert json.loads(body)["rows"][0]["email"] == "me@example.com"
 
 
 def test_extension_origin_saves_profile(server):
@@ -145,7 +145,7 @@ def test_other_extension_origin_is_refused(server):
 def test_request_without_origin_is_allowed(server):
     status, _, body = _request(server["port"], "GET", "/api/accounts")
     assert status == 200
-    assert json.loads(body)["rows"][0]["password"] == SECRET_PASSWORD
+    assert json.loads(body)["rows"][0]["email"] == "me@example.com"
 
 
 def test_rebound_host_header_is_refused(server):

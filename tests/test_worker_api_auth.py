@@ -31,6 +31,7 @@ ROUTES = [
     ("GET", "/api/qa"),
     ("GET", "/api/prefs/profile"),
     ("GET", "/api/accounts"),
+    ("GET", "/api/accounts/1/password"),
     ("GET", "/api/no-such-route"),
     ("POST", "/api/takeover"),
     ("POST", "/api/run-task"),
@@ -185,3 +186,29 @@ def test_deployed_extension_carries_the_token(server, tmp_path, monkeypatch):
 
     assert server["token"] in (ext / "config.js").read_text(encoding="utf-8")
     assert server["token"] in (ext / "background.js").read_text(encoding="utf-8")
+
+
+def test_accounts_list_carries_no_password(server):
+    status, _, body = _request(server["port"], "GET", "/api/accounts",
+                               token=server["token"], origin=EXTENSION_ORIGIN)
+
+    assert status == 200
+    assert SECRET_PASSWORD.encode() not in body
+    row = json.loads(body)["rows"][0]
+    assert "password" not in row
+    assert row["has_password"] is True
+
+
+def test_password_route_reveals_one_account_password(server):
+    status, _, body = _request(server["port"], "GET", "/api/accounts/1/password",
+                               token=server["token"], origin=EXTENSION_ORIGIN)
+
+    assert status == 200
+    assert json.loads(body) == {"id": 1, "password": SECRET_PASSWORD}
+
+
+def test_password_route_for_unknown_account_is_404(server):
+    status, _, _ = _request(server["port"], "GET", "/api/accounts/999/password",
+                            token=server["token"], origin=EXTENSION_ORIGIN)
+
+    assert status == 404

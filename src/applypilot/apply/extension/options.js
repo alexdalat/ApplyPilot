@@ -618,8 +618,10 @@ onSectionChange(name => {
 // ── Credentials section ───────────────────────────────────────────────────────
 //
 // Edit the accounts table — emails + passwords the agent created on
-// employer ATS sites during apply. Passwords show as ••••••• by default
-// with a per-row "show" toggle.
+// employer ATS sites during apply. The list carries no passwords; the
+// per-row "show" toggle fetches that row's password on demand. Save sends
+// a password only once it was revealed or typed, so an untouched row keeps
+// its stored one.
 
 let _credentialsRows = [];
 
@@ -643,7 +645,8 @@ function credRowHTML(r) {
     </td>
     <td style="padding:10px 14px">
       <div style="display:flex;gap:4px;align-items:center">
-        <input type="password" data-cred="password" value="${esc(r.password || '')}"
+        <input type="password" data-cred="password" value=""
+          placeholder="${r.has_password ? '••••••••' : '(none)'}"
           style="flex:1;padding:6px 8px;background:#0f172a;border:1px solid #2d2d4e;color:#e2e8f0;border-radius:4px;font-size:13px;font-family:monospace"/>
         <button class="btn btn-secondary" data-cred-action="reveal" data-id="${r.id}"
           style="padding:4px 8px;font-size:11px" title="Show password">👁</button>
@@ -711,6 +714,16 @@ async function credRowAction(btn) {
 
   if (action === 'reveal') {
     const pw = tr.querySelector('[data-cred="password"]');
+    if (!pw.dataset.loaded) {
+      try {
+        const data = await window.AP.probeWorkers(`/api/accounts/${id}/password`);
+        if (!pw.value) pw.value = data.password || '';
+        pw.dataset.loaded = '1';
+      } catch (e) {
+        alert(`Could not load password: ${e.message}`);
+        return;
+      }
+    }
     pw.type = pw.type === 'password' ? 'text' : 'password';
     btn.textContent = pw.type === 'password' ? '👁' : '🙈';
     return;
@@ -730,6 +743,7 @@ async function credRowAction(btn) {
   if (action === 'save') {
     const updates = {};
     tr.querySelectorAll('[data-cred]').forEach(inp => {
+      if (inp.dataset.cred === 'password' && !inp.dataset.loaded && !inp.value) return;
       updates[inp.dataset.cred] = inp.value;
     });
     btn.disabled = true;
