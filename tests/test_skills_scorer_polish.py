@@ -130,11 +130,23 @@ def test_rescoring_a_low_score_job_above_min_score_moves_it_to_scored(tmp_db, se
     assert current_state(conn, url) == "scored"
 
 
-def test_illegal_scoring_transition_raises(tmp_db, seed_job):
+@pytest.mark.parametrize("from_state", ["discovered", "enrich_failed"])
+def test_scoring_a_job_that_skipped_enrichment_records_both_steps(tmp_db, seed_job, from_state):
+    conn, url = _seed_unscored(tmp_db, seed_job, from_state)
+
+    _score(conn, url, config.DEFAULTS["min_score"])
+
+    assert current_state(conn, url) == "scored"
+    steps = sorted((h["from_state"], h["to_state"]) for h in state_history(conn, url))
+    assert steps == sorted([(from_state, "enriched"), ("enriched", "scored")])
+
+
+def test_low_score_for_a_job_that_skipped_enrichment_lands_in_low_score(tmp_db, seed_job):
     conn, url = _seed_unscored(tmp_db, seed_job, "discovered")
 
-    with pytest.raises(ValueError, match="discovered"):
-        _score(conn, url, config.DEFAULTS["min_score"])
+    _score(conn, url, config.DEFAULTS["min_score"] - 1)
+
+    assert current_state(conn, url) == "low_score"
 
 
 def test_rescoring_a_job_past_scoring_leaves_its_state(tmp_db, seed_job):

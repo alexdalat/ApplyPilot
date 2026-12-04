@@ -294,6 +294,9 @@ MAX_SCORE_RETRIES = 5
 # States a score decides. A rescore also visits jobs past these (tailored, applied, archived);
 # later stages own their state, so a refused transition there is expected and left alone.
 SCORE_DRIVEN_STATES = frozenset({"discovered", "enriched", "enrich_failed", "score_failed", "scored", "low_score"})
+# A scraper API can store the description at discovery, so a scorable job may never have
+# passed through the enrich stage. Scoring records that missing step first.
+UNENRICHED_STATES = frozenset({"discovered", "enrich_failed"})
 
 
 def _score_backoff_minutes(retry_count: int) -> int:
@@ -334,6 +337,9 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
                                  force=True)
             else:
                 to_state = "scored" if r["score"] >= _min_score else "low_score"
+                if current_state(conn, r["url"]) in UNENRICHED_STATES:
+                    transition_state(conn, r["url"], "enriched",
+                                     reason="description already stored when scored")
                 moved = transition_state(conn, r["url"], to_state,
                                          reason=f"scored {r['score']}/10",
                                          metadata={"score": r["score"],
