@@ -620,20 +620,35 @@ _PARKED_FOR_REQUEUE = (
 )
 
 
-def requeue_parked_jobs(conn) -> int:
-    """Return needs_human jobs from a previous session to the apply queue."""
+def requeue_parked_jobs(conn, no_hitl: bool = False) -> int:
+    """Return needs_human jobs from a previous session to the apply queue.
+
+    Unattended (``no_hitl``) starts count the parked try as an attempt and
+    re-queue only jobs acquire_job would still take; the rest stay parked.
+    Attended starts re-queue every parked job and lower its attempts to the
+    last one acquire_job allows, so a human gets the try.
+    """
+    max_attempts = config.DEFAULTS["max_apply_attempts"]
+    if no_hitl:
+        where = f"{_PARKED_FOR_REQUEUE} AND COALESCE(apply_attempts, 0) + 1 < ?"
+        where_params: tuple = (_NEVER_REQUEUE_REASON, max_attempts)
+        attempts, attempts_params = "COALESCE(apply_attempts, 0) + 1", ()
+    else:
+        where = _PARKED_FOR_REQUEUE
+        where_params = (_NEVER_REQUEUE_REASON,)
+        attempts, attempts_params = "MIN(COALESCE(apply_attempts, 0), ?)", (max_attempts - 1,)
     # P0.5 leak (d) from decision #31: pull URLs first, then bulk-update,
     # then emit per-row state transitions back to ready_to_apply.
     urls = [r[0] for r in conn.execute(
-        f"SELECT url FROM jobs WHERE {_PARKED_FOR_REQUEUE}", (_NEVER_REQUEUE_REASON,)
+        f"SELECT url FROM jobs WHERE {where}", where_params
     ).fetchall()]
     if not urls:
         return 0
     conn.execute(
         "UPDATE jobs SET apply_status=NULL, apply_category=NULL, "
         "needs_human_reason=NULL, needs_human_url=NULL, "
-        f"needs_human_instructions=NULL WHERE {_PARKED_FOR_REQUEUE}",
-        (_NEVER_REQUEUE_REASON,),
+        f"needs_human_instructions=NULL, apply_attempts={attempts} WHERE {where}",
+        attempts_params + where_params,
     )
     for url in urls:
         try:
@@ -689,7 +704,7 @@ def main(limit: int = 1, target_url: str | None = None,
     # Re-queue any jobs stuck in needs_human from a previous session.
     # Their Chrome windows are gone (killed by _kill_on_port() when workers start),
     # so reset them to NULL so they get picked up as normal jobs.
-    _nh_count = requeue_parked_jobs(get_connection())
+    _nh_count = requeue_parked_jobs(get_connection(), no_hitl=no_hitl)
     if _nh_count > 0:
         console.print(f"[yellow]Re-queued {_nh_count} needs_human job(s) from previous session[/yellow]")
         logger.info("Startup: re-queued %d needs_human jobs from previous session", _nh_count)
