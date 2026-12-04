@@ -2014,7 +2014,7 @@ def mark_job(url: str, status: str, reason: str | None = None) -> None:
 
 
 def reset_failed() -> int:
-    """Re-queue failed jobs that still have retries; permanent failures and manual skips stay.
+    """Re-queue failed jobs with zero attempts; permanent failures and manual skips stay.
 
     Returns:
         Number of jobs reset.
