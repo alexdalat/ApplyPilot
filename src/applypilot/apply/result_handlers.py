@@ -20,9 +20,21 @@ from applypilot import config
 
 logger = logging.getLogger(__name__)
 
-_SENTENCE_SPLIT = re.compile(r"[.!?\n]+")
-# "could not be successfully submitted" must not read as a success.
+_CLAUSE_SPLIT = re.compile(r"[.!?\n,;:]+")
+# "could not be successfully submitted" must not read as a success, while
+# "successfully submitted, no errors" must: a negation cancels only a phrase it
+# precedes within the same clause.
 _NEGATION = re.compile(r"\b(?:not|no|never|nothing|unable|cannot|failed)\b|n't")
+
+
+def _affirmed(phrase: str, clauses: list[str]) -> bool:
+    for clause in clauses:
+        start = clause.find(phrase)
+        while start != -1:
+            if not _NEGATION.search(clause[:start]):
+                return True
+            start = clause.find(phrase, start + 1)
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -87,9 +99,7 @@ def _infer_result_from_output(output: str) -> str | None:
     string for failures, or None if nothing can be inferred.
     """
     lower = output.lower()
-    affirmed = "\n".join(
-        s for s in _SENTENCE_SPLIT.split(lower) if not _NEGATION.search(s)
-    )
+    clauses = _CLAUSE_SPLIT.split(lower)
 
     # Check for successful application first — agent submitted but forgot RESULT:APPLIED
     success_phrases = [
@@ -111,10 +121,10 @@ def _infer_result_from_output(output: str) -> str | None:
         "successfully submitted",
     ]
     for phrase in strong_success:
-        if phrase in affirmed:
+        if _affirmed(phrase, clauses):
             return "applied"
     # Weaker indicators need 2+ matches
-    success_count = sum(1 for p in success_phrases if p in affirmed)
+    success_count = sum(1 for p in success_phrases if _affirmed(p, clauses))
     if success_count >= 2:
         return "applied"
 
