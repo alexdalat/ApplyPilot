@@ -598,8 +598,11 @@ _RETRIABLE_PATTERNS = (
     "net::ERR", BOT_CHALLENGE_ERROR,
 ) + _BROWSER_GONE_PATTERNS
 
+# weworkremotely.com answers a removed posting with a 301 to its home page.
+REMOVED_POSTING_ERROR = "posting removed: redirected to home page"
+
 # Error strings that mean the posting is definitively gone.
-_EXPIRED_PATTERNS = ("HTTP 404", "HTTP 410", "HTTP 451")
+_EXPIRED_PATTERNS = ("HTTP 404", "HTTP 410", "HTTP 451", REMOVED_POSTING_ERROR)
 
 # Errors that can never succeed regardless of retries.
 _PERMANENT_PATTERNS = (
@@ -778,6 +781,11 @@ def scrape_detail_page(page, url: str) -> dict:
             result["error"] = "timeout"
         else:
             result["error"] = err_str[:200]
+        result["elapsed"] = time.time() - t0
+        return result
+
+    if urlparse(page.url).path in ("", "/") and urlparse(url).path not in ("", "/"):
+        result["error"] = REMOVED_POSTING_ERROR
         result["elapsed"] = time.time() - t0
         return result
 

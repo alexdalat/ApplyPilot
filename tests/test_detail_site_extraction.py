@@ -2,10 +2,12 @@
 
 Fixtures are trimmed copies of pages fetched on 2026-12-04 through the
 enrichment browser. The browser is real; every request is answered from the
-fixtures and the browser's proxy is a dead port, so nothing reaches
-the network.
+fixtures or a loopback server, and the browser's proxy is a dead port, so
+nothing reaches the network.
 """
 
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
@@ -16,15 +18,18 @@ from applypilot.enrichment import detail
 FIXTURES = Path(__file__).parent / "fixtures" / "detail"
 
 WWR_JOB_URL = "https://weworkremotely.com/remote-jobs/oddball-integration-engineer"
+WWR_REMOVED_PATH = "/remote-jobs/toptal-smartsheet-expert-for-integrated-project-planning"
 WWR_CHALLENGED_URL = "https://weworkremotely.com/remote-jobs/sitecare-wordpress-developer-1"
 STARTUP_JOBS_URL = "https://startup.jobs/ai-engineer-seekr-10928095"
 STARTUP_JOBS_CHALLENGED_URL = "https://startup.jobs/ai-engineer-knowunity-gmbh-10930794"
 BUILTIN_URL = "https://builtin.com/job/senior-agentic-software-engineer/12620034"
 
 HTTP_OK = 200
+HTTP_MOVED = 301
 HTTP_FORBIDDEN = 403
 HTTP_TOO_MANY = 429
-DEAD_PROXY = "http://127.0.0.1:9"
+LOOPBACK = "127.0.0.1"
+DEAD_PROXY = f"http://{LOOPBACK}:9"
 
 
 def _html(name: str) -> str:
@@ -48,7 +53,7 @@ def browser():
     with sync_playwright() as p:
         if not Path(p.chromium.executable_path).exists():
             pytest.skip("patchright chromium is not installed")
-        b = p.chromium.launch(headless=True, proxy={"server": DEAD_PROXY})
+        b = p.chromium.launch(headless=True, proxy={"server": DEAD_PROXY, "bypass": LOOPBACK})
         yield b
         b.close()
 
@@ -162,3 +167,50 @@ def test_rate_limited_response_leaves_the_job_queued_for_retry(scrape, tmp_db, s
     assert row["detail_error"] == "HTTP 429"
     assert row["state"] == "discovered"
     assert row["detail_error_category"] == "retriable"
+
+
+@pytest.fixture
+def removed_posting_server():
+    """Loopback copy of weworkremotely.com answering a removed posting with 301 to /.
+
+    Route-fulfilled redirects are not followed by the browser, so this needs a real server.
+    """
+    home = _html("weworkremotely_home.html").encode()
+
+    class _Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == WWR_REMOVED_PATH:
+                self.send_response(HTTP_MOVED)
+                self.send_header("Location", "/")
+                self.end_headers()
+                return
+            self.send_response(HTTP_OK)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(home)
+
+        def log_message(self, *args):
+            pass
+
+    server = ThreadingHTTPServer((LOOPBACK, 0), _Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    yield f"http://{LOOPBACK}:{server.server_port}"
+    server.shutdown()
+
+
+def test_posting_redirected_to_the_home_page_is_expired(browser, removed_posting_server, tmp_db, seed_job):
+    url = removed_posting_server + WWR_REMOVED_PATH
+    conn = tmp_db()
+    seed_job(conn, url=url, state="discovered")
+    context = browser.new_context()
+    try:
+        result = detail.scrape_detail_page(context.new_page(), url)
+    finally:
+        context.close()
+
+    row = _store(conn, url, result)
+
+    assert result["full_description"] is None
+    assert row["state"] == "enrich_failed"
+    assert row["detail_error_category"] == "expired"
