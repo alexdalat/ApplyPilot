@@ -207,6 +207,9 @@ def _setup_searches() -> None:
     """Generate a searches.yaml from user input."""
     console.print(Panel("[bold]Step 3: Job Search Config[/bold]\nDefine what you're looking for."))
 
+    if not _confirm_replace(SEARCH_CONFIG_PATH):
+        return
+
     location = Prompt.ask("Target location (e.g. 'Remote', 'Canada', 'New York, NY')", default="Remote")
     distance_str = Prompt.ask("Search radius in miles (0 for remote-only)", default="0")
     try:
@@ -244,7 +247,7 @@ def _setup_searches() -> None:
         lines.append(f'  - query: "{role}"')
         lines.append(f"    tier: {min(i + 1, 3)}")
 
-    SEARCH_CONFIG_PATH.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _write_new(SEARCH_CONFIG_PATH, "\n".join(lines) + "\n")
     console.print(f"[green]Search config saved to {SEARCH_CONFIG_PATH}[/green]")
 
 
@@ -353,7 +356,7 @@ _OPTIONAL_FILE_KEYS = [
 ]
 
 
-def _setup_optional_files(profile: dict) -> None:
+def _setup_optional_files(profile: dict, profile_kept: bool) -> None:
     """Optionally copy documents into ~/.applypilot/files/ and record paths in profile."""
     console.print(Panel(
         "[bold]Step 6: Optional Documents (skip if not needed)[/bold]\n"
@@ -405,7 +408,9 @@ def _setup_optional_files(profile: dict) -> None:
 
     if files:
         profile["files"] = files
-        PROFILE_PATH.write_text(json.dumps(profile, indent=2, ensure_ascii=False), encoding="utf-8")
+        if profile_kept and not _confirm_replace(PROFILE_PATH):
+            return
+        _write_new(PROFILE_PATH, json.dumps(profile, indent=2, ensure_ascii=False))
         console.print("[green]Document paths saved to profile.json[/green]")
 
 
@@ -434,7 +439,10 @@ def run_wizard() -> None:
     console.print()
 
     # Step 2: Profile
+    profile_before = PROFILE_PATH.read_text(encoding="utf-8") if PROFILE_PATH.exists() else None
     profile = _setup_profile()
+    # Unchanged bytes mean the user kept the existing profile in step 2.
+    profile_kept = profile_before == PROFILE_PATH.read_text(encoding="utf-8")
     console.print()
 
     # Step 3: Search config
@@ -450,7 +458,7 @@ def run_wizard() -> None:
     console.print()
 
     # Step 6: Optional documents (profile photo, ID, certs)
-    _setup_optional_files(profile)
+    _setup_optional_files(profile, profile_kept)
     console.print()
 
     # Done — show tier status

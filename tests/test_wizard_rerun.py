@@ -123,3 +123,82 @@ def test_profile_survives_when_user_aborts_after_confirming_replace(tmp_path, mo
         init._setup_profile()
 
     assert json.loads(profile_path.read_text(encoding="utf-8")) == existing
+
+
+SEARCHES = 'queries:\n  - query: "Kept Role"\n    tier: 1\n'
+
+
+@pytest.fixture
+def searches_path(tmp_path, monkeypatch):
+    path = tmp_path / "searches.yaml"
+    path.write_text(SEARCHES, encoding="utf-8")
+    monkeypatch.setattr(init, "SEARCH_CONFIG_PATH", path)
+    return path
+
+
+def test_existing_searches_are_kept_by_default(searches_path, monkeypatch):
+    _answer_prompts(monkeypatch, prompt={"Target job titles": "New Role"})
+
+    init._setup_searches()
+
+    assert searches_path.read_text(encoding="utf-8") == SEARCHES
+
+
+def test_confirmed_searches_replacement_writes_new_roles(searches_path, monkeypatch):
+    _answer_prompts(monkeypatch, prompt={"Target job titles": "New Role"}, confirm={"Replace": True})
+
+    init._setup_searches()
+
+    text = searches_path.read_text(encoding="utf-8")
+    assert '  - query: "New Role"' in text.splitlines()
+    assert "Kept Role" not in text
+
+
+def test_searches_survive_when_user_aborts_after_confirming_replace(searches_path, monkeypatch):
+    _answer_prompts(monkeypatch, confirm={"Replace": True})
+
+    def _ctrl_c(text, *a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(init.Prompt, "ask", _ctrl_c)
+
+    with pytest.raises(KeyboardInterrupt):
+        init._setup_searches()
+
+    assert searches_path.read_text(encoding="utf-8") == SEARCHES
+
+
+@pytest.fixture
+def photo_setup(tmp_path, monkeypatch):
+    profile_path = tmp_path / "profile.json"
+    existing = {"personal": {"full_name": "Ada"}}
+    profile_path.write_text(json.dumps(existing), encoding="utf-8")
+    monkeypatch.setattr(init, "PROFILE_PATH", profile_path)
+    files_dir = tmp_path / "files"
+    monkeypatch.setattr(init, "FILES_DIR", files_dir)
+    photo = tmp_path / "me.png"
+    photo.write_bytes(b"png")
+    _answer_prompts(
+        monkeypatch,
+        prompt={"Profile photo / headshot file path": str(photo)},
+        confirm={"optional documents": True, "Add Profile photo": True},
+    )
+    return profile_path, existing
+
+
+def test_kept_profile_is_not_rewritten_by_document_step(photo_setup):
+    profile_path, existing = photo_setup
+
+    init._setup_optional_files(dict(existing), profile_kept=True)
+
+    assert json.loads(profile_path.read_text(encoding="utf-8")) == existing
+
+
+def test_document_paths_saved_to_profile_written_this_run(photo_setup):
+    profile_path, existing = photo_setup
+
+    init._setup_optional_files(dict(existing), profile_kept=False)
+
+    saved = json.loads(profile_path.read_text(encoding="utf-8"))
+    assert saved["files"] == {"profile_photo": "~/.applypilot/files/profile_photo.png"}
+    assert saved["personal"] == existing["personal"]
