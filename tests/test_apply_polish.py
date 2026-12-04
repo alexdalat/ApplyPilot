@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import hashlib
+import os
+import sys
 import threading
 import time
 
 import pytest
 
+from applypilot.apply import hitl
 from applypilot.apply.chrome import DRY_RUN_GATE_TIMEOUT_S, DryRunGate
 from applypilot.apply.result_handlers import _infer_result_from_output
 from test_dry_run_gate import (
@@ -16,7 +19,7 @@ from test_dry_run_gate import (
     cdp,  # noqa: F401  (fixture)
     chrome_port,  # noqa: F401  (fixture)
 )
-from test_dry_run_gate_failures import _FAILING_METHOD, _FakeChrome, _wait_for
+from test_dry_run_gate_failures import _FAILING_METHOD, _REPLY_WAIT_S, _FakeChrome, _wait_for
 from test_hitl_behavior import (
     STATUS_POLL_S,
     _post,
@@ -31,6 +34,8 @@ _TAB_CHURN = 60
 # A target closed mid-install can leave a call unanswered until the gate's timeout.
 _INSTALLS_SETTLE_S = DRY_RUN_GATE_TIMEOUT_S + 1
 _EARLIER_PAUSE_AGE_MS = 10 * 60 * 1000
+# _run_hitl checks its stop event every 5 s; wait past one check.
+_PAUSE_HOLD_S = 6.0
 
 
 @pytest.mark.parametrize("output", [
@@ -162,4 +167,28 @@ def test_resume_prompt_keeps_clicks_made_during_the_pause(paused_worker):  # noq
     _run_hitl(paused_worker)
 
     assert "This-Pause-Click" in paused_worker["relaunches"][0]["extra_context"]
+
+
+def _closed_stdin() -> object:
+    read_end, write_end = os.pipe()
+    os.close(write_end)
+    return os.fdopen(read_end)
+
+
+def test_stdin_end_of_file_does_not_end_the_pause(paused_worker, monkeypatch):  # noqa: F811
+    # A previous test's stdin reader may still be letting go of the fallback lock.
+    assert hitl._stdin_fallback_lock.acquire(timeout=_REPLY_WAIT_S)
+    hitl._stdin_fallback_lock.release()
+    monkeypatch.setattr(sys, "stdin", _closed_stdin())
+    stop = threading.Event()
+    worker = threading.Thread(target=_run_hitl, args=(paused_worker,),
+                              kwargs={"stop_event": stop}, daemon=True)
+    worker.start()
+    try:
+        time.sleep(_PAUSE_HOLD_S)
+
+        assert paused_worker["relaunches"] == []
+    finally:
+        stop.set()
+        worker.join(_PAUSE_HOLD_S)
 

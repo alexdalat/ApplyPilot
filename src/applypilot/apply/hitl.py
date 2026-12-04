@@ -676,8 +676,11 @@ def _run_hitl(
     if _stdin_fallback_lock.acquire(blocking=False):
         def _stdin_done_reader() -> None:
             try:
-                line = sys.stdin.readline().strip().lower()
-                if line in ("done", "d", "") and not hitl_event.is_set():
+                line = sys.stdin.readline()
+                # '' is end-of-file (stdin closed, e.g. under nohup): nobody typed done.
+                if not line:
+                    return
+                if line.strip().lower() in ("done", "d", "") and not hitl_event.is_set():
                     if add_event:
                         add_event(f"[W{worker_id}] stdin fallback: 'done' received")
                     hitl_event.set()
