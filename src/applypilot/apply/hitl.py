@@ -542,6 +542,17 @@ def _format_action_log(payload: dict) -> str | None:
     return f"USER ACTIONS DURING PAUSE:\n{body}"
 
 
+def _actions_since(payload: dict, since_ms: float) -> dict:
+    """``payload`` with only the events stamped at or after ``since_ms``.
+
+    The extension's per-worker log is never cleared: it also holds the
+    agent's own clicks and earlier pauses. Cutting it by the pause start
+    here keeps every event of this pause however many tabs post it.
+    """
+    return {**payload, "events": [e for e in payload.get("events") or []
+                                  if e["t"] >= since_ms]}
+
+
 def _await_action_log(job_hash: str) -> dict | None:
     """Pop the extension's action log for ``job_hash``, waiting up to ACTION_LOG_WAIT_S."""
     deadline = time.monotonic() + ACTION_LOG_WAIT_S
@@ -619,6 +630,8 @@ def _run_hitl(
         if update_state:
             update_state(worker_id, last_action=f"parked: {reason[:25]}")
         return None
+
+    pause_started_ms = time.time() * 1000
 
     # 3. HTTP listener + 4. banner + 5. done watcher.
     job_hash = hashlib.sha256(job["url"].encode()).hexdigest()[:12]
@@ -711,7 +724,8 @@ def _run_hitl(
     # (extension not ready, or user used the stdin fallback), we resume
     # without USER ACTIONS context.
     log_payload = _await_action_log(job_hash)
-    action_log_section = _format_action_log(log_payload) if log_payload else None
+    action_log_section = (_format_action_log(_actions_since(log_payload, pause_started_ms))
+                          if log_payload else None)
 
     # 10. Re-launch agent with transient-error retry.
     from applypilot.apply.launcher import run_job

@@ -1,6 +1,8 @@
 """Follow-up fixes in the apply stage: success inference, dry-run gate, HITL, --url selection."""
 from __future__ import annotations
 
+import hashlib
+import threading
 import time
 
 import pytest
@@ -15,11 +17,20 @@ from test_dry_run_gate import (
     chrome_port,  # noqa: F401  (fixture)
 )
 from test_dry_run_gate_failures import _FAILING_METHOD, _FakeChrome, _wait_for
+from test_hitl_behavior import (
+    STATUS_POLL_S,
+    _post,
+    _run_hitl,
+    _status,
+    banner_calls,  # noqa: F401  (fixture)
+    paused_worker,  # noqa: F401  (fixture)
+)
 
 _SESSION_NOT_FOUND = {"code": -32001, "message": "Session with given id not found."}
 _TAB_CHURN = 60
 # A target closed mid-install can leave a call unanswered until the gate's timeout.
 _INSTALLS_SETTLE_S = DRY_RUN_GATE_TIMEOUT_S + 1
+_EARLIER_PAUSE_AGE_MS = 10 * 60 * 1000
 
 
 @pytest.mark.parametrize("output", [
@@ -113,3 +124,42 @@ def test_gate_still_blocks_submit_in_a_tab_opened_after_tab_churn(chrome_port, c
         title = _title_after_clicking_submit(cdp, _open_form_tab(cdp))
 
     assert title == UNSUBMITTED_TITLE
+
+
+def _now_ms() -> float:
+    return time.time() * 1000
+
+
+def _user_clicks_done_after(paused, earlier_click: dict) -> None:
+    """Click Done; the extension's log holds an earlier click plus one made during this pause."""
+    port = paused["server_port"]
+    job_hash = hashlib.sha256(paused["job"]["url"].encode()).hexdigest()[:12]
+
+    def _user():
+        while _status(port) != "waiting_human":
+            time.sleep(STATUS_POLL_S)
+        this_pause_click = {"type": "click", "t": _now_ms(), "text": "This-Pause-Click"}
+        _post(port, f"/api/done/{job_hash}")
+        _post(port, f"/api/action-log/{job_hash}",
+              {"events": [earlier_click, this_pause_click], "snapshots": {}})
+
+    threading.Thread(target=_user, daemon=True).start()
+
+
+def test_resume_prompt_leaves_out_clicks_from_before_the_pause(paused_worker):  # noqa: F811
+    earlier = {"type": "click", "t": _now_ms() - _EARLIER_PAUSE_AGE_MS, "text": "Earlier-Click"}
+    _user_clicks_done_after(paused_worker, earlier)
+
+    _run_hitl(paused_worker)
+
+    assert "Earlier-Click" not in paused_worker["relaunches"][0]["extra_context"]
+
+
+def test_resume_prompt_keeps_clicks_made_during_the_pause(paused_worker):  # noqa: F811
+    earlier = {"type": "click", "t": _now_ms() - _EARLIER_PAUSE_AGE_MS, "text": "Earlier-Click"}
+    _user_clicks_done_after(paused_worker, earlier)
+
+    _run_hitl(paused_worker)
+
+    assert "This-Pause-Click" in paused_worker["relaunches"][0]["extra_context"]
+

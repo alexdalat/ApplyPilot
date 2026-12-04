@@ -158,8 +158,12 @@ def _run_hitl(paused, **kwargs):
         "Solve the CAPTCHA.", AGENT_TAB_URL, 5000, **kwargs)
 
 
-def _user_clicks_done(paused, action_log: dict | None) -> threading.Thread:
-    """Click Done in the banner, then let content.js post its log a moment later."""
+def _user_clicks_done(paused, action_log) -> threading.Thread:
+    """Click Done in the banner, then let content.js post its log a moment later.
+
+    ``action_log`` is None (no post) or a callable building the payload when
+    the user clicks, so its events carry timestamps from inside the pause.
+    """
     port = paused["server_port"]
     job_hash = hashlib.sha256(paused["job"]["url"].encode()).hexdigest()[:12]
 
@@ -169,7 +173,7 @@ def _user_clicks_done(paused, action_log: dict | None) -> threading.Thread:
         _post(port, f"/api/done/{job_hash}")
         if action_log is not None:
             time.sleep(ACTION_LOG_DELAY_S)
-            _post(port, f"/api/action-log/{job_hash}", action_log)
+            _post(port, f"/api/action-log/{job_hash}", action_log())
 
     thread = threading.Thread(target=_user, daemon=True)
     thread.start()
@@ -177,8 +181,9 @@ def _user_clicks_done(paused, action_log: dict | None) -> threading.Thread:
 
 
 def test_resumed_agent_gets_action_log_posted_after_done(paused_worker):
-    action_log = {"events": [{"type": "click", "t": 1, "text": "Submit-XYZ"}],
-                  "snapshots": {}}
+    def action_log():
+        return {"events": [{"type": "click", "t": time.time() * 1000, "text": "Submit-XYZ"}],
+                "snapshots": {}}
     _user_clicks_done(paused_worker, action_log)
 
     assert _run_hitl(paused_worker) == ("applied", 1000, [])
