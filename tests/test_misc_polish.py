@@ -54,3 +54,29 @@ def test_sequential_run_marks_discover_partial_without_failing_it(monkeypatch):
 
     assert [s["status"] for s in result["stages"]] == ["partial"]
     assert result["errors"] == {}
+
+
+def test_jobspy_with_failed_searches_reports_partial_with_count(monkeypatch):
+    from applypilot.discovery import jobspy
+    monkeypatch.setattr(
+        jobspy, "run_discovery",
+        lambda **kw: {"new": 4, "existing": 9, "errors": 2, "db_total": 13, "queries": 6},
+    )
+
+    stats = pipeline._run_discover(sources=["jobspy"])
+
+    assert stats["jobspy"] == "partial: 2 errors"
+    assert stats["status"] == "partial"
+
+
+def test_hackernews_thread_failure_reports_partial(monkeypatch):
+    from applypilot.discovery import hackernews
+    monkeypatch.setattr(
+        hackernews, "run_hn_discovery",
+        lambda **kw: {"new": 0, "skipped": 0, "errors": 1, "filtered": 0, "thread_title": None},
+    )
+
+    stats = pipeline._run_discover(sources=["hackernews"])
+
+    assert stats["hackernews"] == "partial: 1 errors"
+    assert stats["status"] == "partial"

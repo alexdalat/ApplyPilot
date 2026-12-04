@@ -132,9 +132,9 @@ def resolve_source_names(names: list[str]) -> list[str]:
 # ---------------------------------------------------------------------------
 
 def _scraper_status(result: dict) -> str:
-    """'ok', or 'partial: N errors' when some employers' crawls did not finish."""
+    """'ok', or 'partial: N errors' when some of the scraper's crawls did not finish."""
     errors = result["errors"]
-    # Workday returns an error count; the shared ATS crawl returns a list.
+    # Most scrapers return an error count; the shared ATS crawl returns a list.
     count = errors if isinstance(errors, int) else len(errors)
     return f"partial: {count} errors" if count else "ok"
 
@@ -161,8 +161,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
         console.print("  [cyan]JobSpy full crawl...[/cyan]")
         try:
             from applypilot.discovery.jobspy import run_discovery
-            run_discovery()
-            stats["jobspy"] = "ok"
+            stats["jobspy"] = _scraper_status(run_discovery())
         except Exception as e:
             log.error("JobSpy crawl failed: %s", e)
             console.print(f"  [red]JobSpy error:[/red] {e}")
@@ -174,8 +173,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
             console.print(f"  [cyan]JobSpy ({source_name})...[/cyan]")
             try:
                 from applypilot.discovery.jobspy import run_discovery
-                run_discovery(sites_override=sites)
-                stats[source_name] = "ok"
+                stats[source_name] = _scraper_status(run_discovery(sites_override=sites))
             except Exception as e:
                 log.error("JobSpy (%s) crawl failed: %s", source_name, e)
                 console.print(f"  [red]JobSpy ({source_name}) error:[/red] {e}")
@@ -272,7 +270,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
             hn_result = run_hn_discovery()
             new = hn_result.get("new", 0)
             console.print(f"  [dim]HN: {new} new jobs from '{hn_result.get('thread_title', '?')}'[/dim]")
-            stats["hackernews"] = "ok"
+            stats["hackernews"] = _scraper_status(hn_result)
         except Exception as e:
             log.error("HN discovery failed: %s", e)
             console.print(f"  [red]HN error:[/red] {e}")
