@@ -10,6 +10,7 @@ Three-tier extraction cascade (cheapest first):
   Tier 3: LLM-assisted extraction (1 LLM call)
 """
 
+import html
 import json
 import logging
 import random
@@ -251,7 +252,8 @@ def collect_detail_intelligence(page) -> dict:
 
     for el in page.query_selector_all('script[type="application/ld+json"]'):
         try:
-            data = json.loads(el.inner_text())
+            # strict=False: weworkremotely.com puts raw newlines inside JSON-LD strings.
+            data = json.loads(el.inner_text(), strict=False)
             intel["json_ld"].append(data)
         except Exception:
             pass
@@ -290,6 +292,9 @@ def extract_from_json_ld(intel: dict) -> dict | None:
         if not desc:
             continue
 
+        if "<" not in desc and "&lt;" in desc:
+            # weworkremotely.com entity-escapes the description HTML.
+            desc = html.unescape(desc)
         desc_clean = clean_description(desc)
         if len(desc_clean) < 50:
             continue
