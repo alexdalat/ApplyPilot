@@ -32,7 +32,8 @@ REPLY_EXCERPT_CHARS = 300
 # Terms this short ("Go", "R", "C") are ordinary words in other casings.
 CASE_SENSITIVE_MAX_LEN = 2
 WORD_END = r"(?![A-Za-z0-9+#])"
-# "C-suite", "R&D" and "Go-to-market" are compounds, not the languages C, R and Go.
+# "C-suite", "R&D" and "Go-to-market" are compounds, not the languages C, R and Go. All-caps
+# acronyms keep WORD_END: "AI-powered" and "ML-based" are literal mentions of AI and ML.
 SHORT_TERM_END = r"(?![A-Za-z0-9+#]|[-&][A-Za-z])"
 
 MATCHED, IMPLIED, DROPPED, ABSENT = "matched", "implied", "dropped", "absent"
@@ -320,17 +321,19 @@ def load_or_extract_skills(tailored_txt: Path, client_factory) -> list[Skill]:
 
 def term_pattern(terms: tuple[str, ...]) -> re.Pattern:
     """One regex matching any term as a whole word, tolerant of spacing/hyphen variants and plurals."""
-    folded, exact = [], []
+    folded, acronyms, exact = [], [], []
     for term in sorted(set(terms), key=len, reverse=True):
         words = [re.escape(w) for w in re.split(r"[\s\-]+", term) if w]
         if not words:
             continue
         body = r"[\s\-]+".join(words)
         if len(term) <= CASE_SENSITIVE_MAX_LEN:
-            exact.append(body)
+            (acronyms if len(term) > 1 and term.isupper() else exact).append(body)
         else:
             folded.append(body + (r"(?:e?s)?" if term[-1].isalpha() else ""))
     alternatives = [f"(?i:{'|'.join(folded)}){WORD_END}"] if folded else []
+    if acronyms:
+        alternatives.append(f"(?:{'|'.join(acronyms)}){WORD_END}")
     if exact:
         alternatives.append(f"(?:{'|'.join(exact)}){SHORT_TERM_END}")
     return re.compile(rf"(?<![A-Za-z0-9])(?:{'|'.join(alternatives)})")
