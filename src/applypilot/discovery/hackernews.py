@@ -120,7 +120,9 @@ def _prefilter_comment(text: str, accept_keywords: list[str]) -> bool:
     """Quick keyword check before spending LLM tokens on a comment."""
     if not text or len(text) < 50:
         return False
-    return matches_any(text, accept_keywords)
+    # Remote postings pass like the other scrapers' remote shortcut; a configured
+    # list holds only places, and comment prose no longer matches ", in" by accident.
+    return matches_any(text, [*accept_keywords, *_ACCEPT_KEYWORDS])
 
 
 def _extract_job(text: str) -> dict | None:

@@ -112,3 +112,9 @@ def test_hn_prefilter_skips_comment_naming_only_a_foreign_city():
 def test_hn_prefilter_keeps_comment_naming_a_configured_state():
     text = "Acme | Backend Engineer | Onsite in Seattle, Washington | Python, Postgres, Kafka | Full time"
     assert hackernews._prefilter_comment(text, PATTERNS)
+
+
+def test_hn_prefilter_keeps_remote_comment_that_names_no_configured_place():
+    text = ("Acme | Backend Engineer | REMOTE (US) | Full-time<p>We build payroll software "
+            "for small businesses. Stack: Go and Postgres. Interested? Email jobs@acme.dev")
+    assert hackernews._prefilter_comment(text, PATTERNS)
