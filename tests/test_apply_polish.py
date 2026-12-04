@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import sys
 import threading
 import time
 
 import pytest
+import typer
 
+from applypilot import cli, config
 from applypilot.apply import hitl
 from applypilot.apply.chrome import DRY_RUN_GATE_TIMEOUT_S, DryRunGate
 from applypilot.apply.result_handlers import _infer_result_from_output
@@ -36,6 +39,7 @@ _INSTALLS_SETTLE_S = DRY_RUN_GATE_TIMEOUT_S + 1
 _EARLIER_PAUSE_AGE_MS = 10 * 60 * 1000
 # _run_hitl checks its stop event every 5 s; wait past one check.
 _PAUSE_HOLD_S = 6.0
+_HINT = re.compile(r"applypilot ([a-z][\w-]*)")
 
 
 @pytest.mark.parametrize("output", [
@@ -192,3 +196,14 @@ def test_stdin_end_of_file_does_not_end_the_pause(paused_worker, monkeypatch):  
         stop.set()
         worker.join(_PAUSE_HOLD_S)
 
+
+def test_human_needed_alert_names_only_existing_commands(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(config, "PROFILE_PATH", tmp_path / "profile.json")
+    monkeypatch.setattr(hitl, "_send_desktop_notification", lambda *a: None)
+
+    hitl.notify_human_needed({"title": "Engineer", "site": "greenhouse", "fit_score": 9},
+                             "captcha", "https://boards.greenhouse.io/acme/jobs/1")
+
+    alert = capsys.readouterr().err
+    commands = typer.main.get_command(cli.app).commands
+    assert [c for c in _HINT.findall(alert) if c not in commands] == []

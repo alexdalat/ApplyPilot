@@ -463,7 +463,7 @@ def notify_human_needed(job: dict, reason: str, stuck_url: str) -> None:
         f"  Reason: {reason}\n"
         f"  URL:    {stuck_url}\n"
         f"  Action: {instructions}\n"
-        f"  Review: applypilot human-review\n"
+        f"  Resume: click Done in the browser banner\n"
         f"\a",
         file=sys.stderr, flush=True,
     )
