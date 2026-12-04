@@ -221,6 +221,7 @@ class TestSetupWorkerProfileExtensionWipe(unittest.TestCase):
 
         with (
             patch("applypilot.config.CHROME_WORKER_DIR", tmp),
+            patch("applypilot.config.APP_DIR", tmp),
             patch("applypilot.apply.chrome._suppress_restore_nag"),
             patch("applypilot.apply.chrome._remove_singleton_locks"),
             patch("applypilot.apply.chrome.shutil.copytree"),
