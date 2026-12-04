@@ -131,6 +131,21 @@ def resolve_source_names(names: list[str]) -> list[str]:
 # Individual stage runners
 # ---------------------------------------------------------------------------
 
+def _scraper_status(result: dict) -> str:
+    """'ok', or 'partial: N errors' when some employers' crawls did not finish."""
+    errors = result["errors"]
+    # Workday returns an error count; the shared ATS crawl returns a list.
+    count = errors if isinstance(errors, int) else len(errors)
+    return f"partial: {count} errors" if count else "ok"
+
+
+def _discover_status(stats: dict) -> str:
+    """'partial' when any scraper failed or finished with errors."""
+    if any(isinstance(v, str) and v != "ok" for v in stats.values()):
+        return "partial"
+    return "ok"
+
+
 def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
     """Stage: Job discovery — JobSpy, Workday, smart-extract, and HN scrapers.
 
@@ -170,8 +185,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
         console.print("  [cyan]Workday corporate scraper...[/cyan]")
         try:
             from applypilot.discovery.workday import run_workday_discovery
-            run_workday_discovery(workers=workers)
-            stats["workday"] = "ok"
+            stats["workday"] = _scraper_status(run_workday_discovery(workers=workers))
         except Exception as e:
             log.error("Workday scraper failed: %s", e)
             console.print(f"  [red]Workday error:[/red] {e}")
@@ -181,8 +195,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
         console.print("  [cyan]Greenhouse ATS scraper...[/cyan]")
         try:
             from applypilot.discovery.greenhouse import run_greenhouse_discovery
-            run_greenhouse_discovery(workers=workers)
-            stats["greenhouse"] = "ok"
+            stats["greenhouse"] = _scraper_status(run_greenhouse_discovery(workers=workers))
         except Exception as e:
             log.error("Greenhouse scraper failed: %s", e)
             console.print(f"  [red]Greenhouse error:[/red] {e}")
@@ -192,8 +205,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
         console.print("  [cyan]Lever ATS scraper...[/cyan]")
         try:
             from applypilot.discovery.lever import run_lever_discovery
-            run_lever_discovery(workers=workers)
-            stats["lever"] = "ok"
+            stats["lever"] = _scraper_status(run_lever_discovery(workers=workers))
         except Exception as e:
             log.error("Lever scraper failed: %s", e)
             console.print(f"  [red]Lever error:[/red] {e}")
@@ -203,8 +215,7 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
         console.print("  [cyan]Ashby ATS scraper...[/cyan]")
         try:
             from applypilot.discovery.ashby import run_ashby_discovery
-            run_ashby_discovery(workers=workers)
-            stats["ashby"] = "ok"
+            stats["ashby"] = _scraper_status(run_ashby_discovery(workers=workers))
         except Exception as e:
             log.error("Ashby scraper failed: %s", e)
             console.print(f"  [red]Ashby error:[/red] {e}")
@@ -267,6 +278,10 @@ def _run_discover(workers: int = 1, sources: list[str] | None = None) -> dict:
             console.print(f"  [red]HN error:[/red] {e}")
             stats["hackernews"] = f"error: {e}"
 
+    for name, status in stats.items():
+        if isinstance(status, str) and status.startswith("partial"):
+            console.print(f"  [yellow]{name}: {status}[/yellow]")
+    stats["status"] = _discover_status(stats)
     return stats
 
 
@@ -584,13 +599,6 @@ def _run_sequential(
             status = "ok"
             if isinstance(result, dict):
                 status = result.get("status", "ok")
-                if name == "discover":
-                    sub_errors = [
-                        f"{k}: {v}" for k, v in result.items()
-                        if isinstance(v, str) and v.startswith("error")
-                    ]
-                    if sub_errors:
-                        status = "partial"
 
         except Exception as e:
             elapsed = time.time() - t0
