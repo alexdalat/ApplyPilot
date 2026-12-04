@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { refresh } from "next/cache";
+import { refreshFailure } from "@/lib/refresh";
 import { keptPreviousReason } from "@/lib/retailor";
 import { dataDir, EXPORT_MODULE, pythonBin } from "@/lib/snapshot";
 
@@ -14,15 +15,21 @@ const RETAILOR_TIMEOUT_MS = 20 * 60_000;
 
 let inFlight: Promise<unknown> | null = null;
 
-/** Re-run the host-side export (skill extraction for new tailored jobs, then the JSON snapshot). */
-export async function refreshData(): Promise<void> {
+/** Re-run the host-side export (skill extraction for new tailored jobs, then the JSON snapshot); returns the reason when it failed. */
+export async function refreshData(): Promise<string | null> {
   inFlight ??= run(pythonBin(), ["-m", EXPORT_MODULE, dataDir()], {
     timeout: REFRESH_TIMEOUT_MS,
   }).finally(() => {
     inFlight = null;
   });
-  await inFlight;
+  let failed: string | null = null;
+  try {
+    await inFlight;
+  } catch (error) {
+    failed = refreshFailure(error);
+  }
   refresh();
+  return failed;
 }
 
 const retailoring = new Map<string, Promise<unknown>>();
