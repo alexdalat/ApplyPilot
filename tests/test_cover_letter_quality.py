@@ -10,6 +10,8 @@ Covers:
   instead of shipping the rejected letter
 """
 
+from pathlib import Path
+
 import pytest
 
 from applypilot.scoring.tailor import display_company
@@ -233,13 +235,22 @@ def test_cover_one_job_rejection_returns_no_path(monkeypatch, tmp_path):
 
 def test_cover_one_job_success_writes_letter(monkeypatch, tmp_path):
     from applypilot.scoring import cover_letter as cl
+    from applypilot.scoring import pdf
     monkeypatch.setattr(cl, "COVER_LETTER_DIR", tmp_path)
     monkeypatch.setattr(
         cl, "generate_cover_letter",
         lambda *a, **kw: (GOOD, {"passed": True, "errors": [], "warnings": []}),
     )
+    # Headless Chromium is an external boundary; write a stand-in PDF instead.
+    monkeypatch.setattr(
+        pdf, "render_pdf",
+        lambda html, output_path, metadata=None: Path(output_path).write_bytes(b"%PDF-stub"),
+    )
 
     result = cl._cover_one_job(JOB, "RESUME", PROFILE)
     assert result["path"] is not None
     assert result["path"].endswith("_CL.txt")
+    assert Path(result["path"]).read_text(encoding="utf-8") == GOOD
+    assert result["pdf_path"] == str(Path(result["path"]).with_suffix(".pdf"))
+    assert Path(result["pdf_path"]).read_bytes() == b"%PDF-stub"
     assert not list(tmp_path.glob("*_CL_rejected.txt"))
