@@ -32,6 +32,7 @@ MAX_ATTEMPTS = 5  # max cross-run retries before giving up
 # Re-tailoring stops once an application is underway: past these states the resume was already sent.
 RETAILOR_STATES = ("tailored", "ready_to_apply")
 RETAILOR_APPLY_STATUSES = (None, "failed")
+STAGING_SUFFIX = ".retailor-tmp"
 # Quota, auth and timeout failures of the CLI say nothing about the job; every later call would hit them too.
 CLI_OUTAGE_ERRORS = (ClaudeCliError, subprocess.TimeoutExpired)
 
@@ -216,39 +217,70 @@ def _report(outcome: TailorOutcome) -> dict:
     }
 
 
-def _tailor_one_job(job: dict, master: Master, profile: dict) -> dict:
-    """Tailor the master resume for a single job. Safe to call from multiple threads."""
+def _staged_name(path: Path) -> Path:
+    """Temporary sibling of `path`; same directory, so promoting it is an atomic rename."""
+    return path.with_name(f".{path.name}{STAGING_SUFFIX}")
+
+
+def _tailor_one_job(job: dict, master: Master, profile: dict, staging: list[Path] | None = None) -> dict:
+    """Tailor the master resume for a single job. Safe to call from multiple threads.
+
+    With `staging`, nothing apply reads is touched: an approved result's files are written under temporary
+    names (recorded in `staging` and in the result's ``staged`` pairs) for the caller to promote, and a failed
+    result writes nothing.
+    """
     from applypilot.scoring.pdf import _set_pdf_metadata
 
     prefix = _file_prefix(job, profile)
+    txt_path = TAILORED_DIR / f"{prefix}.txt"
+    staged: list[tuple[Path, Path]] = []
+
+    def target(final: Path) -> Path:
+        if staging is None:
+            return final
+        tmp = _staged_name(final)
+        staging.append(tmp)
+        staged.append((tmp, final))
+        return tmp
+
     with tempfile.TemporaryDirectory(prefix="applypilot_tex_") as work_dir:
         outcome = tailor_to_master(
             master, job, display_company(job), ClaudeCliClient(), Path(work_dir), prefix, _profile_links(profile)
         )
+        if staging is not None and outcome.status != STATUS_APPROVED:
+            log.warning("Re-tailor of %s did not pass (%s): %s", (job.get("title") or "")[:40],
+                        outcome.status, "; ".join(outcome.issues))
+            return _tailor_result(job, outcome, txt_path, None, [])
 
-        txt_path = TAILORED_DIR / f"{prefix}.txt"
+        job_text = (
+            f"Title: {job['title']}\n"
+            f"Company: {display_company(job) or 'unknown'}\n"
+            f"Source: {job['site']}\n"
+            f"Location: {job.get('location', 'N/A')}\n"
+            f"Score: {job.get('fit_score', 'N/A')}\n"
+            f"URL: {job['url']}\n\n"
+            f"{job.get('full_description', '')}"
+        )
+        target(TAILORED_DIR / f"{prefix}_JOB.txt").write_text(job_text, encoding="utf-8")
+        target(TAILORED_DIR / f"{prefix}_REPORT.json").write_text(json.dumps(_report(outcome), indent=2), encoding="utf-8")
         pdf_path = None
-        if outcome.draft:
-            txt_path.write_text(to_plain_text(tailored_master(with_links(master, outcome.links), outcome.draft)), encoding="utf-8")
         if outcome.status == STATUS_APPROVED:
-            shutil.copy(outcome.tex_path, TAILORED_DIR / f"{prefix}.tex")
+            shutil.copy(outcome.tex_path, target(TAILORED_DIR / f"{prefix}.tex"))
             pdf_path = tailored_document(txt_path, "pdf")
             pdf_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(outcome.pdf_path, pdf_path)
-            _set_pdf_metadata(str(pdf_path), _pdf_metadata(job, profile))
+            pdf_out = target(pdf_path)
+            shutil.copy(outcome.pdf_path, pdf_out)
+            _set_pdf_metadata(str(pdf_out), _pdf_metadata(job, profile))
+        if outcome.draft:
+            text = to_plain_text(tailored_master(with_links(master, outcome.links), outcome.draft))
+            target(txt_path).write_text(text, encoding="utf-8")
 
-    (TAILORED_DIR / f"{prefix}_JOB.txt").write_text(
-        f"Title: {job['title']}\n"
-        f"Company: {display_company(job) or 'unknown'}\n"
-        f"Source: {job['site']}\n"
-        f"Location: {job.get('location', 'N/A')}\n"
-        f"Score: {job.get('fit_score', 'N/A')}\n"
-        f"URL: {job['url']}\n\n"
-        f"{job.get('full_description', '')}",
-        encoding="utf-8",
-    )
-    (TAILORED_DIR / f"{prefix}_REPORT.json").write_text(json.dumps(_report(outcome), indent=2), encoding="utf-8")
+    return _tailor_result(job, outcome, txt_path, pdf_path, staged)
 
+
+def _tailor_result(
+    job: dict, outcome: TailorOutcome, txt_path: Path, pdf_path: Path | None, staged: list[tuple[Path, Path]],
+) -> dict:
     return {
         "url": job["url"],
         "path": str(txt_path),
@@ -258,6 +290,7 @@ def _tailor_one_job(job: dict, master: Master, profile: dict) -> dict:
         "status": outcome.status,
         "attempts": outcome.llm_calls,
         "links": outcome.links,
+        "staged": staged,
     }
 
 
@@ -312,7 +345,7 @@ def _mark_tailor_result(
 
 
 def _tailor_batch(
-    jobs: list[dict], master: Master, profile: dict, workers: int,
+    jobs: list[dict], master: Master, profile: dict, workers: int, staging: list[Path] | None = None,
 ) -> tuple[list[dict], BaseException | None]:
     """Tailor each job, in parallel when workers > 1; a job that raises becomes an ``error`` result.
 
@@ -335,7 +368,7 @@ def _tailor_batch(
         except Exception as e:
             result = {
                 "url": job["url"], "title": job.get("title") or "", "site": job["site"],
-                "status": "error", "attempts": 0, "path": None, "pdf_path": None,
+                "status": "error", "attempts": 0, "path": None, "pdf_path": None, "staged": [],
             }
             log.error("[ERROR] %s -- %s", (job.get("title") or "")[:40], e)
         completed += 1
@@ -351,7 +384,7 @@ def _tailor_batch(
 
     if workers > 1:
         with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = {pool.submit(_tailor_one_job, job, master, profile): job for job in jobs}
+            futures = {pool.submit(_tailor_one_job, job, master, profile, staging): job for job in jobs}
             for future in as_completed(futures):
                 if future.cancelled():
                     continue
@@ -361,7 +394,7 @@ def _tailor_batch(
                         pending.cancel()
     else:
         for job in jobs:
-            record(job, lambda: _tailor_one_job(job, master, profile))
+            record(job, lambda: _tailor_one_job(job, master, profile, staging))
             if outage:
                 break
 
@@ -515,7 +548,9 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
 
     An approved resume replaces the old one and clears the cover letter so the cover stage rewrites it
     from the new resume. A failed re-tailor keeps the previous resume and state, and so does a job that
-    apply took on while it was being re-tailored (counted as skipped).
+    apply took on while it was being re-tailored (counted as skipped). Apply may read a job's files at any
+    moment, so the new set is written under temporary names and renamed into place only inside the
+    transaction that confirms the job is still re-tailorable.
     """
     profile = load_profile()
     master = load_master(MASTER_RESUME_PATH)
@@ -526,47 +561,53 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
         log.info("No tailored jobs older than the master resume.")
         return {"approved": 0, "failed": 0, "errors": 0, "skipped": 0, "elapsed": 0.0}
 
-    previous = {job["url"]: Path(job["tailored_resume_path"]).read_text(encoding="utf-8") for job in jobs}
     log.info("Re-tailoring %d jobs from the current master (workers=%d)...", len(jobs), workers)
     t0 = time.time()
-    results, outage = _tailor_batch(jobs, master, profile, workers)
-    by_url = {job["url"]: job for job in jobs}
-    now = datetime.now(timezone.utc).isoformat()
+    staging: list[Path] = []
+    try:
+        results, outage = _tailor_batch(jobs, master, profile, workers, staging)
+        by_url = {job["url"]: job for job in jobs}
+        now = datetime.now(timezone.utc).isoformat()
+        for r in results:
+            if r["status"] != STATUS_APPROVED:
+                log.warning("Kept the previous resume for %s (%s)", r["title"][:40], r["status"])
 
-    def keep_previous(r: dict, why: str) -> None:
-        Path(by_url[r["url"]]["tailored_resume_path"]).write_text(previous[r["url"]], encoding="utf-8")
-        log.warning("Kept the previous resume for %s (%s)", r["title"][:40], why)
+        approved = [r for r in results if r["status"] == STATUS_APPROVED]
+        moved_on: list[dict] = []
+        promoted: set[str] = set()
 
-    approved = [r for r in results if r["status"] == STATUS_APPROVED]
-    for r in results:
-        if r["status"] != STATUS_APPROVED:
-            # The failed draft may have overwritten the .txt; the old .tex/.pdf were left alone.
-            keep_previous(r, r["status"])
+        def _flush(conn, approved):
+            moved_on.clear()  # write_with_retry reruns the whole batch after a lock
+            # Apply takes its lock with BEGIN IMMEDIATE, so holding the write lock from the check through the
+            # renames means apply sees either the previous files with the previous row, or the new ones.
+            conn.execute("BEGIN IMMEDIATE")
+            for r in approved:
+                # Apply selects jobs by apply_status, not state, so it may have taken this one during the LLM phase.
+                state, apply_status = conn.execute(
+                    "SELECT state, apply_status FROM jobs WHERE url=?", (r["url"],)
+                ).fetchone()
+                # An apply_status the job already had when it was selected (e.g. 'manual') is not a move.
+                apply_moved = apply_status != by_url[r["url"]]["apply_status"] and apply_status not in RETAILOR_APPLY_STATUSES
+                if state not in RETAILOR_STATES or apply_moved:
+                    moved_on.append(r)
+                    continue
+                _mark_tailor_result(conn, r["url"], r["status"], r["path"], links=r["links"],
+                                    attempts=r["attempts"], now=now)
+                conn.execute(
+                    "UPDATE jobs SET cover_letter_path=NULL, cover_letter_at=NULL, cover_attempts=0 WHERE url=?",
+                    (r["url"],),
+                )
+                if r["url"] not in promoted:
+                    for tmp, final in r["staged"]:
+                        os.replace(tmp, final)
+                    promoted.add(r["url"])
 
-    moved_on: list[dict] = []
-
-    def _flush(conn, approved):
-        moved_on.clear()  # write_with_retry reruns the whole batch after a lock
-        for r in approved:
-            # Apply selects jobs by apply_status, not state, so it may have taken this one during the LLM phase.
-            state, apply_status = conn.execute(
-                "SELECT state, apply_status FROM jobs WHERE url=?", (r["url"],)
-            ).fetchone()
-            # An apply_status the job already had when it was selected (e.g. 'manual') is not a move.
-            apply_moved = apply_status != by_url[r["url"]]["apply_status"] and apply_status not in RETAILOR_APPLY_STATUSES
-            if state not in RETAILOR_STATES or apply_moved:
-                moved_on.append(r)
-                continue
-            _mark_tailor_result(conn, r["url"], r["status"], r["path"], links=r["links"],
-                                attempts=r["attempts"], now=now)
-            conn.execute(
-                "UPDATE jobs SET cover_letter_path=NULL, cover_letter_at=NULL, cover_attempts=0 WHERE url=?",
-                (r["url"],),
-            )
-
-    write_with_retry(conn, _flush, conn, approved)
+        write_with_retry(conn, _flush, conn, approved)
+    finally:
+        for tmp in staging:
+            tmp.unlink(missing_ok=True)
     for r in moved_on:
-        keep_previous(r, "apply took the job meanwhile")
+        log.warning("Kept the previous resume for %s (apply took the job meanwhile)", r["title"][:40])
     if outage:
         raise outage
     stats = _status_counts(results)
