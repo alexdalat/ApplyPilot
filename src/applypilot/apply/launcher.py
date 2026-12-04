@@ -128,6 +128,10 @@ _GATE_WATCH_POLL_S = 0.5
 STALE_LOCK_MINUTES = 120
 LOCK_HEARTBEAT_SECONDS = 10 * 60
 
+# apply_attempts value that retires a job for good: above any retry cap, so
+# acquire_job never picks it and reset_failed never re-queues it.
+PERMANENT_FAILURE_ATTEMPTS = 99
+
 # Scraped site names can hold path separators (HN sites are "HN: {company}"),
 # which would point the per-job log file at a missing subdirectory.
 _LOG_NAME_UNSAFE = re.compile(r"[^A-Za-z0-9_.-]+")
@@ -1873,7 +1877,7 @@ def mark_result(url: str, status: str, error: str | None = None,
                          metadata={"duration_ms": duration_ms, "task_id": task_id},
                          force=True)
     else:
-        attempts = 99 if permanent else "COALESCE(apply_attempts, 0) + 1"
+        attempts = PERMANENT_FAILURE_ATTEMPTS if permanent else "COALESCE(apply_attempts, 0) + 1"
         category = categorize_apply_result(status, error)
         _db_retry_execute(conn, f"""
             UPDATE jobs SET apply_status = ?, apply_error = ?,
@@ -1988,10 +1992,10 @@ def mark_job(url: str, status: str, reason: str | None = None) -> None:
         category = categorize_apply_result("failed", error)
         _db_retry_execute(conn, """
             UPDATE jobs SET apply_status = 'failed', apply_error = ?,
-                           apply_attempts = 99, agent_id = NULL,
+                           apply_attempts = ?, agent_id = NULL,
                            apply_category = ?
             WHERE url = ?
-        """, (error, category, url))
+        """, (error, PERMANENT_FAILURE_ATTEMPTS, category, url))
     
     state_map = {
         "applied":      "applied",
@@ -2010,32 +2014,28 @@ def mark_job(url: str, status: str, reason: str | None = None) -> None:
 
 
 def reset_failed() -> int:
-    """Reset all failed jobs so they can be retried.
+    """Re-queue failed jobs that still have retries; permanent failures and manual skips stay.
 
     Returns:
         Number of jobs reset.
     """
     conn = get_connection()
+    retryable = ("apply_status = 'failed' "
+                 "AND COALESCE(apply_attempts, 0) < ?")
+    params = (PERMANENT_FAILURE_ATTEMPTS,)
     # Collect URLs before the bulk UPDATE so we can emit individual transitions.
     urls_to_reset = [
-        r[0] for r in conn.execute("""
-            SELECT url FROM jobs
-            WHERE apply_status = 'failed'
-              OR (apply_status IS NOT NULL AND apply_status != 'applied'
-                  AND apply_status != 'in_progress'
-                  AND apply_status != 'needs_human')
-        """).fetchall()
+        r[0] for r in conn.execute(
+            f"SELECT url FROM jobs WHERE {retryable}", params
+        ).fetchall()
     ]
-    cursor = _db_retry_execute(conn, """
+    cursor = _db_retry_execute(conn, f"""
         UPDATE jobs SET apply_status = NULL, apply_error = NULL,
                        apply_attempts = 0, agent_id = NULL,
                        apply_category = NULL
-        WHERE apply_status = 'failed'
-          OR (apply_status IS NOT NULL AND apply_status != 'applied'
-              AND apply_status != 'in_progress'
-              AND apply_status != 'needs_human')
-    """)
-    
+        WHERE {retryable}
+    """, params)
+
     for u in urls_to_reset:
         transition_state(conn, u, "ready_to_apply",
             reason="reset_failed — re-queued",
