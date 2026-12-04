@@ -32,6 +32,7 @@ from patchright.sync_api import sync_playwright
 from applypilot import config
 from applypilot.config import CONFIG_DIR
 from applypilot.database import _resolve_url, init_db, get_stats, write_with_retry
+from applypilot.discovery.location_match import matches_any
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -74,9 +75,8 @@ def _location_ok(location: str | None, accept: list[str], reject: list[str]) -> 
     for r in reject:
         if r.lower() in loc:
             return False
-    for a in accept:
-        if a.lower() in loc:
-            return True
+    if matches_any(loc, accept):
+        return True
     return False
 
 

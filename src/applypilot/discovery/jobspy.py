@@ -51,6 +51,7 @@ except Exception:
 
 from applypilot import config
 from applypilot.database import get_connection, init_db, write_with_retry
+from applypilot.discovery.location_match import matches_any
 
 log = logging.getLogger(__name__)
 
@@ -142,9 +143,8 @@ def _location_ok(location: str | None, accept: list[str], reject: list[str]) -> 
             return False
 
     # Accept matches
-    for a in accept:
-        if a.lower() in loc:
-            return True
+    if matches_any(loc, accept):
+        return True
 
     # No match -- reject unknown
     return False

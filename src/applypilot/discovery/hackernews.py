@@ -26,6 +26,7 @@ import httpx
 
 from applypilot import config
 from applypilot.database import init_db, write_with_retry
+from applypilot.discovery.location_match import matches_any
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -119,8 +120,7 @@ def _prefilter_comment(text: str, accept_keywords: list[str]) -> bool:
     """Quick keyword check before spending LLM tokens on a comment."""
     if not text or len(text) < 50:
         return False
-    lower = text.lower()
-    return any(kw in lower for kw in accept_keywords)
+    return matches_any(text, accept_keywords)
 
 
 def _extract_job(text: str) -> dict | None:

@@ -22,6 +22,7 @@ import yaml
 
 from applypilot import config
 from applypilot.config import CONFIG_DIR
+from applypilot.discovery.location_match import matches_any
 
 log = logging.getLogger(__name__)
 
@@ -101,8 +102,8 @@ def _load_location_filter(search_cfg: dict | None = None):
 def _location_ok(location: str | None, accept: list[str]) -> bool:
     """Return True if location passes the user's filter.
 
-    Remote is always accepted. Otherwise location must contain one of the
-    accept patterns (case-insensitive).
+    Remote is always accepted. Otherwise location must match one of the
+    accept patterns (see location_match.matching_pattern).
     """
     if not location:
         # Empty location — let it through (some Greenhouse jobs omit location).
@@ -112,7 +113,7 @@ def _location_ok(location: str | None, accept: list[str]) -> bool:
         return True
     if not accept:
         return True
-    return any(a.lower() in loc for a in accept)
+    return matches_any(loc, accept)
 
 
 # ── HTTP fetch ────────────────────────────────────────────────────────
