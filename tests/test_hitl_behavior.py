@@ -102,11 +102,16 @@ ACTION_LOG_DELAY_S = 1.0
 STATUS_POLL_S = 0.05
 
 
+def _auth() -> dict:
+    from applypilot.apply.chrome import WORKER_API_TOKEN_HEADER, get_or_create_worker_api_token
+    return {WORKER_API_TOKEN_HEADER: get_or_create_worker_api_token()}
+
+
 def _post(port: int, path: str, payload: dict | None = None) -> None:
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
         data=json.dumps(payload or {}).encode(),
-        headers={"Content-Type": "application/json"},
+        headers={"Content-Type": "application/json", **_auth()},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=2):
@@ -114,7 +119,8 @@ def _post(port: int, path: str, payload: dict | None = None) -> None:
 
 
 def _status(port: int) -> str:
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/status", timeout=2) as r:
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/status", headers=_auth())
+    with urllib.request.urlopen(req, timeout=2) as r:
         return json.load(r)["status"]
 
 

@@ -60,8 +60,11 @@ def server(tmp_db, tmp_path, monkeypatch):
 
 def _request(port, method, path, body=None, origin=None, host=None,
              content_type="application/json", extra_headers=None):
+    from applypilot.apply.chrome import WORKER_API_TOKEN_HEADER, get_or_create_worker_api_token
+
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    headers = {"Host": host or f"127.0.0.1:{port}"}
+    headers = {"Host": host or f"127.0.0.1:{port}",
+               WORKER_API_TOKEN_HEADER: get_or_create_worker_api_token()}
     if origin:
         headers["Origin"] = origin
     if body is not None:

@@ -25,13 +25,22 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 # Helpers: minimal in-process worker-server for endpoint tests
 # ---------------------------------------------------------------------------
 
-def _start_test_server(state: dict, hitl_event: threading.Event,
+def _start_test_server(case: unittest.TestCase, state: dict, hitl_event: threading.Event,
                        worker_id: int = 0) -> int:
     """Start a real instance of _start_worker_listener on an OS-assigned port.
 
-    Returns port.
+    The install token goes to a temp app dir. Returns port.
     """
+    import tempfile
+
+    from applypilot import config
     from applypilot.apply import launcher as lmod
+
+    app_dir = tempfile.TemporaryDirectory()
+    case.addCleanup(app_dir.cleanup)
+    app_dir_patch = patch.object(config, "APP_DIR", Path(app_dir.name))
+    app_dir_patch.start()
+    case.addCleanup(app_dir_patch.stop)
 
     # Reset global dicts to avoid cross-test pollution
     lmod._worker_state.clear()
@@ -49,6 +58,15 @@ def _start_test_server(state: dict, hitl_event: threading.Event,
     lmod._worker_state[worker_id].update(state)
 
     return port
+
+
+def _auth() -> dict:
+    from applypilot.apply.chrome import WORKER_API_TOKEN_HEADER, get_or_create_worker_api_token
+    return {WORKER_API_TOKEN_HEADER: get_or_create_worker_api_token()}
+
+
+def _get(url: str) -> urllib.request.Request:
+    return urllib.request.Request(url, headers=_auth())
 
 
 # ---------------------------------------------------------------------------
@@ -73,7 +91,7 @@ class TestDoneEndpoint(unittest.TestCase):
             "mini_proc": None,
             "saved_instruction": None,
         }
-        self.port = _start_test_server(self.state, self.hitl_event)
+        self.port = _start_test_server(self, self.state, self.hitl_event)
 
     def tearDown(self):
         from applypilot.apply import launcher as lmod
@@ -84,7 +102,7 @@ class TestDoneEndpoint(unittest.TestCase):
         req = urllib.request.Request(
             f"http://localhost:{self.port}/api/done",
             data=b"{}",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **_auth()},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -97,7 +115,7 @@ class TestDoneEndpoint(unittest.TestCase):
         req = urllib.request.Request(
             f"http://localhost:{self.port}/api/done",
             data=b"{}",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **_auth()},
             method="POST",
         )
         urllib.request.urlopen(req, timeout=5).close()
@@ -109,7 +127,7 @@ class TestDoneEndpoint(unittest.TestCase):
             req = urllib.request.Request(
                 f"http://localhost:{self.port}/api/done",
                 data=b"{}",
-                headers={"Content-Type": "application/json"},
+                headers={"Content-Type": "application/json", **_auth()},
                 method="POST",
             )
             with urllib.request.urlopen(req, timeout=5) as resp:
@@ -121,7 +139,7 @@ class TestDoneEndpoint(unittest.TestCase):
         req = urllib.request.Request(
             f"http://localhost:{self.port}/api/done",
             data=b"{}",
-            headers={"Content-Type": "application/json"},
+            headers={"Content-Type": "application/json", **_auth()},
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -149,7 +167,7 @@ class TestStatusEndpoint(unittest.TestCase):
             "mini_proc": None,
             "saved_instruction": None,
         }
-        self.port = _start_test_server(self.state, threading.Event())
+        self.port = _start_test_server(self, self.state, threading.Event())
 
     def tearDown(self):
         from applypilot.apply import launcher as lmod
@@ -157,7 +175,7 @@ class TestStatusEndpoint(unittest.TestCase):
 
     def _get_status(self) -> dict:
         with urllib.request.urlopen(
-            f"http://localhost:{self.port}/api/status", timeout=5
+            _get(f"http://localhost:{self.port}/api/status"), timeout=5
         ) as resp:
             return json.loads(resp.read())
 
@@ -206,7 +224,7 @@ class TestFocusEndpoint(unittest.TestCase):
             "mini_proc": None,
             "saved_instruction": None,
         }
-        self.port = _start_test_server(self.state, threading.Event())
+        self.port = _start_test_server(self, self.state, threading.Event())
 
     def tearDown(self):
         from applypilot.apply import launcher as lmod
@@ -214,7 +232,7 @@ class TestFocusEndpoint(unittest.TestCase):
 
     def test_focus_returns_200(self):
         with urllib.request.urlopen(
-            f"http://localhost:{self.port}/api/focus", timeout=5
+            _get(f"http://localhost:{self.port}/api/focus"), timeout=5
         ) as resp:
             self.assertEqual(resp.status, 200)
 
@@ -222,7 +240,7 @@ class TestFocusEndpoint(unittest.TestCase):
         from applypilot.apply import launcher as lmod
         before = time.time()
         urllib.request.urlopen(
-            f"http://localhost:{self.port}/api/focus", timeout=5
+            _get(f"http://localhost:{self.port}/api/focus"), timeout=5
         ).close()
         after = time.time()
         # Read from the handler's internal state dict (not self.state, which is
@@ -238,7 +256,7 @@ class TestFocusEndpoint(unittest.TestCase):
             patch("applypilot.apply.chrome.bring_to_foreground_pid") as mock_pid,
         ):
             urllib.request.urlopen(
-                f"http://localhost:{self.port}/api/focus", timeout=5
+                _get(f"http://localhost:{self.port}/api/focus"), timeout=5
             ).close()
         mock_cdp.assert_called_once()
         mock_pid.assert_called_once_with(99999)
@@ -246,10 +264,10 @@ class TestFocusEndpoint(unittest.TestCase):
     def test_focus_status_reflects_last_focused(self):
         """After /api/focus, /api/status returns the updated lastFocused."""
         urllib.request.urlopen(
-            f"http://localhost:{self.port}/api/focus", timeout=5
+            _get(f"http://localhost:{self.port}/api/focus"), timeout=5
         ).close()
         with urllib.request.urlopen(
-            f"http://localhost:{self.port}/api/status", timeout=5
+            _get(f"http://localhost:{self.port}/api/status"), timeout=5
         ) as resp:
             data = json.loads(resp.read())
         self.assertGreater(data["lastFocused"], 0)

@@ -23,14 +23,16 @@ def _free_port() -> int:
 
 
 @pytest.fixture
-def fallback_listener(monkeypatch):
-    from applypilot.apply import hitl, launcher
+def fallback_listener(monkeypatch, tmp_path):
+    from applypilot import config
+    from applypilot.apply import chrome, hitl, launcher
 
+    monkeypatch.setattr(config, "APP_DIR", tmp_path)
     monkeypatch.setattr(launcher, "_worker_state", {})
     monkeypatch.setattr(hitl, "HITL_LISTEN_BASE_PORT", _free_port() - WORKER_ID)
     done = threading.Event()
     port = hitl._start_hitl_listener(WORKER_ID, done, JOB_HASH)
-    yield port, done, None
+    yield port, done, chrome.get_or_create_worker_api_token()
     hitl._stop_hitl_listener(WORKER_ID)
 
 
@@ -58,7 +60,16 @@ def test_done_from_the_done_watcher_resumes_the_worker(fallback_listener):
     assert done.is_set()
 
 
-def test_done_from_a_web_page_is_refused(fallback_listener):
+def test_done_without_the_token_is_refused(fallback_listener):
+    port, done, _ = fallback_listener
+
+    resp = _request(port, "POST", f"localhost:{port}", token="wrong-token")
+
+    assert resp.status == 401
+    assert not done.is_set()
+
+
+def test_done_from_a_web_page_is_refused_even_with_the_token(fallback_listener):
     port, done, token = fallback_listener
 
     resp = _request(port, "POST", f"localhost:{port}", origin=PAGE_ORIGIN, token=token)

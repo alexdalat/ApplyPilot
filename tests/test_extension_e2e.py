@@ -46,9 +46,13 @@ def cft_available():
 
 
 @pytest.fixture
-def worker_server():
+def worker_server(tmp_path, monkeypatch):
     """Start the always-on per-worker HTTP server on TEST_WORKER_ID's port."""
+    from applypilot import config
     from applypilot.apply import launcher
+
+    monkeypatch.setattr(config, "APP_DIR", tmp_path)
+    monkeypatch.setattr(config, "CHROME_WORKER_DIR", tmp_path / "chrome-workers")
 
     with launcher._worker_state_lock:
         launcher._worker_state[TEST_WORKER_ID] = {
@@ -169,13 +173,13 @@ def test_stealth_overrides_apply_in_main_world(cft_available):
 def test_action_log_round_trip_via_extension(cft_available, worker_server):
     """Full flow: SW posts {events, snapshots} → launcher caches it → format renders.
 
-    Simulates the user clicking the banner Done by setting
-    window.__ap_hitl_done from the SW context, then asserts the cache
-    contains the payload.
+    Loads the extension as setup_worker_profile deploys it, since only that
+    copy carries the worker API token.
     """
     import tempfile
 
-    from applypilot.apply import launcher
+    from applypilot import config
+    from applypilot.apply import chrome, launcher
     from patchright.sync_api import sync_playwright
 
     port = worker_server  # 7380 + 92 = 7472
@@ -184,6 +188,9 @@ def test_action_log_round_trip_via_extension(cft_available, worker_server):
     with launcher._action_log_cache_lock:
         launcher._action_log_cache.clear()
 
+    chrome.setup_worker_profile(TEST_WORKER_ID)
+    deployed_ext = config.CHROME_WORKER_DIR / "extensions" / f"worker-{TEST_WORKER_ID}"
+
     with tempfile.TemporaryDirectory() as td:
         with sync_playwright() as p:
             ctx = p.chromium.launch_persistent_context(
@@ -191,21 +198,24 @@ def test_action_log_round_trip_via_extension(cft_available, worker_server):
                 executable_path=str(CFT_BIN),
                 headless=False,
                 args=[
-                    f"--load-extension={EXT_DIR}",
+                    f"--load-extension={deployed_ext}",
                     "--no-first-run",
                     "--no-default-browser-check",
                 ],
             )
             try:
-                page = ctx.new_page()
-                page.goto("https://example.com", timeout=10_000)
-                time.sleep(2)
+                ext_origin = f"chrome-extension://{chrome._applypilot_ext_id()}/"
+                deadline = time.time() + 5.0
+                sws = []
+                while not sws and time.time() < deadline:
+                    sws = [w for w in ctx.service_workers if w.url.startswith(ext_origin)]
+                    time.sleep(0.1)
 
                 # Use the SW to POST /api/action-log/{hash} via fetch.
                 # (Skipping content.js's banner-click polling since simulating
                 # window.__ap_hitl_done in MAIN world here would require an
                 # extra hop that doesn't add coverage.)
-                sw = ctx.service_workers[0]
+                sw = sws[0]
                 # Pass the payload as a JS arg so we don't have to worry
                 # about Python repr → JS literal translation (None vs null).
                 payload = {
@@ -221,7 +231,8 @@ def test_action_log_round_trip_via_extension(cft_available, worker_server):
                       const url = 'http://localhost:' + args.port + '/api/action-log/' + args.hash;
                       await fetch(url, {
                         method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
+                        headers: {'Content-Type': 'application/json',
+                                  'X-ApplyPilot-Token': WORKER_CONFIG.apiToken},
                         body: JSON.stringify(args.payload),
                       });
                     }

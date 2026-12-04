@@ -234,13 +234,20 @@ def _start_hitl_listener(worker_id: int, done_event: threading.Event,
         return port
 
     # Fallback: start a temporary per-HITL server
+    from applypilot.apply.chrome import get_or_create_worker_api_token
+    api_token = get_or_create_worker_api_token()
+
     class _Handler(BaseHTTPRequestHandler):
         def _guard(self) -> bool:
-            if (launcher._is_local_host(self.headers.get("Host"), self.server.server_address[1])
+            if not (launcher._is_local_host(self.headers.get("Host"), self.server.server_address[1])
                     and launcher._is_trusted_origin(self.headers.get("Origin"))):
+                status = 403
+            elif not launcher._has_worker_token(self.headers, api_token):
+                status = 401
+            else:
                 return True
             self.close_connection = True
-            self.send_response(403)
+            self.send_response(status)
             self.send_header("Content-Length", "0")
             self.end_headers()
             return False

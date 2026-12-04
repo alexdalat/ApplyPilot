@@ -231,3 +231,60 @@ def test_done_watcher_resumes_the_pause_without_the_extension(plain_browser):
     finally:
         watcher.kill()
         watcher.wait()
+
+
+def _open_extension_page(cdp: _Cdp, ext_id: str, page: str) -> str:
+    target = cdp.call("Target.createTarget",
+                      {"url": f"chrome-extension://{ext_id}/{page}"})["targetId"]
+    session = cdp.attach(target)
+    _wait_for(lambda: cdp.evaluate(session, "document.readyState === 'complete'"), page)
+    return session
+
+
+def test_popup_reads_worker_status(worker_browser):
+    from applypilot.apply import chrome
+
+    cdp = worker_browser["cdp"]
+    session = _open_extension_page(cdp, chrome._applypilot_ext_id(), "popup.html")
+    _wait_for(lambda: cdp.evaluate(session, "typeof apiCall === 'function'"), "popup.js")
+
+    worker_id = cdp.call("Runtime.evaluate", {
+        "expression": f"apiCall({WORKER_ID}, '/api/status').then(r => r.json())"
+                      ".then(d => d.workerId)",
+        "awaitPromise": True}, session)["result"]["value"]
+
+    assert worker_id == WORKER_ID
+
+
+def test_job_page_cannot_read_the_extension_config(worker_browser):
+    from applypilot.apply import chrome
+
+    cdp, session = worker_browser["cdp"], worker_browser["session"]
+    result = cdp.call("Runtime.evaluate", {
+        "expression": f"fetch('chrome-extension://{chrome._applypilot_ext_id()}/config.js')"
+                      ".then(r => r.text()).catch(e => 'blocked')",
+        "awaitPromise": True}, session)["result"]["value"]
+
+    assert result == "blocked"
+
+
+def test_popup_of_the_undeployed_extension_says_it_has_no_token(listener, public_site, tmp_path):
+    import json
+    from pathlib import Path
+
+    from applypilot.apply import chrome
+
+    source_dir = Path(chrome.__file__).parent / "extension"
+    source_key = json.loads((source_dir / "manifest.json").read_text(encoding="utf-8"))["key"]
+    proc, cdp_port = _launch_chrome(tmp_path, public_site, source_dir)
+    cdp = _Cdp(cdp_port)
+    try:
+        session = _open_extension_page(cdp, chrome._compute_extension_id(source_key), "popup.html")
+
+        text = _wait_for(lambda: cdp.evaluate(
+            session, "document.getElementById('worker-list').textContent"), "the worker list")
+        assert "No API token" in text
+    finally:
+        cdp.close()
+        proc.kill()
+        proc.wait()

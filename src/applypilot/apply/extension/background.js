@@ -4,11 +4,18 @@
 const BASE_PORT = 7380;
 const MAX_WORKERS = 5;
 const POLL_MS = 3000;
+const TOKEN_HEADER = 'X-ApplyPilot-Token';
+
+function apiToken() {
+  return typeof WORKER_CONFIG === 'undefined' ? null : WORKER_CONFIG.apiToken;
+}
 
 async function fetchWorker(workerId) {
   const port = BASE_PORT + workerId;
+  if (!apiToken()) return null;
   try {
     const resp = await fetch(`http://localhost:${port}/api/status`, {
+      headers: { [TOKEN_HEADER]: apiToken() },
       signal: AbortSignal.timeout(1500),
     });
     if (!resp.ok) return null;
@@ -410,13 +417,15 @@ const WORKER_API_TIMEOUT_MS = 5000;
 const JOB_HASH_RE = /^[0-9a-f]{12}$/;
 
 async function callOwnWorker(path, body) {
-  if (typeof WORKER_CONFIG === 'undefined' || WORKER_CONFIG.workerId == null) {
+  if (typeof WORKER_CONFIG === 'undefined' || WORKER_CONFIG.workerId == null || !apiToken()) {
     return { ok: false, error: 'Not a worker browser' };
   }
+  const headers = { [TOKEN_HEADER]: apiToken() };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
   try {
     const resp = await fetch(`http://localhost:${WORKER_CONFIG.serverPort}${path}`, {
       method: body === undefined ? 'GET' : 'POST',
-      headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: AbortSignal.timeout(WORKER_API_TIMEOUT_MS),
     });

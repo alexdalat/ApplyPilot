@@ -307,6 +307,9 @@ def check_tier(required: int, feature: str) -> None:
 
 COMPANY_LIMITS_PATH_NAME = "company_limits.yaml"
 
+# Per-install secret the worker HTTP API requires (file under APP_DIR, mode 0600).
+WORKER_API_TOKEN_NAME = "worker_api_token"
+
 _company_limits_cache: dict | None = None
 
 

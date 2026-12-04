@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import subprocess
 import sys
 
@@ -357,11 +358,13 @@ def _build_banner_js(hash_: str, title: str, company: str,
 """
 
 
+# The token travels in the environment: argv is visible to every local user.
+_WATCHER_TOKEN_ENV = "APPLYPILOT_WORKER_API_TOKEN"
 _DONE_WATCHER_SCRIPT = """
-import json, sys, time, urllib.request
+import json, os, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
 
-cdp_url, server_port, job_hash = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+cdp_url, server_port, job_hash, token_header, token_env = sys.argv[1:6]
 POLL_S = 0.5
 GIVE_UP_S = 1800
 READ_SIGNAL = "() => [window.__ap_hitl_done || null, window.__ap_hitl_instructions || null]"
@@ -380,7 +383,7 @@ def post_done(instructions):
     body = json.dumps({"instructions": instructions} if instructions else {}).encode()
     req = urllib.request.Request(
         f"http://127.0.0.1:{server_port}/api/done/{job_hash}", data=body, method="POST",
-        headers={"Content-Type": "application/json"})
+        headers={"Content-Type": "application/json", token_header: os.environ[token_env]})
     urllib.request.urlopen(req, timeout=5).close()
 
 deadline = time.monotonic() + GIVE_UP_S
@@ -415,10 +418,14 @@ def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subproce
     Returns the subprocess handle (so the caller can kill it when HITL ends),
     or None if the process could not start.
     """
+    from applypilot.apply.chrome import WORKER_API_TOKEN_HEADER, get_or_create_worker_api_token
+    env = {**os.environ, _WATCHER_TOKEN_ENV: get_or_create_worker_api_token()}
     try:
         proc = subprocess.Popen(
             [sys.executable, "-c", _DONE_WATCHER_SCRIPT,
-             f"http://localhost:{cdp_port}", str(server_port), hash_],
+             f"http://localhost:{cdp_port}", str(server_port), hash_,
+             WORKER_API_TOKEN_HEADER, _WATCHER_TOKEN_ENV],
+            env=env,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )

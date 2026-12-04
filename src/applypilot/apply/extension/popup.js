@@ -4,6 +4,10 @@
 
 const BASE_PORT = 7380;
 const MAX_WORKERS = 5;
+const TOKEN_HEADER = 'X-ApplyPilot-Token';
+// setup_worker_profile writes the per-install token into config.js; an unpacked
+// load of the source directory has none and cannot call the worker API.
+const API_TOKEN = typeof WORKER_CONFIG !== 'undefined' ? WORKER_CONFIG.apiToken : null;
 // Seconds before "recently focused" highlight fades
 const FOCUS_HIGHLIGHT_TTL = 30;
 
@@ -18,7 +22,7 @@ if (typeof WORKER_CONFIG !== 'undefined' && WORKER_CONFIG.workerId !== null) {
 let lastFocusedWid = null;        // worker ID the user most recently clicked to focus
 let lastFocusedAt  = 0;           // epoch-seconds when that click happened
 const expandedHitl   = new Set();   // worker IDs with mini-task panel open
-const taskEventSources = {};         // workerId → EventSource
+const taskEventSources = {};         // workerId → task stream handle
 const savedInputs    = {};           // workerId → textarea content (survives re-renders)
 const savedOutputs   = {};           // workerId → { text, visible }
 
@@ -28,12 +32,41 @@ function workerUrl(wid, path) {
   return `http://localhost:${BASE_PORT + wid}${path}`;
 }
 
+function apiHeaders() {
+  return { 'Content-Type': 'application/json', [TOKEN_HEADER]: API_TOKEN };
+}
+
 async function apiCall(wid, path, opts = {}) {
   return fetch(workerUrl(wid, path), {
-    headers: { 'Content-Type': 'application/json' },
+    headers: apiHeaders(),
     signal: AbortSignal.timeout(3000),
     ...opts,
   });
+}
+
+// EventSource cannot send the token header, so read the SSE stream by hand.
+// Returns a handle whose close() stops the stream.
+function openTaskStream(wid, onData, onEnd) {
+  const ctrl = new AbortController();
+  (async () => {
+    const resp = await fetch(workerUrl(wid, '/api/task-stream'),
+      { headers: apiHeaders(), signal: ctrl.signal });
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      let sep;
+      while ((sep = buf.indexOf('\n\n')) !== -1) {
+        const event = buf.slice(0, sep);
+        buf = buf.slice(sep + 2);
+        if (event.startsWith('data: ')) onData(event.slice('data: '.length));
+      }
+    }
+  })().catch(() => {}).finally(onEnd);
+  return { close: () => ctrl.abort() };
 }
 
 // Last serialized workers state — used to skip redundant re-renders.
@@ -46,6 +79,7 @@ async function refreshFromServers() {
   const results = await Promise.allSettled(
     Array.from({ length: MAX_WORKERS }, (_, i) =>
       fetch(`http://localhost:${BASE_PORT + i}/api/status`, {
+        headers: apiHeaders(),
         signal: AbortSignal.timeout(1500),
       })
         .then(r => r.ok ? r.json() : null)
@@ -89,6 +123,15 @@ function renderAll(workerData) {
 
   workers = workerData || [];
   const list = document.getElementById('worker-list');
+
+  if (!API_TOKEN) {
+    list.innerHTML = `<div class="empty">
+      No API token in this copy of the extension.<br>
+      Use the worker browser that <code>applypilot apply</code> opens.
+    </div>`;
+    updateSummary();
+    return;
+  }
 
   if (!workers.length) {
     list.innerHTML = `<div class="empty">
@@ -407,22 +450,17 @@ async function handleAction(e) {
         return;
       }
 
-      const es = new EventSource(workerUrl(wid, '/api/task-stream'));
-      taskEventSources[wid] = es;
-
-      es.onmessage = ev => {
-        if (ev.data === '[DONE]') {
+      const stream = openTaskStream(wid, data => {
+        if (data === '[DONE]') {
           appendOutput(wid, '\n[Task complete]');
-          closeStream(wid);
-          if (btn.isConnected) btn.disabled = false;
         } else {
-          appendOutput(wid, ev.data.replace(/\\n/g, '\n') + '\n');
+          appendOutput(wid, data.replace(/\\n/g, '\n') + '\n');
         }
-      };
-      es.onerror = () => {
-        closeStream(wid);
+      }, () => {
+        if (taskEventSources[wid] === stream) closeStream(wid);
         if (btn.isConnected) btn.disabled = false;
-      };
+      });
+      taskEventSources[wid] = stream;
       return; // keep button disabled until stream ends
     }
 

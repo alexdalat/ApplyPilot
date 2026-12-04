@@ -285,6 +285,14 @@ def _is_trusted_origin(origin: str | None) -> bool:
                               and origin in _trusted_extension_origins())
 
 
+def _has_worker_token(headers, token: str) -> bool:
+    """Whether the request carries the per-install token, compared in constant time."""
+    import hmac
+    from applypilot.apply.chrome import WORKER_API_TOKEN_HEADER
+    presented = headers.get(WORKER_API_TOKEN_HEADER)
+    return presented is not None and hmac.compare_digest(presented.encode(), token.encode())
+
+
 def _trusted_extension_origins() -> frozenset[str]:
     """Our extension's origins: the per-install key and the source manifest key.
 
@@ -323,8 +331,10 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
     Returns:
         Port the server is listening on.
     """
+    from applypilot.apply.chrome import get_or_create_worker_api_token
     port = HITL_LISTEN_BASE_PORT + worker_id
     cdp_port = BASE_CDP_PORT + worker_id
+    api_token = get_or_create_worker_api_token()
 
     # Per-worker mutable state (closed over by handler)
     state: dict = {
@@ -354,18 +364,21 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
 
     class _Handler(BaseHTTPRequestHandler):
         def _guard(self) -> bool:
-            """Refuse foreign Host headers and every Origin except our extension's."""
+            """Refuse foreign Host headers, every Origin except our extension's, and a missing token."""
             origin = self.headers.get("Origin")
             if not (_is_local_host(self.headers.get("Host"), self.server.server_address[1])
                     and _is_trusted_origin(origin)):
-                self._forbid()
+                self._refuse(403)
+                return False
+            if not _has_worker_token(self.headers, api_token):
+                self._refuse(401)
                 return False
             self._cors_origin = origin
             return True
 
-        def _forbid(self) -> None:
+        def _refuse(self, status: int) -> None:
             self.close_connection = True
-            self.send_response(403)
+            self.send_response(status)
             self.send_header("Content-Length", "0")
             self.end_headers()
 

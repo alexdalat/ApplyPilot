@@ -4,12 +4,13 @@
 // (Integrations, Q&A, Preferences, Credentials, Sessions) will fill in.
 //
 // Backend access mirrors popup.js: probe http://localhost:(BASE_PORT+wid)
-// for the worker that has the always-on HTTP server up. /api/* endpoints
-// already include CORS headers, so fetch() works from chrome-extension://
-// origins.
+// for the worker that has the always-on HTTP server up, sending the
+// per-install token that setup_worker_profile writes into config.js.
 
 const BASE_PORT   = 7380;
 const MAX_WORKERS = 5;
+const TOKEN_HEADER = 'X-ApplyPilot-Token';
+const API_TOKEN = typeof WORKER_CONFIG !== 'undefined' ? WORKER_CONFIG.apiToken : null;
 
 // ── Sidebar nav: hash-routed section toggle ───────────────────────────────────
 
@@ -75,12 +76,16 @@ class ApiError extends Error {
  *   5xx / net  → record and try the next worker; throw aggregate if all fail
  */
 async function probeWorkers(path, opts = {}) {
+  if (!API_TOKEN) {
+    throw new Error('No API token in this copy of the extension. ' +
+      'Open Settings from the worker browser that `applypilot apply` opens.');
+  }
   const transportErrors = [];
   for (let wid = 0; wid < MAX_WORKERS; wid++) {
     let r;
     try {
       r = await fetch(`http://localhost:${BASE_PORT + wid}${path}`, {
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', [TOKEN_HEADER]: API_TOKEN },
         signal: AbortSignal.timeout(2000),
         ...opts,
       });

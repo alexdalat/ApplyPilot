@@ -24,10 +24,13 @@ TEST_WORKER_ID = 91
 
 
 @pytest.fixture
-def worker_server():
+def worker_server(tmp_path, monkeypatch):
     """Start the always-on per-worker server for TEST_WORKER_ID and tear it
-    down after the test. Returns the (port, hash) the test should use."""
+    down after the test. Returns the port the test should use."""
+    from applypilot import config
     from applypilot.apply import launcher
+
+    monkeypatch.setattr(config, "APP_DIR", tmp_path)
 
     # Initialize per-worker state so the server has a `state` dict to read.
     with launcher._worker_state_lock:
@@ -47,6 +50,12 @@ def worker_server():
     launcher._stop_worker_listener(TEST_WORKER_ID)
     with launcher._worker_state_lock:
         launcher._worker_state.pop(TEST_WORKER_ID, None)
+
+
+def _headers() -> dict:
+    from applypilot.apply.chrome import WORKER_API_TOKEN_HEADER, get_or_create_worker_api_token
+    return {"Content-Type": "application/json",
+            WORKER_API_TOKEN_HEADER: get_or_create_worker_api_token()}
 
 
 def test_action_log_endpoint_caches_body(worker_server):
@@ -72,7 +81,7 @@ def test_action_log_endpoint_caches_body(worker_server):
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/action-log/{job_hash}",
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=_headers(),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=2) as resp:
@@ -98,7 +107,7 @@ def test_action_log_endpoint_overwrites_same_hash(worker_server):
         req = urllib.request.Request(
             f"http://127.0.0.1:{port}/api/action-log/{job_hash}",
             data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+            headers=_headers(),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=2):
@@ -118,7 +127,7 @@ def test_action_log_endpoint_rejects_empty_hash(worker_server):
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/action-log/",
         data=b"{}",
-        headers={"Content-Type": "application/json"},
+        headers=_headers(),
         method="POST",
     )
     with pytest.raises(urllib.error.HTTPError) as exc:
@@ -146,7 +155,7 @@ def test_action_log_endpoint_then_format_renders_section(worker_server):
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}/api/action-log/{job_hash}",
         data=json.dumps(payload).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=_headers(),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=2):
