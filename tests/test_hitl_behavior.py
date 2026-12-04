@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import select
 import shutil
 import subprocess
 import sys
@@ -143,7 +144,7 @@ def paused_worker(tmp_db, seed_job, banner_calls, monkeypatch):
     server_port = launcher._start_worker_listener(HITL_TEST_WORKER_ID)
 
     yield {"job": job, "cdp_port": cdp.port, "server_port": server_port,
-           "relaunches": relaunches}
+           "relaunches": relaunches, "stdin_w": stdin_w}
 
     launcher._stop_worker_listener(HITL_TEST_WORKER_ID)
     cdp.close()
@@ -224,6 +225,30 @@ def test_resumes_without_context_when_no_action_log_arrives(paused_worker, monke
 
     assert _run_hitl(paused_worker) == ("applied", 1000, [])
     assert paused_worker["relaunches"] == [{"extra_context": None}]
+
+
+STDIN_RELEASE_WAIT_S = 3.0
+
+
+def test_banner_done_frees_the_terminal_fallback_for_the_next_pause(paused_worker):
+    _user_clicks_done(paused_worker, None)
+    _run_hitl(paused_worker)
+
+    assert hitl._stdin_fallback_lock.acquire(timeout=STDIN_RELEASE_WAIT_S)
+    hitl._stdin_fallback_lock.release()
+
+
+def test_terminal_line_typed_after_the_pause_is_left_for_the_next_reader(paused_worker):
+    _user_clicks_done(paused_worker, None)
+    _run_hitl(paused_worker)
+    assert hitl._stdin_fallback_lock.acquire(timeout=STDIN_RELEASE_WAIT_S)
+    hitl._stdin_fallback_lock.release()
+
+    os.write(paused_worker["stdin_w"], b"done\n")
+
+    readable, _, _ = select.select([sys.stdin], [], [], STDIN_RELEASE_WAIT_S)
+    assert readable
+    assert sys.stdin.readline() == "done\n"
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node to parse the banner script")

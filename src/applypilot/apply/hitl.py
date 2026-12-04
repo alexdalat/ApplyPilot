@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 import platform
+import select
 import subprocess
 import sys
 import threading
@@ -66,6 +67,9 @@ _hitl_server_lock = threading.Lock()
 # apply UX overhaul spec). Only one worker at a time gets the stdin reader,
 # to avoid contention when N workers are paused simultaneously.
 _stdin_fallback_lock = threading.Lock()
+# How often the stdin reader checks whether its pause already ended, so it
+# lets go of the lock without consuming a line meant for a later pause.
+STDIN_POLL_S = 0.5
 
 # Action-log cache for the pause-cycle data flow (spec §4.1 / §4.4). The
 # extension content script POSTs /api/action-log/{hash} (handled in
@@ -674,8 +678,17 @@ def _run_hitl(
     # avoid input contention; the second paused worker falls back to
     # banner-only.
     if _stdin_fallback_lock.acquire(blocking=False):
+        def _pause_over() -> bool:
+            return hitl_event.is_set() or (stop_event is not None and stop_event.is_set())
+
         def _stdin_done_reader() -> None:
             try:
+                while not _pause_over():
+                    readable, _, _ = select.select([sys.stdin], [], [], STDIN_POLL_S)
+                    if readable and not _pause_over():
+                        break
+                else:
+                    return
                 line = sys.stdin.readline()
                 # '' is end-of-file (stdin closed, e.g. under nohup): nobody typed done.
                 if not line:
