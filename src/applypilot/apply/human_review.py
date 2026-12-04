@@ -8,7 +8,7 @@ path, which is now covered by `_run_hitl`'s own pause-survival logic.
 Public surface (still imported by launcher.py):
 - `_inject_banner(port, job, server_port)` — paint banner via CDP.
 - `_navigate_chrome(port, url)` — show the working tab, or open url if none.
-- `_start_done_watcher(cdp_port, server_port, hash)` — Node poller of
+- `_start_done_watcher(cdp_port, server_port, hash)` — CDP poller of
   window.__ap_hitl_done that POSTs /api/done/{hash} on click.
 - Internal helpers: `_job_hash`, `_cdp_list_targets`, `_build_banner_js`.
 """
@@ -19,6 +19,7 @@ import hashlib
 import json
 import logging
 import subprocess
+import sys
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +40,26 @@ def _cdp_list_targets(port: int) -> list[dict]:
         return []
 
 
+# @playwright/test is not installed for Node on worker hosts; the Python
+# playwright package is a declared dependency, so both CDP helpers run on it.
+_INJECT_BANNER_SCRIPT = """
+import sys
+from playwright.sync_api import sync_playwright
+banner_js = sys.stdin.read()
+with sync_playwright() as p:
+    ctx = p.chromium.connect_over_cdp(sys.argv[1]).contexts[0]
+    ctx.add_init_script(banner_js)
+    for page in ctx.pages:
+        try:
+            page.evaluate(banner_js)
+        except Exception:
+            pass
+"""
+_INJECT_BANNER_TIMEOUT_S = 30
+
+
 def _inject_banner(port: int, job: dict, server_port: int = 7373) -> bool:
-    """Inject the HITL banner overlay via CDP using Node.js + @playwright/test.
+    """Inject the HITL banner overlay into every open page over CDP.
 
     Returns True on success, False if injection failed.
     """
@@ -54,39 +73,16 @@ def _inject_banner(port: int, job: dict, server_port: int = 7373) -> bool:
     )
 
     js = _build_banner_js(h, title, company, score, instructions, server_port=server_port)
-    # Escape backticks and backslashes for embedding in a JS template literal
-    js_escaped = js.replace("\\", "\\\\").replace("`", "\\`").replace("${", "\\${")
-
-    node_script = f"""
-const {{ chromium }} = require('@playwright/test');
-(async () => {{
-  try {{
-    const b = await chromium.connectOverCDP('http://localhost:{port}');
-    const ctx = b.contexts()[0];
-    const bannerJs = `{js_escaped}`;
-    await ctx.addInitScript(bannerJs);
-    const pages = ctx.pages();
-    for (const p of pages) {{
-      try {{ await p.evaluate(bannerJs); }} catch(e) {{}}
-    }}
-    await b.close();
-    process.exit(0);
-  }} catch(e) {{
-    process.stderr.write(e.message + '\\n');
-    process.exit(1);
-  }}
-}})();
-"""
-
     try:
         result = subprocess.run(
-            ["node", "-e", node_script],
-            timeout=15,
+            [sys.executable, "-c", _INJECT_BANNER_SCRIPT, f"http://localhost:{port}"],
+            input=js,
+            timeout=_INJECT_BANNER_TIMEOUT_S,
             capture_output=True,
             text=True,
         )
         if result.returncode != 0:
-            logger.warning("Banner injection failed: %s", result.stderr[:200])
+            logger.warning("Banner injection failed: %s", result.stderr[-200:])
             return False
         return True
     except Exception as e:
@@ -361,76 +357,68 @@ def _build_banner_js(hash_: str, title: str, company: str,
 """
 
 
-def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subprocess.Popen | None:
-    """Start a background Node.js process that polls for the HITL done signal.
+_DONE_WATCHER_SCRIPT = """
+import json, sys, time, urllib.request
+from playwright.sync_api import sync_playwright
 
-    The banner button sets window.__ap_hitl_done = hash_ (a JS assignment that
-    bypasses page CSP restrictions). This watcher detects it via CDP (outside
-    the page context) and POSTs to the worker HTTP server to fire the hitl_event.
+cdp_url, server_port, job_hash = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+POLL_S = 0.5
+GIVE_UP_S = 1800
+READ_SIGNAL = "() => [window.__ap_hitl_done || null, window.__ap_hitl_instructions || null]"
+CONFIRM_BUTTONS = \"\"\"() => {
+  var root = document.getElementById('__ap_banner_root');
+  if (!root) return;
+  root.querySelectorAll('button:not(#__ap_collapse_btn)').forEach(function(btn) {
+    btn.innerHTML = 'Agent taking over...';
+    btn.style.background = '#22c55e';
+    btn.style.color = '#000';
+    btn.disabled = true;
+  });
+}\"\"\"
+
+def post_done(instructions):
+    body = json.dumps({"instructions": instructions} if instructions else {}).encode()
+    req = urllib.request.Request(
+        f"http://127.0.0.1:{server_port}/api/done/{job_hash}", data=body, method="POST",
+        headers={"Content-Type": "application/json"})
+    urllib.request.urlopen(req, timeout=5).close()
+
+deadline = time.monotonic() + GIVE_UP_S
+with sync_playwright() as p:
+    ctx = p.chromium.connect_over_cdp(cdp_url).contexts[0]
+    while time.monotonic() < deadline:
+        for page in ctx.pages:
+            try:
+                done, instructions = page.evaluate(READ_SIGNAL)
+            except Exception:
+                continue
+            if done == job_hash:
+                try:
+                    page.evaluate(CONFIRM_BUTTONS)
+                except Exception:
+                    pass
+                post_done(instructions)
+                sys.exit(0)
+        time.sleep(POLL_S)
+sys.exit(2)
+"""
+
+
+def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subprocess.Popen | None:
+    """Start a background process that polls the pages for the HITL done signal.
+
+    The banner sets window.__ap_hitl_done = hash_ (a JS assignment that
+    page CSP cannot block). This watcher reads it over CDP, outside the
+    page, and POSTs /api/done/{hash_} to the worker HTTP server. It is the
+    Done path that works without the extension.
 
     Returns the subprocess handle (so the caller can kill it when HITL ends),
-    or None if Node.js is unavailable.
+    or None if the process could not start.
     """
-    watcher_script = f"""
-const {{ chromium }} = require('@playwright/test');
-(async () => {{
-  try {{
-    const b = await chromium.connectOverCDP('http://localhost:{cdp_port}');
-    const ctx = b.contexts()[0];
-    let done = false;
-
-    const watchdog = setTimeout(() => {{
-      if (!done) {{ done = true; process.exit(2); }}
-    }}, 1800000); // 30-minute safety exit
-
-    const check = setInterval(async () => {{
-      if (done) {{ clearInterval(check); return; }}
-      try {{
-        const pages = ctx.pages();
-        for (const page of pages) {{
-          const val = await page.evaluate(() => window.__ap_hitl_done || null).catch(() => null);
-          if (val === '{hash_}') {{
-            done = true;
-            clearInterval(check);
-            clearTimeout(watchdog);
-            // Update all banner action buttons to confirmed state
-            await page.evaluate(`(function() {{
-              var root = document.getElementById('__ap_banner_root');
-              if (!root) return;
-              var btns = root.querySelectorAll('button:not(#__ap_collapse_btn)');
-              btns.forEach(function(btn) {{
-                btn.innerHTML = 'Agent taking over...';
-                btn.style.background = '#22c55e';
-                btn.style.color = '#000';
-                btn.disabled = true;
-              }});
-            }})()`).catch(() => {{}});
-            // POST to server via Node HTTP — not subject to page CSP
-            const http = require('http');
-            await new Promise((res) => {{
-              const req = http.request(
-                {{ hostname: '127.0.0.1', port: {server_port},
-                   path: '/api/done/{hash_}', method: 'POST' }},
-                res
-              );
-              req.on('error', res);
-              req.end();
-            }});
-            process.exit(0);
-            break;
-          }}
-        }}
-      }} catch(e) {{}}
-    }}, 500);
-  }} catch(e) {{
-    process.stderr.write(e.message + '\\n');
-    process.exit(1);
-  }}
-}})();
-"""
     try:
         proc = subprocess.Popen(
-            ["node", "-e", watcher_script],
+            [sys.executable, "-c", _DONE_WATCHER_SCRIPT,
+             f"http://localhost:{cdp_port}", str(server_port), hash_],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
