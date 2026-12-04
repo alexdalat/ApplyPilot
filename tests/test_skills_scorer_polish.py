@@ -5,7 +5,10 @@ from pathlib import Path
 
 import pytest
 
+from applypilot.config import DEFAULTS
+from applypilot.database import backfill_states, current_state, state_history
 from applypilot.scoring.master_resume import load_master
+from applypilot.scoring.scorer import _flush_score_batch
 from applypilot.skill_match import (
     ABSENT,
     MATCH_SUFFIX,
@@ -17,6 +20,7 @@ from applypilot.skill_match import (
 )
 
 MASTER = Path(__file__).parent / "fixtures" / "master_resume_sample.tex"
+NOW = "2026-12-03T05:00:00+00:00"
 
 
 class FakeClient:
@@ -92,3 +96,60 @@ def test_all_literal_job_reloads_from_cache_without_a_judge_call(tmp_path, maste
     second = load_or_judge_cached(cache, skills, resume, master, _no_client, TAILORED_JUDGE, "job")
 
     assert (first, second) == ({}, {})
+
+
+# ── Item 3: scoring transitions and backfill threshold ──────────────
+
+def _seed_unscored(tmp_db, seed_job, state: str, fit_score=None):
+    conn = tmp_db()
+    url = seed_job(conn, state=state, fit_score=fit_score,
+                   tailored_resume_path=None, cover_letter_path=None)["url"]
+    return conn, url
+
+
+def _score(conn, url, score: int):
+    _flush_score_batch(conn, [{"url": url, "score": score, "keywords": "k", "reasoning": "r"}], NOW)
+    conn.commit()
+
+
+@pytest.mark.parametrize("from_state", ["enriched", "score_failed"])
+def test_score_below_min_score_moves_job_to_low_score(tmp_db, seed_job, from_state):
+    conn, url = _seed_unscored(tmp_db, seed_job, from_state)
+
+    _score(conn, url, DEFAULTS["min_score"] - 1)
+
+    assert current_state(conn, url) == "low_score"
+    assert state_history(conn, url)[0]["from_state"] == from_state
+
+
+def test_rescoring_a_low_score_job_above_min_score_moves_it_to_scored(tmp_db, seed_job):
+    conn, url = _seed_unscored(tmp_db, seed_job, "low_score", fit_score=DEFAULTS["min_score"] - 1)
+
+    _score(conn, url, DEFAULTS["min_score"])
+
+    assert current_state(conn, url) == "scored"
+
+
+def test_illegal_scoring_transition_raises(tmp_db, seed_job):
+    conn, url = _seed_unscored(tmp_db, seed_job, "discovered")
+
+    with pytest.raises(ValueError, match="discovered"):
+        _score(conn, url, DEFAULTS["min_score"])
+
+
+def test_rescoring_a_job_past_scoring_leaves_its_state(tmp_db, seed_job):
+    conn, url = _seed_unscored(tmp_db, seed_job, "applied", fit_score=DEFAULTS["min_score"])
+
+    _score(conn, url, DEFAULTS["min_score"] - 1)
+
+    assert current_state(conn, url) == "applied"
+
+
+def test_backfill_uses_the_configured_min_score(tmp_db, seed_job, monkeypatch):
+    monkeypatch.setitem(DEFAULTS, "min_score", 6)
+    conn = tmp_db()
+    url = seed_job(conn, fit_score=7, tailored_resume_path=None, cover_letter_path=None)["url"]
+
+    backfill_states(conn)
+
+    assert current_state(conn, url) == "scored"

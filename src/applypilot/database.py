@@ -494,11 +494,11 @@ VALID_STATES: frozenset[str] = frozenset({
 
 VALID_TRANSITIONS: dict[str, frozenset[str]] = {
     "discovered":     frozenset({"enriched", "enrich_failed", "archived"}),
-    "enriched":       frozenset({"scored", "score_failed", "archived"}),
+    "enriched":       frozenset({"scored", "low_score", "score_failed", "archived"}),
     "enrich_failed":  frozenset({"enriched", "archived"}),  # retriable
     "scored":         frozenset({"low_score", "tailoring", "tailored", "tailor_failed", "archived"}),
-    "score_failed":   frozenset({"scored", "archived"}),
-    "low_score":      frozenset({"archived", "tailoring"}),  # manual override
+    "score_failed":   frozenset({"scored", "low_score", "archived"}),
+    "low_score":      frozenset({"scored", "archived", "tailoring"}),  # rescore / manual override
     "tailoring":      frozenset({"tailored", "tailor_failed"}),
     "tailor_failed":  frozenset({"tailoring", "tailored", "archived"}),
     "tailored":       frozenset({"cover_writing", "ready_to_apply", "archived"}),
@@ -591,8 +591,10 @@ def backfill_states(conn: sqlite3.Connection | None = None) -> dict[str, int]:
     Idempotent: only touches jobs whose state is still at the default
     AND haven't been seeded into the transitions table yet.
     """
+    from applypilot.config import DEFAULTS
     if conn is None:
         conn = get_connection()
+    min_score = DEFAULTS["min_score"]
 
     # Find jobs that still need a derived state. We identify "still default"
     # as state='discovered' AND no row in job_state_transitions for that
@@ -662,7 +664,7 @@ def backfill_states(conn: sqlite3.Connection | None = None) -> dict[str, int]:
         # Low-score precedence is HIGHER than tailored/ready_to_apply because
         # a job below threshold is not apply-eligible even if artifacts exist
         # (this happens when the score threshold tightened 7 → 8 after tailoring).
-        elif fit_score is not None and fit_score < 8:
+        elif fit_score is not None and fit_score < min_score:
             state = "low_score"
         elif tailored_path and cover_path and app_url:
             state = "ready_to_apply"

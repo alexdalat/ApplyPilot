@@ -291,6 +291,9 @@ def score_job(resume_text: str, job: dict, profile: dict | None = None) -> dict:
 
 
 MAX_SCORE_RETRIES = 5
+# States a score decides. A rescore also visits jobs past these (tailored, applied, archived);
+# later stages own their state, so a refused transition there is expected and left alone.
+SCORE_DRIVEN_STATES = frozenset({"discovered", "enriched", "enrich_failed", "score_failed", "scored", "low_score"})
 
 
 def _score_backoff_minutes(retry_count: int) -> int:
@@ -305,7 +308,7 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
     On failure (score is None): leaves fit_score NULL, writes score_error + backoff.
     The failure that reaches MAX_SCORE_RETRIES moves the job to score_failed.
     """
-    from applypilot.database import transition_state
+    from applypilot.database import current_state, transition_state
     from applypilot.config import DEFAULTS as _cfg_DEFAULTS
     _min_score = _cfg_DEFAULTS["min_score"]
 
@@ -331,10 +334,15 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
                                  force=True)
             else:
                 to_state = "scored" if r["score"] >= _min_score else "low_score"
-                transition_state(conn, r["url"], to_state,
-                                 reason=f"scored {r['score']}/10",
-                                 metadata={"score": r["score"],
-                                           "eligibility": eligibility})
+                moved = transition_state(conn, r["url"], to_state,
+                                         reason=f"scored {r['score']}/10",
+                                         metadata={"score": r["score"],
+                                                   "eligibility": eligibility})
+                from_state = current_state(conn, r["url"])
+                if not moved and from_state in SCORE_DRIVEN_STATES:
+                    raise ValueError(
+                        f"illegal scoring transition {from_state} -> {to_state} for {r['url']}"
+                    )
         else:
             # LLM failure — keep fit_score NULL so it stays in pending_score
             row = conn.execute(
