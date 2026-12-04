@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from applypilot.config import DEFAULTS
+from applypilot import config
 from applypilot.database import backfill_states, current_state, state_history
 from applypilot.scoring.master_resume import load_master
 from applypilot.scoring.scorer import _flush_score_batch
@@ -116,16 +116,16 @@ def _score(conn, url, score: int):
 def test_score_below_min_score_moves_job_to_low_score(tmp_db, seed_job, from_state):
     conn, url = _seed_unscored(tmp_db, seed_job, from_state)
 
-    _score(conn, url, DEFAULTS["min_score"] - 1)
+    _score(conn, url, config.DEFAULTS["min_score"] - 1)
 
     assert current_state(conn, url) == "low_score"
     assert state_history(conn, url)[0]["from_state"] == from_state
 
 
 def test_rescoring_a_low_score_job_above_min_score_moves_it_to_scored(tmp_db, seed_job):
-    conn, url = _seed_unscored(tmp_db, seed_job, "low_score", fit_score=DEFAULTS["min_score"] - 1)
+    conn, url = _seed_unscored(tmp_db, seed_job, "low_score", fit_score=config.DEFAULTS["min_score"] - 1)
 
-    _score(conn, url, DEFAULTS["min_score"])
+    _score(conn, url, config.DEFAULTS["min_score"])
 
     assert current_state(conn, url) == "scored"
 
@@ -134,19 +134,19 @@ def test_illegal_scoring_transition_raises(tmp_db, seed_job):
     conn, url = _seed_unscored(tmp_db, seed_job, "discovered")
 
     with pytest.raises(ValueError, match="discovered"):
-        _score(conn, url, DEFAULTS["min_score"])
+        _score(conn, url, config.DEFAULTS["min_score"])
 
 
 def test_rescoring_a_job_past_scoring_leaves_its_state(tmp_db, seed_job):
-    conn, url = _seed_unscored(tmp_db, seed_job, "applied", fit_score=DEFAULTS["min_score"])
+    conn, url = _seed_unscored(tmp_db, seed_job, "applied", fit_score=config.DEFAULTS["min_score"])
 
-    _score(conn, url, DEFAULTS["min_score"] - 1)
+    _score(conn, url, config.DEFAULTS["min_score"] - 1)
 
     assert current_state(conn, url) == "applied"
 
 
 def test_backfill_uses_the_configured_min_score(tmp_db, seed_job, monkeypatch):
-    monkeypatch.setitem(DEFAULTS, "min_score", 6)
+    monkeypatch.setitem(config.DEFAULTS, "min_score", 6)
     conn = tmp_db()
     url = seed_job(conn, fit_score=7, tailored_resume_path=None, cover_letter_path=None)["url"]
 
