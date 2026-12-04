@@ -103,7 +103,7 @@ def test_preflight_from_web_page_to_options_endpoint_is_refused(server):
         server["port"], "OPTIONS", "/api/prefs/profile", origin=EVIL_ORIGIN,
         extra_headers={"Access-Control-Request-Method": "POST"},
     )
-    assert status == 403
+    assert status != 200
     assert "Access-Control-Allow-Origin" not in headers
 
 
@@ -157,34 +157,23 @@ def test_localhost_host_header_is_allowed(server):
     assert status == 200
 
 
-def test_banner_done_from_job_page_still_resumes_hitl(server):
+def test_job_page_cannot_signal_hitl_done(server):
     event = threading.Event()
     server["state"]["hitl_event"] = event
     status, headers, _ = _request(server["port"], "POST", "/api/done/abc123",
                                   origin=JOB_PAGE_ORIGIN)
-    assert status == 200
-    assert event.is_set()
-    assert headers["Access-Control-Allow-Origin"] == JOB_PAGE_ORIGIN
+    assert status == 403
+    assert not event.is_set()
+    assert "Access-Control-Allow-Origin" not in headers
 
 
-def test_content_script_add_job_preflight_is_approved(server):
-    status, headers, _ = _request(
-        server["port"], "OPTIONS", "/api/add-job", origin=JOB_PAGE_ORIGIN,
-        extra_headers={"Access-Control-Request-Method": "POST",
-                       "Access-Control-Request-Headers": "content-type"},
-    )
-    assert status == 200
-    assert headers["Access-Control-Allow-Origin"] == JOB_PAGE_ORIGIN
-
-
-def test_content_script_add_job_from_job_page_queues_job(server):
+def test_job_page_cannot_add_a_job(server):
     url = "https://boards.greenhouse.io/acme/jobs/42"
-    status, _, body = _request(server["port"], "POST", "/api/add-job",
-                               body=json.dumps({"url": url, "title": "SWE"}),
-                               origin=JOB_PAGE_ORIGIN)
-    assert status == 200
-    assert json.loads(body)["status"] == "queued"
-    assert server["conn"].execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone()
+    status, _, _ = _request(server["port"], "POST", "/api/add-job",
+                            body=json.dumps({"url": url, "title": "SWE"}),
+                            origin=JOB_PAGE_ORIGIN)
+    assert status == 403
+    assert server["conn"].execute("SELECT 1 FROM jobs WHERE url = ?", (url,)).fetchone() is None
 
 
 # --- extension-http-2: ATS session slug validation -------------------------

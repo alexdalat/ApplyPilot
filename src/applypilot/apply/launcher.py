@@ -268,10 +268,6 @@ class _ThreadedHTTPServer(socketserver.ThreadingMixIn, HTTPServer):
 
 
 _TRUSTED_LOCAL_HOSTS = ("localhost", "127.0.0.1")
-# Job pages may call only what the injected HITL banner and content.js need:
-# in MV3 a content-script fetch carries the page's Origin, not the extension's.
-_PAGE_ORIGIN_PATHS = frozenset({"/api/status", "/api/add-job"})
-_PAGE_ORIGIN_PREFIXES = ("/api/done/", "/api/action-log/")
 _EXTENSION_SCHEME = "chrome-extension://"
 # Jobs the apply stage can still act on; the popup Jobs tab lists only these.
 _POPUP_JOB_STATES = ("ready_to_apply", "apply_failed", "needs_human")
@@ -281,6 +277,12 @@ _SOURCE_EXTENSION_MANIFEST = Path(__file__).parent / "extension" / "manifest.jso
 def _is_local_host(host: str | None, port: int) -> bool:
     """Whether a Host header names this loopback listener; refusing others blocks DNS rebinding."""
     return host in {f"{h}:{port}" for h in _TRUSTED_LOCAL_HOSTS}
+
+
+def _is_trusted_origin(origin: str | None) -> bool:
+    """No Origin (a local client) or our extension; web pages reach the API only through it."""
+    return origin is None or (origin.startswith(_EXTENSION_SCHEME)
+                              and origin in _trusted_extension_origins())
 
 
 def _trusted_extension_origins() -> frozenset[str]:
@@ -352,24 +354,14 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
 
     class _Handler(BaseHTTPRequestHandler):
         def _guard(self) -> bool:
-            """Refuse foreign Host headers and origins outside the extension and page allowlist."""
-            self._cors_origin = None
-            if not _is_local_host(self.headers.get("Host"), self.server.server_address[1]):
+            """Refuse foreign Host headers and every Origin except our extension's."""
+            origin = self.headers.get("Origin")
+            if not (_is_local_host(self.headers.get("Host"), self.server.server_address[1])
+                    and _is_trusted_origin(origin)):
                 self._forbid()
                 return False
-            origin = self.headers.get("Origin")
-            if origin is None:
-                return True
-            path = self.path.split("?", 1)[0]
-            page_callable = (path in _PAGE_ORIGIN_PATHS
-                             or path.startswith(_PAGE_ORIGIN_PREFIXES))
-            from_extension = (origin.startswith(_EXTENSION_SCHEME)
-                              and origin in _trusted_extension_origins())
-            if page_callable or from_extension:
-                self._cors_origin = origin
-                return True
-            self._forbid()
-            return False
+            self._cors_origin = origin
+            return True
 
         def _forbid(self) -> None:
             self.close_connection = True
@@ -381,15 +373,6 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
             if self._cors_origin:
                 self.send_header("Access-Control-Allow-Origin", self._cors_origin)
                 self.send_header("Vary", "Origin")
-
-        def do_OPTIONS(self):
-            if not self._guard():
-                return
-            self.send_response(200)
-            self._send_cors()
-            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.end_headers()
 
         def do_GET(self):
             if not self._guard():

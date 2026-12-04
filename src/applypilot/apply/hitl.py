@@ -235,8 +235,9 @@ def _start_hitl_listener(worker_id: int, done_event: threading.Event,
 
     # Fallback: start a temporary per-HITL server
     class _Handler(BaseHTTPRequestHandler):
-        def _local_only(self) -> bool:
-            if launcher._is_local_host(self.headers.get("Host"), self.server.server_address[1]):
+        def _guard(self) -> bool:
+            if (launcher._is_local_host(self.headers.get("Host"), self.server.server_address[1])
+                    and launcher._is_trusted_origin(self.headers.get("Origin"))):
                 return True
             self.close_connection = True
             self.send_response(403)
@@ -244,35 +245,18 @@ def _start_hitl_listener(worker_id: int, done_event: threading.Event,
             self.end_headers()
             return False
 
-        def _send_cors(self) -> None:
-            # The banner posts from the job page, so its origin is the caller.
-            origin = self.headers.get("Origin")
-            if origin:
-                self.send_header("Access-Control-Allow-Origin", origin)
-                self.send_header("Vary", "Origin")
-
         def do_POST(self):
-            if not self._local_only():
+            if not self._guard():
                 return
             if self.path.rstrip("/") == f"/api/done/{job_hash}":
                 done_event.set()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/plain")
-                self._send_cors()
                 self.end_headers()
                 self.wfile.write(b"ok")
             else:
                 self.send_response(404)
                 self.end_headers()
-
-        def do_OPTIONS(self):
-            if not self._local_only():
-                return
-            self.send_response(200)
-            self._send_cors()
-            self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
-            self.send_header("Access-Control-Allow-Headers", "Content-Type")
-            self.end_headers()
 
         def log_message(self, format, *args):
             pass
