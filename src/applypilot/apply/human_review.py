@@ -126,8 +126,15 @@ def _build_banner_js(hash_: str, title: str, company: str,
 
     return f"""
 (function() {{
-  if (window.__ap_banner) return;
-  window.__ap_banner = true;
+  // Every pause starts unsignalled. On a single-page ATS the document outlives
+  // a pause, so an earlier pause of this job can have left its Done flag and a
+  // spent banner here; left alone, the new pause would resolve itself at once.
+  window.__ap_hitl_done = null;
+  delete document.documentElement.dataset.apHitlDone;
+  ['__ap_banner_root', '__ap_pill'].forEach(function(id) {{
+    var stale = document.getElementById(id);
+    if (stale) stale.remove();
+  }});
   var HASH = '{hash_}';
   var PORT = {server_port};
   var STORAGE_KEY = '__ap_banner_collapsed_' + HASH;

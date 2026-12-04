@@ -143,7 +143,13 @@ let _lastHitlHash = null;
 
 async function _maybePostActionLog() {
   const h = document.documentElement.dataset.apHitlDone;
-  if (!h || h === _lastHitlHash) return;
+  if (!h) {
+    // A new banner clears the attribute, so a second pause of the same job
+    // (same hash) in this document posts its own log.
+    _lastHitlHash = null;
+    return;
+  }
+  if (h === _lastHitlHash) return;
   _lastHitlHash = h;
 
   // Fetch the action-log buffer for this worker from the SW.
