@@ -343,15 +343,16 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
     # Per-company cover-letter cap (mirrors tailor cap in tailor.py).
     # Keys resolved from `company`, with `site` fallback for direct-employer
     # scrapers. Aggregator sites (LinkedIn, Indeed, etc.) are exempt.
-    from applypilot.scoring.tailor import resolve_company_key
+    from applypilot.scoring.tailor import cap_window_clause, resolve_company_key
     cap = DEFAULTS["max_tailored_per_company"]
+    window, window_params = cap_window_clause(max_age_days)
 
-    existing_rows = conn.execute("""
+    existing_rows = conn.execute(f"""
         SELECT LOWER(company) AS key, COUNT(*) AS n
         FROM jobs
         WHERE cover_letter_path IS NOT NULL
           AND company IS NOT NULL AND TRIM(company) != ''
-          AND discovered_at > datetime('now', ?)
+          {window}
         GROUP BY key
         UNION ALL
         SELECT LOWER(site) AS key, COUNT(*) AS n
@@ -362,10 +363,9 @@ def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: in
                            'ashby_api', 'amazon_jobs', 'microsoft_careers',
                            'apple_jobs', 'google_careers')
           AND site IS NOT NULL AND TRIM(site) != ''
-          AND discovered_at > datetime('now', ?)
+          {window}
         GROUP BY key
-    """, (f"-{max_age_days or DEFAULTS['max_job_age_days']} days",
-          f"-{max_age_days or DEFAULTS['max_job_age_days']} days")).fetchall()
+    """, window_params * 2).fetchall()
     existing: dict[str, int] = {}
     for r in existing_rows:
         existing[r["key"]] = existing.get(r["key"], 0) + r["n"]

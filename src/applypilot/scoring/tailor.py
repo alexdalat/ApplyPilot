@@ -401,6 +401,17 @@ def _tailor_batch(
     return results, outage
 
 
+def cap_window_clause(max_age_days: int | None) -> tuple[str, list]:
+    """SQL suffix limiting a per-company cap count to the stage's age window; 0 counts every age, like the stage."""
+    from applypilot.config import DEFAULTS
+    if max_age_days is None:
+        max_age_days = DEFAULTS["max_job_age_days"]
+    if max_age_days <= 0:
+        return "", []
+    # datetime() normalizes the stored ISO-8601 'T...+00:00' form so it compares as a timestamp.
+    return " AND datetime(discovered_at) > datetime('now', ?)", [f"-{max_age_days} days"]
+
+
 def _status_counts(results: list[dict]) -> dict[str, int]:
     stats: dict[str, int] = {"approved": 0, "failed_fit": 0, "error": 0}
     for r in results:
@@ -448,11 +459,10 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     # Existing tailored docs count against the cap, bucketed by the same resolve_company_key as new
     # jobs; jobs it can't bucket (aggregator listings with no known employer) are exempt.
     cap = DEFAULTS["max_tailored_per_company"]
-    # datetime() normalizes the stored ISO-8601 'T...+00:00' form so it compares as a timestamp.
+    window, window_params = cap_window_clause(max_age_days)
     tailored_rows = conn.execute(
-        "SELECT company, application_url, strategy, site FROM jobs "
-        "WHERE tailored_resume_path IS NOT NULL AND datetime(discovered_at) > datetime('now', ?)",
-        (f"-{max_age_days or DEFAULTS['max_job_age_days']} days",),
+        f"SELECT company, application_url, strategy, site FROM jobs WHERE tailored_resume_path IS NOT NULL{window}",
+        window_params,
     ).fetchall()
     existing = Counter(key for key in (resolve_company_key(dict(r)) for r in tailored_rows) if key)
 

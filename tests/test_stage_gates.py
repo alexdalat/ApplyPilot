@@ -2,13 +2,14 @@
 
 import shutil
 import sqlite3
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from applypilot import config, database
 from applypilot.database import current_state, get_jobs_by_stage, state_history, transition_state
 from applypilot.scoring import cover_letter as cl
-from applypilot.scoring import tailor
+from applypilot.scoring import pdf, tailor
 from applypilot.scoring.master_resume import load_master
 from applypilot.scoring.scorer import _flush_score_batch
 from test_master_tailor import FIXTURE, FakeLLM, entry_json, reply
@@ -135,6 +136,21 @@ def test_tailor_run_does_not_revive_an_archived_job(tailor_env, seed_job, monkey
     assert _committed(url) == {"state": "archived", "tailor_attempts": 0}
 
 
+def test_tailor_cap_without_an_age_filter_counts_resumes_older_than_the_default_window(
+    tailor_env, seed_job, monkeypatch,
+):
+    monkeypatch.setitem(config.DEFAULTS, "max_tailored_per_company", 1)
+    old = (datetime.now(timezone.utc) - timedelta(days=AGE_WINDOW_DAYS + 6)).isoformat()
+    seed_job(tailor_env, url_suffix="acme-old", company="acme", state="tailored", discovered_at=old)
+    url = seed_job(tailor_env, url_suffix="acme-new", company="acme", state="scored",
+                   tailored_resume_path=None, cover_letter_path=None)["url"]
+    _fake_cli(monkeypatch)
+
+    tailor.run_tailoring(limit=10, max_age_days=0)
+
+    assert _committed(url) == {"state": "scored", "tailor_attempts": 0}
+
+
 def _applied_meanwhile(conn, seed_job, suffix: str) -> str:
     url = seed_job(conn, url_suffix=suffix, state="tailored", cover_letter_path=None)["url"]
     for state in ("ready_to_apply", "applying", "applied"):
@@ -180,3 +196,58 @@ def test_cover_letter_failure_moves_a_tailored_job_to_cover_failed(tmp_db, seed_
 
     assert current_state(conn, url) == "cover_failed"
 
+
+_SENT = (
+    "At Acme I ran the build platform for fifty engineering teams, "
+    "moving billions of operations across regions every single day with measured uptime. "
+)
+LETTER = "\n\n".join(["Dear Hiring Manager,", (_SENT * 4).strip(), (_SENT * 6).strip(),
+                      (_SENT * 4).strip(), (_SENT * 2).strip(), "Jane"])
+
+
+class LetterClient:
+    def chat(self, messages, temperature=0.0, max_tokens=4096):
+        return LETTER
+
+
+@pytest.fixture
+def cover_env(tmp_db, tmp_path, monkeypatch):
+    monkeypatch.setattr(cl, "COVER_LETTER_DIR", tmp_path / "cover_letters")
+    monkeypatch.setattr(cl, "load_profile", lambda: PROFILE)
+    monkeypatch.setattr(cl, "get_client", lambda quality=False: LetterClient())
+    monkeypatch.setattr(pdf, "render_pdf", lambda html, output_path, metadata=None: open(output_path, "wb").close())
+    monkeypatch.setitem(config.DEFAULTS, "max_tailored_per_company", 1)
+    return tmp_db()
+
+
+def _pending_cover(conn, seed_job, tmp_path, suffix: str) -> str:
+    resume = tmp_path / f"{suffix}_resume.txt"
+    resume.write_text("Jane Doe\nTailored resume\n", encoding="utf-8")
+    return seed_job(conn, url_suffix=suffix, company="acme", title="Software Engineer", state="tailored",
+                    tailored_resume_path=str(resume), cover_letter_path=None)["url"]
+
+
+def test_cover_cap_ignores_a_letter_discovered_earlier_on_the_cutoff_day(cover_env, seed_job, tmp_path):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=AGE_WINDOW_DAYS)
+    # Same calendar date as the cutoff but earlier, so only a timestamp comparison (not a string one) excludes it.
+    before_window = cutoff.replace(hour=0, minute=0, second=1, microsecond=0)
+    seed_job(cover_env, url_suffix="acme-old", company="acme", state="ready_to_apply",
+             cover_letter_path="/tmp/old_CL.pdf", discovered_at=before_window.isoformat())
+    url = _pending_cover(cover_env, seed_job, tmp_path, "acme-new")
+
+    cl.run_cover_letters(max_age_days=AGE_WINDOW_DAYS)
+
+    assert _committed(url, "cover_attempts")["cover_attempts"] == 1
+
+
+def test_cover_cap_without_an_age_filter_counts_letters_older_than_the_default_window(
+    cover_env, seed_job, tmp_path,
+):
+    old = (datetime.now(timezone.utc) - timedelta(days=AGE_WINDOW_DAYS + 6)).isoformat()
+    seed_job(cover_env, url_suffix="acme-old", company="acme", state="ready_to_apply",
+             cover_letter_path="/tmp/old_CL.pdf", discovered_at=old)
+    url = _pending_cover(cover_env, seed_job, tmp_path, "acme-new")
+
+    cl.run_cover_letters(max_age_days=0)
+
+    assert _committed(url, "cover_attempts")["cover_attempts"] == 0
