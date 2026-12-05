@@ -351,6 +351,14 @@ def _worker_loop_body(
                     release_lock(job["url"])
                     _stop_event.set()
                     break
+                elif dry_run and result != "takeover":
+                    # A dry run only previews: its failures, parks and pauses
+                    # must not cost the job an attempt or a needs_human slot.
+                    release_lock(job["url"])
+                    logger.info("Worker %d dry run of %s ended with %s; job left untouched",
+                                worker_id, job["url"], result)
+                    add_event(f"[W{worker_id}] Dry run found {result[:40]}, job untouched")
+                    break
                 elif result == "applied":
                     mark_result(job["url"], "applied", duration_ms=duration_ms)
                     _record_job_history(worker_id, job, result, duration_ms)

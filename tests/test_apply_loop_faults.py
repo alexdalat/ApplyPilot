@@ -329,3 +329,46 @@ def test_result_line_before_a_cli_error_is_honored(apply_env):
     _run_worker(target_url=url)
 
     assert apply_env["row"](url)["apply_status"] == "applied"
+
+
+# --- apply-core-2: a dry run never writes job state --------------------------
+
+@pytest.mark.parametrize("agent_text", [
+    "Submit did nothing.\nRESULT:FAILED:form_interaction_error",
+    "RESULT:FAILED:captcha",
+    "RESULT:EXPIRED",
+    "RESULT:FAILED:login_required",
+    "SCREENING_Q:Cumulative GPA|text|\n"
+    "RESULT:NEEDS_HUMAN:screening_questions:https://boards.greenhouse.io/acme/jobs/1",
+    "RESULT:NEEDS_HUMAN:otp_required:https://boards.greenhouse.io/acme/jobs/1",
+    "Filled the form.",
+], ids=["permanent_failure", "hitl_auto_route", "expired", "login_required",
+        "screening_questions", "needs_human", "no_result_line"])
+def test_dry_run_leaves_the_job_as_it_started(apply_env, agent_text):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text(agent_text)]))
+
+    _run_worker(target_url=url, dry_run=True)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["apply_attempts"], row["agent_id"], row["state"]) == (
+        None, 0, None, "ready_to_apply")
+
+
+def test_dry_run_failure_is_not_counted_as_failed(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text("RESULT:FAILED:form_interaction_error")]))
+
+    assert _run_worker(target_url=url, dry_run=True) == (0, 0)
+
+
+def test_dry_run_reports_what_the_agent_found(apply_env):
+    from applypilot.apply.dashboard import _events
+
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text("RESULT:FAILED:form_interaction_error")]))
+
+    _run_worker(target_url=url, dry_run=True)
+
+    assert any("dry run" in event.lower() and "form_interaction_error" in event
+               for event in _events)
