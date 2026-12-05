@@ -99,6 +99,16 @@ def test_rescore_leaves_a_job_archived_for_another_reason_archived(tmp_db, seed_
     assert current_state(conn, url) == "archived"
 
 
+def test_rescore_eligible_leaves_an_archived_job_that_was_already_tailored_archived(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _untailored(conn, seed_job, "abroad-tailored", "archived", fit_score=2, eligibility=NON_US,
+                      tailored_resume_path="/resumes/abroad.txt")
+
+    _rescore(conn, url, 9, ELIGIBLE)
+
+    assert current_state(conn, url) == "archived"
+
+
 def test_rescore_non_us_again_keeps_the_job_archived(tmp_db, seed_job):
     conn = tmp_db()
     url = _untailored(conn, seed_job, "still-abroad", "archived", fit_score=2, eligibility=NON_US)

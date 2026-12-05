@@ -318,9 +318,10 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
     for r in batch:
         if r["score"] is not None:
             eligibility = r.get("eligibility") or "eligible"
-            stored_eligibility = conn.execute(
-                "SELECT eligibility FROM jobs WHERE url = ?", (r["url"],)
-            ).fetchone()[0]
+            stored_eligibility, tailored_path, applied_at = conn.execute(
+                "SELECT eligibility, tailored_resume_path, applied_at FROM jobs WHERE url = ?",
+                (r["url"],)
+            ).fetchone()
             conn.execute(
                 "UPDATE jobs SET fit_score = ?, score_reasoning = ?, scored_at = ?, "
                 "eligibility = ?, "
@@ -341,8 +342,10 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
             else:
                 to_state = "scored" if r["score"] >= _min_score else "low_score"
                 state = current_state(conn, r["url"])
-                # Only the eligibility archive above is undone by a new verdict; other archives stay terminal.
-                if state == "archived" and stored_eligibility == "non_us_only":
+                # Only the eligibility archive above is undone by a new verdict, and only for a job
+                # that never got past scoring; other archives stay terminal.
+                if (state == "archived" and stored_eligibility == "non_us_only"
+                        and tailored_path is None and applied_at is None):
                     transition_state(conn, r["url"], to_state,
                                      reason=f"rescored eligible {r['score']}/10",
                                      metadata={"score": r["score"],
