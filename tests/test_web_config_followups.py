@@ -4,6 +4,7 @@ import httpx
 import pytest
 
 from applypilot import llm
+from applypilot.wizard import init
 
 PROVIDER_ENV = (
     "GEMINI_API_KEY", "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "ANTHROPIC_API_KEY",
@@ -51,3 +52,45 @@ def test_keyless_local_endpoint_is_called_without_an_authorization_header(clean_
     assert client.chat(MESSAGES) == "ok"
     assert [str(r.url) for r in requests] == [f"{LOCAL_URL}/chat/completions"]
     assert "authorization" not in requests[0].headers
+
+
+@pytest.fixture
+def fresh_resume_paths(tmp_path, monkeypatch):
+    app = tmp_path / "app"
+    app.mkdir()
+    paths = {
+        "MASTER_RESUME_PATH": app / "master_resume.tex",
+        "RESUME_PATH": app / "resume.txt",
+        "RESUME_PDF_PATH": app / "resume.pdf",
+    }
+    for name, path in paths.items():
+        monkeypatch.setattr(init, name, path)
+    return paths
+
+
+def _answer_resume_paths(monkeypatch, answers: list[str]) -> list[str]:
+    """Answer each 'Resume file path' prompt with the next path; take the default elsewhere."""
+    remaining = list(answers)
+
+    def ask(text, *a, default="", **k):
+        if "resume" in text.lower() and "path" in text.lower():
+            return remaining.pop(0)
+        return default
+
+    monkeypatch.setattr(init.Prompt, "ask", ask)
+    monkeypatch.setattr(init.Confirm, "ask", lambda text, *a, default=False, **k: default)
+    return remaining
+
+
+@pytest.mark.parametrize("suffix", [".pdf", ".txt"])
+def test_resume_step_asks_for_the_tex_master_after_a_non_tex_resume(tmp_path, monkeypatch, fresh_resume_paths, suffix):
+    other = tmp_path / f"resume{suffix}"
+    other.write_bytes(b"resume")
+    master = tmp_path / "master.tex"
+    master.write_text("\\documentclass{article}", encoding="utf-8")
+    remaining = _answer_resume_paths(monkeypatch, [str(other), str(master)])
+
+    init._setup_resume()
+
+    assert remaining == []
+    assert fresh_resume_paths["MASTER_RESUME_PATH"].read_text(encoding="utf-8") == "\\documentclass{article}"

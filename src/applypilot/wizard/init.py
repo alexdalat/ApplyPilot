@@ -63,7 +63,7 @@ def _copy_into(src: Path, dest: Path) -> None:
 
 def _setup_resume() -> None:
     """Prompt for resume file and copy into APP_DIR."""
-    console.print(Panel("[bold]Step 1: Resume[/bold]\nPoint to your LaTeX master resume (.tex), or a .txt / .pdf resume."))
+    console.print(Panel("[bold]Step 1: Resume[/bold]\nPoint to your LaTeX master resume (.tex). A .txt / .pdf resume is optional and does not replace it."))
 
     while True:
         path_str = Prompt.ask("Resume file path")
@@ -96,7 +96,11 @@ def _setup_resume() -> None:
                     _copy_into(txt_src, RESUME_PATH)
                 else:
                     console.print("[yellow]File not found, skipping plain-text copy.[/yellow]")
-        break
+
+        # Scoring, tailoring, cover letters and the dashboard all read the LaTeX master (decision #53).
+        if MASTER_RESUME_PATH.exists():
+            break
+        console.print("[yellow]A LaTeX master resume (.tex) is required.[/yellow]")
 
 
 # ---------------------------------------------------------------------------
