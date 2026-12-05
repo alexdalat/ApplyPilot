@@ -409,3 +409,75 @@ def test_skipping_the_url_target_ends_the_worker(apply_env):
 
     assert _run_worker(target_url=url) == (0, 0)
     assert apply_env["row"](url)["apply_status"] is None
+
+
+# --- apply-core-4: stopping during a wait releases the job lock ----------------
+
+GREENHOUSE_A = "https://boards.greenhouse.io/acme/jobs/1"
+GREENHOUSE_B = "https://boards.greenhouse.io/other/jobs/2"
+SCREENING_TEXT = (
+    "SCREENING_Q:Cumulative GPA|text|\n"
+    f"RESULT:NEEDS_HUMAN:screening_questions:{GREENHOUSE_A}"
+)
+
+
+@pytest.fixture
+def user_took_over(monkeypatch):
+    from applypilot.apply import launcher
+
+    takeover = threading.Event()
+    takeover.set()
+    monkeypatch.setitem(launcher._takeover_events, 0, takeover)
+    monkeypatch.setitem(launcher._handback_events, 0, threading.Event())
+
+
+@pytest.fixture
+def drained_qa_queue():
+    from applypilot.apply import launcher
+
+    yield
+    while not launcher._qa_queue.empty():
+        launcher._qa_queue.get_nowait()
+
+
+def _stop_soon() -> None:
+    from applypilot.apply.launcher import _stop_event
+
+    threading.Timer(STOP_AFTER_S, _stop_event.set).start()
+
+
+def test_stop_during_takeover_wait_releases_the_job(apply_env, user_took_over):
+    url = apply_env["make_job"](company="acme", application_url=GREENHOUSE_A)["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text("Opening the form.")]))
+    _stop_soon()
+
+    _run_worker(limit=1)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["agent_id"]) == (None, None)
+
+
+def test_stop_during_takeover_wait_frees_the_ats_lane(apply_env, user_took_over):
+    from applypilot.apply import launcher
+
+    paused = apply_env["make_job"](company="acme", fit_score=9, application_url=GREENHOUSE_A)["url"]
+    other = apply_env["make_job"](company="other", fit_score=8, application_url=GREENHOUSE_B)["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text("Opening the form.")]))
+    _stop_soon()
+    _run_worker(limit=1)
+    launcher._stop_event.clear()
+
+    next_job = launcher.acquire_job(min_score=0, worker_id=1, exclude_urls=(paused,))
+
+    assert next_job is not None and next_job["url"] == other
+
+
+def test_stop_during_screening_question_wait_releases_the_job(apply_env, drained_qa_queue):
+    url = apply_env["make_job"](company="acme", application_url=GREENHOUSE_A)["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text(SCREENING_TEXT)]))
+    _stop_soon()
+
+    _run_worker(limit=1, no_hitl=False)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["agent_id"]) == (None, None)

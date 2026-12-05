@@ -387,6 +387,7 @@ def _worker_loop_body(
                     _wait_holding_lock(hb_event, _stop_event, job["url"], worker_id)
                     _unregister_waiting(worker_id)
                     if _stop_event.is_set():
+                        release_lock(job["url"])
                         break
 
                     # Collect handback instructions from always-on server state
@@ -447,6 +448,7 @@ def _worker_loop_body(
                         _wait_holding_lock(answer_event, _stop_event, job["url"], worker_id)
                         _unregister_waiting(worker_id)
                         if _stop_event.is_set():
+                            release_lock(job["url"])
                             break
 
                         # Relaunch agent on same Chrome (form still open)
