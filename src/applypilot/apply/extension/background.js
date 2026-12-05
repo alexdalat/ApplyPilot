@@ -309,16 +309,18 @@ chrome.tabs.onUpdated.addListener((tabId, info, tab) => {
 // (no opener) stay out-of-set. Used by content.js to gate event capture
 // and (eventually) banner rendering.
 //
-// State shape in chrome.storage.local:
+// State shape in chrome.storage.session:
 //   tabSet: { [workerId]: number[] }   // tab IDs currently in-set
 //
+// Session storage because tab IDs are only valid in one browser session: the
+// worker profile, and so storage.local, outlives every Chrome launch.
 // In-memory mirror loaded on SW init and kept synchronized with storage.
 
 const _tabSet = new Map(); // workerId -> Set<tabId>
 
 async function loadTabSet() {
   try {
-    const { tabSet } = await chrome.storage.local.get(['tabSet']);
+    const { tabSet } = await chrome.storage.session.get(['tabSet']);
     if (tabSet) {
       for (const [wid, tabs] of Object.entries(tabSet)) {
         _tabSet.set(Number(wid), new Set(tabs));
@@ -332,7 +334,7 @@ async function persistTabSet() {
   for (const [wid, tabs] of _tabSet) {
     obj[wid] = Array.from(tabs);
   }
-  try { await chrome.storage.local.set({ tabSet: obj }); } catch (_e) {}
+  try { await chrome.storage.session.set({ tabSet: obj }); } catch (_e) {}
 }
 
 function findOwningWorker(openerTabId) {
@@ -359,34 +361,52 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   if (changed) await persistTabSet();
 });
 
-// On SW init: if WORKER_CONFIG identifies us as a specific worker's profile,
-// seed the in-set with the currently-active tab as the primary.
-async function seedPrimaryTab() {
+// This worker's in-set, or null when WORKER_CONFIG names no worker.
+function workerTabs() {
   if (typeof WORKER_CONFIG === 'undefined' || WORKER_CONFIG.workerId == null) {
-    return;
+    return null;
   }
   const wid = WORKER_CONFIG.workerId;
   if (!_tabSet.has(wid)) _tabSet.set(wid, new Set());
-  // Only seed if the set is currently empty (avoid clobbering on SW restart).
-  if (_tabSet.get(wid).size > 0) return;
+  return _tabSet.get(wid);
+}
+
+// On SW init: seed the worker's in-set with the open tabs. Only an empty set
+// is seeded, so a SW restart does not clobber it.
+async function seedPrimaryTab() {
+  const tabs = workerTabs();
+  if (!tabs || tabs.size > 0) return;
   try {
-    const tabs = await chrome.tabs.query({ currentWindow: true });
-    for (const t of tabs) _tabSet.get(wid).add(t.id);
+    for (const t of await chrome.tabs.query({})) tabs.add(t.id);
     await persistTabSet();
   } catch (_e) { /* fine */ }
 }
+
+// The SW can start before the startup window exists and find no tab to seed;
+// the first web page loaded then becomes the primary tab.
+chrome.tabs.onUpdated.addListener(async (tabId, info, tab) => {
+  if (info.status !== 'loading' || !tab.url || !/^https?:/.test(tab.url)) return;
+  await _tabSetReady;
+  const tabs = workerTabs();
+  if (!tabs || tabs.size > 0) return;
+  tabs.add(tabId);
+  await persistTabSet();
+});
 
 // Expose tab-set membership to content scripts via runtime.sendMessage.
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === 'is-in-set') {
     const tabId = sender.tab && sender.tab.id;
     if (tabId == null) { sendResponse({ inSet: false }); return false; }
-    let inSet = false;
-    for (const tabs of _tabSet.values()) {
-      if (tabs.has(tabId)) { inSet = true; break; }
-    }
-    sendResponse({ inSet, workerId: WORKER_CONFIG && WORKER_CONFIG.workerId });
-    return false;
+    // A message can wake the SW before it has reloaded the set.
+    _tabSetReady.then(() => {
+      let inSet = false;
+      for (const tabs of _tabSet.values()) {
+        if (tabs.has(tabId)) { inSet = true; break; }
+      }
+      sendResponse({ inSet, workerId: WORKER_CONFIG && WORKER_CONFIG.workerId });
+    });
+    return true;
   }
   if (msg.type === 'append-action') {
     appendAction(msg.event).then(() => sendResponse({ ok: true }));
@@ -402,7 +422,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
-loadTabSet().then(seedPrimaryTab);
+const _tabSetReady = loadTabSet().then(seedPrimaryTab);
 
 // ---------------------------------------------------------------------------
 // Worker API relay for content.js

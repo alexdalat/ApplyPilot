@@ -483,3 +483,41 @@ def test_pause_survives_a_chrome_relaunch_with_the_job_reopened_and_done_working
             proc.wait()
         with chrome._chrome_lock:
             chrome._chrome_procs.pop(WORKER_ID, None)
+
+
+def _launch_worker_browser(listener, site_port: int, tmp_path) -> tuple[subprocess.Popen, dict]:
+    from applypilot import config
+
+    extension_dir = config.CHROME_WORKER_DIR / "extensions" / f"worker-{WORKER_ID}"
+    proc, cdp_port = _launch_chrome(tmp_path, site_port, extension_dir)
+    cdp = _Cdp(cdp_port)
+    time.sleep(EXTENSION_SETTLE_S)
+    session = _open_job_page(cdp, site_port)
+    return proc, {**listener, "cdp": cdp, "session": session, "cdp_port": cdp_port,
+                  "job_url": f"http://127.0.0.1:{site_port}{JOB_PATH}"}
+
+
+def _close_browser(proc: subprocess.Popen, browser: dict) -> None:
+    browser["cdp"].close()
+    proc.kill()
+    proc.wait()
+
+
+def test_banner_done_and_action_log_work_after_chrome_restarts_on_the_profile(
+        listener, public_site, tmp_path):
+    from applypilot.apply import chrome, hitl
+
+    chrome.setup_worker_profile(WORKER_ID)
+    proc, browser = _launch_worker_browser(listener, public_site, tmp_path)
+    _close_browser(proc, browser)
+    chrome.setup_worker_profile(WORKER_ID)
+
+    proc, browser = _launch_worker_browser(listener, public_site, tmp_path)
+    try:
+        event, job_hash = _pause(browser, "Done")
+
+        assert event.wait(WAIT_S)
+        log = _wait_for(lambda: hitl._await_action_log(job_hash), "the action log")
+        assert log["snapshots"][browser["job_url"]]["email"] == "me@example.com"
+    finally:
+        _close_browser(proc, browser)
