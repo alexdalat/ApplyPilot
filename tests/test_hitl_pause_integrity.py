@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import threading
 import time
 import urllib.error
@@ -10,6 +11,7 @@ import urllib.request
 
 import pytest
 
+from applypilot.apply import hitl as hitl_module
 from applypilot.apply import launcher
 from applypilot.database import get_connection
 from test_hitl_behavior import (  # noqa: F401  (fixtures)
@@ -95,3 +97,41 @@ def test_popup_reset_of_a_job_a_worker_is_paused_on_is_refused(paused):
 
     assert result["status"] == 409
     assert result["row"] == ("needs_human", "needs_human", None)
+
+
+@pytest.fixture
+def status_seen_by_resumed_agent(paused, monkeypatch):
+    """The worker status the popup reads while the resumed agent runs."""
+    seen: list[str] = []
+
+    def _agent(job, port, worker_id, model, dry_run, skip_tab_reset, extra_context):
+        seen.append(_status(paused["server_port"]))
+        return "applied", 1000, []
+
+    monkeypatch.setattr(launcher, "run_job", _agent)
+    monkeypatch.setattr(hitl_module, "ACTION_LOG_WAIT_S", 0.2)
+    return seen
+
+
+def test_worker_shows_applying_while_the_agent_resumes_after_banner_done(
+        paused, status_seen_by_resumed_agent):
+    def _user():
+        _wait_until_waiting(paused)
+        _post_raw(paused["server_port"], f"/api/done/{_job_hash(paused['job'])}", {})
+
+    threading.Thread(target=_user, daemon=True).start()
+    _run_hitl(paused)
+
+    assert status_seen_by_resumed_agent == ["applying"]
+
+
+def test_worker_shows_applying_while_the_agent_resumes_after_terminal_done(
+        paused, status_seen_by_resumed_agent):
+    def _user():
+        _wait_until_waiting(paused)
+        os.write(paused["stdin_w"], b"done\n")
+
+    threading.Thread(target=_user, daemon=True).start()
+    _run_hitl(paused)
+
+    assert status_seen_by_resumed_agent == ["applying"]

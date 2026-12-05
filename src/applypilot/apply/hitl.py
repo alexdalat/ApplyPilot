@@ -742,6 +742,13 @@ def _run_hitl(
         if add_event:
             add_event(f"[W{worker_id}] Job changed during the pause; not resuming it")
         return None
+    # The popup reads this status: left at resuming or waiting_human, it
+    # would offer no Take Over for the whole resumed run.
+    with launcher._worker_state_lock:
+        ws = launcher._worker_state.get(worker_id)
+        if ws is not None:
+            ws.update({"status": "applying", "reason": None, "instructions": None,
+                       "saved_instruction": None})
 
     # 9b. Take the action log POSTed by the extension during the pause and
     # format it for the agent's resume prompt (spec §4.4). If no log arrives
