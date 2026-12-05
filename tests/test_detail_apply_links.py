@@ -104,6 +104,18 @@ def test_json_ld_direct_apply_true_uses_the_posting_url(flag):
     assert result["application_url"] == WWR_EMPLOYER_PAGE
 
 
+@pytest.mark.parametrize("apply_url", [
+    "https://stellaritgroup.oorwin.ai/#/careers/index.html/job/details/d5f3257ee885943f53a1e07cbabce49b89457a3a",
+    "http://icr-team.com/?gnk=job&gni=8a78839e7239c8330172be730ca73913",
+])
+def test_json_ld_site_root_with_a_query_or_fragment_route_is_kept(apply_url):
+    posting = {**_wwr_posting(), "directApply": True, "url": apply_url}
+
+    result = detail.extract_from_json_ld({"json_ld": [posting]})
+
+    assert result["application_url"] == apply_url
+
+
 @pytest.fixture
 def site_page(browser):  # noqa: F811
     """A real page whose requests are answered from ``pages`` (URL -> (status, body))."""

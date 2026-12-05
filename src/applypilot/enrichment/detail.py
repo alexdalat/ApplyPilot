@@ -270,8 +270,10 @@ def _is_true(value) -> bool:
 
 def _not_site_root(url: str | None) -> str | None:
     """``url``, or None for a bare site root: an employer's home page is no application form."""
-    if url and urlparse(url).path in ("", "/"):
-        return None
+    if url:
+        parts = urlparse(url)
+        if parts.path in ("", "/") and not parts.query and not parts.fragment:
+            return None
     return url
 
 
