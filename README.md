@@ -185,7 +185,7 @@ applypilot apply --sessions                       # list saved ATS sessions
 applypilot apply --clear-session workday          # clear a specific ATS session
 applypilot apply --no-hitl                        # skip HITL waits (for overnight runs)
 applypilot apply --no-focus                       # prevent Chrome windows from stealing focus
-applypilot apply --reset-failed                   # retry all failed jobs
+applypilot apply --reset-failed                   # retry failed jobs (permanent failures stay)
 applypilot apply --reset-category CATEGORY        # retry jobs in a specific failure category
 applypilot apply --mark-applied URL               # manually mark a job as applied
 applypilot apply --mark-failed URL --fail-reason "reason"
@@ -329,7 +329,8 @@ applypilot apply                         # launch auto-apply (5 workers by defau
 applypilot apply --workers 3             # parallel browser instances
 applypilot apply --min-score 9           # score floor for job selection
 applypilot apply --dry-run               # fill forms without submitting
-applypilot apply --continuous            # run forever, polling for new jobs
+applypilot apply --limit 5               # at most five jobs, then exit
+applypilot apply --continuous            # keep polling for new jobs after the queue empties
 applypilot apply --headless              # headless browser mode
 applypilot apply --url URL               # apply to one specific job
 applypilot apply --no-hitl               # skip HITL waits (for overnight runs)
@@ -337,7 +338,7 @@ applypilot apply --no-focus              # prevent Chrome windows from stealing 
 applypilot apply --fresh-sessions        # refresh Chrome cookies from your real profile
 applypilot apply --sessions              # list saved ATS sessions
 applypilot apply --clear-session NAME    # clear a specific ATS session (e.g. workday)
-applypilot apply --reset-failed          # reset all failed jobs for retry
+applypilot apply --reset-failed          # reset failed jobs for retry (permanent failures stay)
 applypilot apply --reset-category CAT   # reset jobs in a failure category
 applypilot apply --mark-applied URL      # manually mark a job as applied
 applypilot apply --mark-failed URL --fail-reason "reason"
