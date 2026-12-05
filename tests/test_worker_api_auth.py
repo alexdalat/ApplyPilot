@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import http.client
 import json
 import stat
@@ -19,9 +20,11 @@ INSTALL_KEY_B64 = base64.b64encode(b"per-install public key bytes").decode()
 TOKEN_HEADER = "X-ApplyPilot-Token"
 WRONG_TOKEN = "not-the-install-token"
 JOB_HASH = "abc123def456"
+SCRIPT_COMPANY = "<script>fetch('/api/accounts')</script>"
+SCRIPT_SITE = "<img src=x onerror=alert(1)>"
 
-ROUTES = [
-    ("GET", "/"),
+HOMEPAGE = ("GET", "/")
+TOKEN_ROUTES = [
     ("GET", "/api/status"),
     ("GET", "/api/log"),
     ("GET", "/api/task-stream"),
@@ -50,6 +53,7 @@ ROUTES = [
     ("POST", "/api/sessions/workday"),
     ("POST", "/api/no-such-route"),
 ]
+ROUTES = [HOMEPAGE, *TOKEN_ROUTES]
 
 
 def _chrome_extension_id(pubkey_b64: str) -> str:
@@ -112,7 +116,7 @@ def _request(port, method, path, *, token=None, origin=None):
     return result
 
 
-@pytest.mark.parametrize("method,path", ROUTES)
+@pytest.mark.parametrize("method,path", TOKEN_ROUTES)
 @pytest.mark.parametrize("origin", [None, EXTENSION_ORIGIN], ids=["no-origin", "extension"])
 def test_request_without_token_gets_401_with_no_body(server, method, path, origin):
     status, _, body = _request(server["port"], method, path, origin=origin)
@@ -120,7 +124,7 @@ def test_request_without_token_gets_401_with_no_body(server, method, path, origi
     assert (status, body) == (401, b"")
 
 
-@pytest.mark.parametrize("method,path", ROUTES)
+@pytest.mark.parametrize("method,path", TOKEN_ROUTES)
 @pytest.mark.parametrize("origin", [None, EXTENSION_ORIGIN], ids=["no-origin", "extension"])
 def test_request_with_wrong_token_gets_401_with_no_body(server, method, path, origin):
     status, _, body = _request(server["port"], method, path, token=WRONG_TOKEN, origin=origin)
@@ -144,6 +148,29 @@ def test_web_page_preflight_is_not_approved(server, path):
 
     assert status != 200
     assert "Access-Control-Allow-Origin" not in headers
+
+
+def test_worker_homepage_is_served_to_a_tab_that_cannot_send_the_token(server):
+    status, headers, body = _request(server["port"], *HOMEPAGE)
+
+    assert status == 200
+    assert headers["Content-Type"].startswith("text/html")
+    assert f"ApplyPilot W{TEST_WORKER_ID}" in body.decode()
+
+
+def test_worker_homepage_escapes_scraped_job_fields(server):
+    from applypilot.apply import launcher
+
+    with launcher._worker_state_lock:
+        launcher._worker_state[TEST_WORKER_ID]["job"] = {
+            "title": "Engineer", "company": SCRIPT_COMPANY, "site": SCRIPT_SITE, "fit_score": 9}
+
+    _, _, body = _request(server["port"], *HOMEPAGE)
+
+    page = body.decode()
+    assert SCRIPT_COMPANY not in page
+    assert SCRIPT_SITE not in page
+    assert html.escape(SCRIPT_COMPANY) in page
 
 
 def test_extension_with_token_is_served(server):

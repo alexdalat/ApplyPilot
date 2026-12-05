@@ -364,14 +364,14 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
     _handback_events[worker_id] = handback_event
 
     class _Handler(BaseHTTPRequestHandler):
-        def _guard(self) -> bool:
+        def _guard(self, require_token: bool = True) -> bool:
             """Refuse foreign Host headers, every Origin except our extension's, and a missing token."""
             origin = self.headers.get("Origin")
             if not (_is_local_host(self.headers.get("Host"), self.server.server_address[1])
                     and _is_trusted_origin(origin)):
                 self._refuse(403)
                 return False
-            if not _has_worker_token(self.headers, api_token):
+            if require_token and not _has_worker_token(self.headers, api_token):
                 self._refuse(401)
                 return False
             self._cors_origin = origin
@@ -389,11 +389,15 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 self.send_header("Vary", "Origin")
 
         def do_GET(self):
+            if self.path in ("/", ""):
+                # The worker's startup tab and the agent's return-home step are
+                # navigations, which cannot send the token header.
+                if self._guard(require_token=False):
+                    self._handle_homepage()
+                return
             if not self._guard():
                 return
-            if self.path in ("/", ""):
-                self._handle_homepage()
-            elif self.path == "/api/status":
+            if self.path == "/api/status":
                 self._handle_status()
             elif self.path == "/api/log":
                 self._handle_log()
@@ -499,7 +503,7 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 "waiting_human": "#a855f7",
                 "idle": "#6b7280",
             }.get(status, "#eab308")
-            meta_parts = [p for p in [company, site] if p]
+            meta_parts = [_html.escape(p) for p in [company, site] if p]
             if score:
                 meta_parts.append(f"Score {score}/10")
             meta_line = " · ".join(meta_parts)
