@@ -1,9 +1,14 @@
 """Wizard defaults and the local LLM endpoint the wizard configures."""
 
+import re
+
 import httpx
 import pytest
+from rich.console import Console
+from typer.testing import CliRunner
 
-from applypilot import llm
+from applypilot import cli, config, llm
+from applypilot.scoring.tailor import MAX_ATTEMPTS as MAX_TAILOR_ATTEMPTS
 from applypilot.wizard import init
 
 PROVIDER_ENV = (
@@ -119,3 +124,30 @@ def test_wizard_gemini_defaults_keep_gemini_2_5_flash_in_the_fast_chain(tmp_path
 
 def test_wizard_gemini_defaults_lead_the_quality_chain_with_gemini_2_5_pro(tmp_path, clean_llm_env):
     assert _gemini_chain_after_wizard_defaults(tmp_path, clean_llm_env, quality=True)[0] == "gemini-2.5-pro"
+
+
+_APP_DIR_PATHS = (
+    "ENV_PATH", "TAILORED_DIR", "RESUME_PDF_DIR", "COVER_LETTER_DIR", "TRACKING_DIR",
+    "LOG_DIR", "CHROME_WORKER_DIR", "APPLY_WORKER_DIR", "SESSIONS_DIR", "FILES_DIR",
+)
+_WIDE = 400
+
+
+def _pending_tailoring_count(output: str) -> int:
+    line = next(line for line in output.splitlines() if "Pending tailoring" in line)
+    return int(re.findall(r"\d+", line)[-1])
+
+
+def test_status_pending_tailoring_counts_only_jobs_run_tailor_would_select(tmp_db, seed_job, tmp_path, monkeypatch):
+    for name in _APP_DIR_PATHS:
+        monkeypatch.setattr(config, name, tmp_path / getattr(config, name).name)
+    monkeypatch.setattr(cli, "console", Console(width=_WIDE))
+    conn = tmp_db()
+    untailored = {"tailored_resume_path": None, "cover_letter_path": None, "fit_score": 9}
+    seed_job(conn, title="Queued", tailor_attempts=0, **untailored)
+    seed_job(conn, title="Exhausted", tailor_attempts=MAX_TAILOR_ATTEMPTS, **untailored)
+
+    result = CliRunner().invoke(cli.app, ["status"])
+
+    assert result.exit_code == 0, result.output
+    assert _pending_tailoring_count(result.output) == 1
