@@ -1,0 +1,135 @@
+"""Which jobs the tailor and cover stages take on, and what state their results leave a job in."""
+
+import shutil
+import sqlite3
+
+import pytest
+
+from applypilot import config, database
+from applypilot.database import current_state, get_jobs_by_stage, state_history, transition_state
+from applypilot.scoring import tailor
+from applypilot.scoring.master_resume import load_master
+from applypilot.scoring.scorer import _flush_score_batch
+from test_master_tailor import FIXTURE, FakeLLM, entry_json, reply
+
+PROFILE = {"personal": {"full_name": "Jane Doe", "preferred_name": "Jane"}}
+NOW = "2026-12-04T05:00:00+00:00"
+MIN_SCORE = 8
+AGE_WINDOW_DAYS = 14
+NON_US = "non_us_only"
+ELIGIBLE = "eligible"
+APPLY_URL = "https://boards.greenhouse.io/acme/jobs/1"
+
+
+def _untailored(conn, seed_job, suffix: str, state: str, **overrides) -> str:
+    row = {"fit_score": 9, "eligibility": ELIGIBLE, "tailored_resume_path": None, "cover_letter_path": None}
+    row.update(overrides)
+    return seed_job(conn, url_suffix=suffix, company=f"employer-{suffix}", state=state, **row)["url"]
+
+
+def _selected(conn, min_score: int = MIN_SCORE) -> set[str]:
+    return {j["url"] for j in get_jobs_by_stage(conn, "pending_tailor", min_score=min_score, max_age_days=0)}
+
+
+def _committed(url: str, columns: str = "state, tailor_attempts") -> dict:
+    other = sqlite3.connect(database.DB_PATH)
+    other.row_factory = sqlite3.Row
+    try:
+        return dict(other.execute(f"SELECT {columns} FROM jobs WHERE url = ?", (url,)).fetchone())
+    finally:
+        other.close()
+
+
+def test_pending_tailor_takes_scored_and_tailor_failed_jobs_only(tmp_db, seed_job):
+    conn = tmp_db()
+    scored = _untailored(conn, seed_job, "scored", "scored")
+    retry = _untailored(conn, seed_job, "retry", "tailor_failed", tailor_attempts=2)
+    _untailored(conn, seed_job, "archived", "archived")
+    _untailored(conn, seed_job, "rejected", "apply_failed", apply_status="failed", apply_attempts=99)
+
+    assert _selected(conn) == {scored, retry}
+
+
+def test_pending_tailor_below_the_default_threshold_reaches_a_low_score_job(tmp_db, seed_job):
+    conn = tmp_db()
+    low = _untailored(conn, seed_job, "seven", "low_score", fit_score=7)
+
+    assert _selected(conn, min_score=7) == {low}
+
+
+def _rescore(conn, url: str, score: int, eligibility: str) -> None:
+    _flush_score_batch(conn, [{"url": url, "score": score, "keywords": "k", "reasoning": "r",
+                               "eligibility": eligibility}], NOW)
+    conn.commit()
+
+
+def test_rescore_eligible_brings_a_non_us_archive_back_to_scored(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _untailored(conn, seed_job, "abroad", "enriched", fit_score=2, eligibility=NON_US)
+    transition_state(conn, url, "archived", reason="non_us_only employer/role", force=True)
+
+    _rescore(conn, url, 9, ELIGIBLE)
+
+    assert current_state(conn, url) == "scored"
+    latest = state_history(conn, url)[0]
+    assert (latest["from_state"], latest["to_state"]) == ("archived", "scored")
+    assert "eligible" in latest["reason"]
+
+
+def test_rescore_eligible_low_score_brings_a_non_us_archive_back_to_low_score(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _untailored(conn, seed_job, "abroad-low", "archived", fit_score=2, eligibility=NON_US)
+
+    _rescore(conn, url, MIN_SCORE - 1, ELIGIBLE)
+
+    assert current_state(conn, url) == "low_score"
+
+
+@pytest.mark.parametrize("stored_eligibility", [ELIGIBLE, None], ids=["eligible", "unscored-eligibility"])
+def test_rescore_leaves_a_job_archived_for_another_reason_archived(tmp_db, seed_job, stored_eligibility):
+    conn = tmp_db()
+    url = _untailored(conn, seed_job, f"stale-{stored_eligibility}", "archived", eligibility=stored_eligibility)
+
+    _rescore(conn, url, 9, ELIGIBLE)
+
+    assert current_state(conn, url) == "archived"
+
+
+def test_rescore_non_us_again_keeps_the_job_archived(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _untailored(conn, seed_job, "still-abroad", "archived", fit_score=2, eligibility=NON_US)
+
+    _rescore(conn, url, 9, NON_US)
+
+    assert current_state(conn, url) == "archived"
+
+
+@pytest.fixture
+def tailor_env(tmp_db, tmp_path, monkeypatch):
+    master = tmp_path / "master_resume.tex"
+    shutil.copy(FIXTURE, master)
+    monkeypatch.setattr(tailor, "MASTER_RESUME_PATH", master)
+    monkeypatch.setattr(tailor, "TAILORED_DIR", tmp_path / "tailored")
+    monkeypatch.setattr(config, "RESUME_PDF_DIR", tmp_path / "resumes")
+    monkeypatch.setattr(tailor, "load_profile", lambda: PROFILE)
+    return tmp_db()
+
+
+def _invalid_reply() -> dict:
+    """A selection that never validates, so a tailored job ends failed_fit without a LaTeX render."""
+    master = load_master(FIXTURE)
+    return reply(entry_json(master, "path-tracer", [0], rewrite={0: "Rendered **9999** scenes"}))
+
+
+def _fake_cli(monkeypatch) -> None:
+    monkeypatch.setattr(tailor, "ClaudeCliClient", lambda: FakeLLM(_invalid_reply()))
+
+
+def test_tailor_run_does_not_revive_an_archived_job(tailor_env, seed_job, monkeypatch):
+    url = _untailored(tailor_env, seed_job, "archived", "archived")
+    _fake_cli(monkeypatch)
+
+    tailor.run_tailoring(limit=10, max_age_days=0)
+
+    assert _committed(url) == {"state": "archived", "tailor_attempts": 0}
+

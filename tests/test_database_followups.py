@@ -87,7 +87,7 @@ def _seed_stage_boundaries(conn, seed_job):
     seed_job(conn, **unscored, full_description=None)
     seed_job(conn, **unscored, discovered_at=old)
     # pending_tailor
-    untailored = dict(fit_score=9, tailored_resume_path=None, cover_letter_path=None)
+    untailored = dict(fit_score=9, tailored_resume_path=None, cover_letter_path=None, state="scored")
     seed_job(conn, **untailored)
     seed_job(conn, **{**untailored, "fit_score": MIN_SCORE - 1})
     seed_job(conn, **untailored, tailor_attempts=5)

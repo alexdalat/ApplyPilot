@@ -95,7 +95,7 @@ def test_stage_whose_runner_keeps_failing_ends_with_the_error_once_upstream_is_d
 
     monkeypatch.setattr(tailor, "MASTER_RESUME_PATH", tmp_path / "missing_master.tex")
     conn = tmp_db()
-    seed_job(conn, tailored_resume_path=None, cover_letter_path=None)
+    seed_job(conn, state="scored", tailored_resume_path=None, cover_letter_path=None)
 
     finished, result = _stream_stage("tailor")
 

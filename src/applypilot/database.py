@@ -1635,7 +1635,9 @@ def _stage_where(stage: str, min_score: int | None,
         "pending_tailor": (
             "fit_score >= ? AND full_description IS NOT NULL "
             "AND tailored_resume_path IS NULL AND COALESCE(tailor_attempts, 0) < 5 "
-            "AND (eligibility IS NULL OR eligibility = 'eligible')"
+            "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            # low_score stays so a lowered --min-score reaches it; archived and apply-side states never re-enter.
+            "AND state IN ('scored', 'low_score', 'tailor_failed')"
         ),
         "pending_cover": (
             "fit_score >= ? AND tailored_resume_path IS NOT NULL "

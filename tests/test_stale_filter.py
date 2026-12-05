@@ -24,9 +24,9 @@ def test_pending_tailor_excludes_stale(tmp_db, seed_job):
     from applypilot.database import get_jobs_by_stage
     conn = tmp_db()
     seed_job(conn, url_suffix="fresh", fit_score=9, full_description="x",
-             tailored_resume_path=None, discovered_at=_iso(1))
+             state="scored", tailored_resume_path=None, discovered_at=_iso(1))
     seed_job(conn, url_suffix="stale", fit_score=9, full_description="x",
-             tailored_resume_path=None, discovered_at=_iso(30))
+             state="scored", tailored_resume_path=None, discovered_at=_iso(30))
     rows = get_jobs_by_stage(conn, stage="pending_tailor", min_score=8, max_age_days=14)
     urls = [r["url"] for r in rows]
     assert any("fresh" in u for u in urls)
@@ -37,7 +37,7 @@ def test_max_age_days_zero_disables_filter(tmp_db, seed_job):
     from applypilot.database import get_jobs_by_stage
     conn = tmp_db()
     seed_job(conn, url_suffix="ancient", fit_score=9, full_description="x",
-             tailored_resume_path=None, discovered_at=_iso(365))
+             state="scored", tailored_resume_path=None, discovered_at=_iso(365))
     rows = get_jobs_by_stage(conn, stage="pending_tailor", min_score=8, max_age_days=0)
     assert any("ancient" in r["url"] for r in rows)
 
@@ -46,7 +46,7 @@ def test_null_discovered_at_treated_as_stale(tmp_db, seed_job):
     from applypilot.database import get_jobs_by_stage
     conn = tmp_db()
     seed_job(conn, url_suffix="null-age", fit_score=9, full_description="x",
-             tailored_resume_path=None, discovered_at=None)
+             state="scored", tailored_resume_path=None, discovered_at=None)
     rows = get_jobs_by_stage(conn, stage="pending_tailor", min_score=8, max_age_days=14)
     assert not any("null-age" in r["url"] for r in rows)
 

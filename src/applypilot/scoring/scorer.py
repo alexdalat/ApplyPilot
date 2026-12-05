@@ -318,6 +318,9 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
     for r in batch:
         if r["score"] is not None:
             eligibility = r.get("eligibility") or "eligible"
+            stored_eligibility = conn.execute(
+                "SELECT eligibility FROM jobs WHERE url = ?", (r["url"],)
+            ).fetchone()[0]
             conn.execute(
                 "UPDATE jobs SET fit_score = ?, score_reasoning = ?, scored_at = ?, "
                 "eligibility = ?, "
@@ -337,7 +340,16 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
                                  force=True)
             else:
                 to_state = "scored" if r["score"] >= _min_score else "low_score"
-                if current_state(conn, r["url"]) in UNENRICHED_STATES:
+                state = current_state(conn, r["url"])
+                # Only the eligibility archive above is undone by a new verdict; other archives stay terminal.
+                if state == "archived" and stored_eligibility == "non_us_only":
+                    transition_state(conn, r["url"], to_state,
+                                     reason=f"rescored eligible {r['score']}/10",
+                                     metadata={"score": r["score"],
+                                               "eligibility": eligibility},
+                                     force=True)
+                    continue
+                if state in UNENRICHED_STATES:
                     transition_state(conn, r["url"], "enriched",
                                      reason="description already stored when scored")
                 moved = transition_state(conn, r["url"], to_state,
