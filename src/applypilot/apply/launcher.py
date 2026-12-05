@@ -128,6 +128,8 @@ DRY_RUN_GATE_FAILED = "dry_run_gate_failed"
 CLAUDE_CLI_FAULT = "claude_cli_fault"
 # A result subtype that is the agent's own failure on this job.
 _JOB_LEVEL_RESULT_SUBTYPES = frozenset({"error_max_turns"})
+# Outcomes of _infer_result_from_output that mean the application went in.
+_INFERRED_SUBMITTED = frozenset({"applied", "already_applied"})
 _GATE_WATCH_POLL_S = 0.5
 
 # An in_progress lock older than this is treated as left by a crashed run.
@@ -2551,7 +2553,10 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         job_ats = detect_ats(job.get("application_url") or job_url or "")
         _parse_qa_lines(output, job_url=job_url, ats_slug=job_ats)
 
-        if "RESULT:" not in output and not agent_hit_turn_cap and (cli_error or returncode):
+        # A submission the agent described before the CLI died stays an
+        # application: releasing the job would let the next run submit it again.
+        if ("RESULT:" not in output and not agent_hit_turn_cap and (cli_error or returncode)
+                and _infer_result_from_output(output) not in _INFERRED_SUBMITTED):
             return _cli_fault_result(cli_error or f"exit code {returncode}: {output[-200:].strip()}")
 
         def _clean_reason(s: str) -> str:
@@ -2642,7 +2647,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
 
         # No explicit RESULT line. Try to infer the outcome from agent output.
         inferred = _infer_result_from_output(output)
-        if inferred in ("applied", "already_applied"):
+        if inferred in _INFERRED_SUBMITTED:
             if dry_run:
                 return _dry_run_finished()
             label = "ALREADY APPLIED" if inferred == "already_applied" else "APPLIED"

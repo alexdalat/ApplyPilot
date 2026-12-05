@@ -334,6 +334,18 @@ def test_result_line_before_a_cli_error_is_honored(apply_env):
     assert apply_env["row"](url)["apply_status"] == "applied"
 
 
+def test_submission_described_before_a_cli_error_is_recorded_as_applied(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude(
+        [_text("Clicked Submit. The page says: Thank you for applying!"),
+         _result(USAGE_LIMIT_RESULT)],
+        returncode=CLI_EXIT_ERROR))
+
+    _run_worker(target_url=url)
+
+    assert apply_env["row"](url)["apply_status"] == "applied"
+
+
 # --- apply-core-2: a dry run never writes job state --------------------------
 
 @pytest.mark.parametrize("agent_text", [
