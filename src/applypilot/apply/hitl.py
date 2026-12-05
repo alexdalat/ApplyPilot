@@ -322,7 +322,7 @@ def _take_banner_instructions(worker_id: int) -> str | None:
 # ---------------------------------------------------------------------------
 
 def _inject_banner_for_worker(worker_id: int, cdp_port: int, job: dict,
-                              reason: str, server_port: int,
+                              reason: str,
                               navigate_url: str | None = None,
                               instructions: str | None = None) -> bool:
     """Inject a HITL banner into the worker's Chrome via CDP.
@@ -604,7 +604,7 @@ def _run_hitl(
       2. If no_hitl: return None (caller should break and move on to next job).
       3. Start hitl_listener (HTTP server on port 7380+wid) for /api/done/{hash}.
       4. Inject banner via CDP → page.
-      5. Start the Node-based done watcher (polls window.__ap_hitl_done).
+      5. Start the CDP done watcher (polls window.__ap_hitl_done).
       6. notify_human_needed (desktop notification).
       7. Update worker state to "waiting_human".
       8. Wait on hitl_event with chrome-crash recovery.
@@ -645,7 +645,7 @@ def _run_hitl(
     hitl_event = threading.Event()
     hitl_port = _start_hitl_listener(worker_id, hitl_event, job_hash)
 
-    _inject_banner_for_worker(worker_id, port, job, reason, hitl_port,
+    _inject_banner_for_worker(worker_id, port, job, reason,
                               navigate_url=navigate_url, instructions=instructions)
     from applypilot.apply.human_review import _start_done_watcher
     _watcher = _start_done_watcher(port, hitl_port, job_hash)
@@ -676,7 +676,7 @@ def _run_hitl(
 
     # 7b. Terminal-stdin Done fallback (audit #6).
     # If the in-page banner Done button breaks (e.g. CSP blocked the JS, or the
-    # Node-based watcher crashed), the user can type 'done' in the launcher
+    # CDP watcher crashed), the user can type 'done' in the launcher
     # terminal to unblock. Only one worker at a time gets the stdin reader to
     # avoid input contention; the second paused worker falls back to
     # banner-only.
@@ -726,7 +726,7 @@ def _run_hitl(
                                             headless=headless, ats_slug=ats_slug,
                                             total_workers=total_workers)
                 _inject_banner_for_worker(worker_id, port, job, reason,
-                                          hitl_port, navigate_url=navigate_url,
+                                          navigate_url=navigate_url,
                                           instructions=instructions)
             except Exception:
                 logger.debug("Chrome relaunch during HITL failed", exc_info=True)

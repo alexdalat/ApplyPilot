@@ -76,7 +76,7 @@ def test_banner_keeps_the_agents_working_tab(banner_calls):
     cdp = _StubCDP([_page("agent", AGENT_TAB_URL), _page("blank", "about:blank")])
     try:
         hitl._inject_banner_for_worker(0, cdp.port, {"url": APPLICATION_URL},
-                                       "captcha", 7380, navigate_url=APPLICATION_URL)
+                                       "captcha", navigate_url=APPLICATION_URL)
     finally:
         cdp.close()
 
@@ -89,7 +89,7 @@ def test_banner_opens_the_job_when_no_page_is_loaded(banner_calls):
     cdp = _StubCDP([_page("blank", "about:blank")])
     try:
         hitl._inject_banner_for_worker(0, cdp.port, {"url": APPLICATION_URL},
-                                       "captcha", 7380, navigate_url=APPLICATION_URL)
+                                       "captcha", navigate_url=APPLICATION_URL)
     finally:
         cdp.close()
 

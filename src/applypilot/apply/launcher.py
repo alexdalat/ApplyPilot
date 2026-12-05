@@ -875,13 +875,15 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 elif action == "skip":
                     conn.execute("""UPDATE jobs SET apply_status='failed',
                         apply_category='archived_ineligible',
-                        apply_error='manually skipped', apply_attempts=99 WHERE url=?""", (url,))
+                        apply_error='manually skipped', apply_attempts=? WHERE url=?""",
+                        (PERMANENT_FAILURE_ATTEMPTS, url))
                     transition_state(conn, url, "manual_only",
                         reason="HTTP handler skip", force=True)
                 elif action == "error":
                     conn.execute("""UPDATE jobs SET apply_status='failed',
                         apply_category='archived_platform',
-                        apply_error='manually marked error', apply_attempts=99 WHERE url=?""", (url,))
+                        apply_error='manually marked error', apply_attempts=? WHERE url=?""",
+                        (PERMANENT_FAILURE_ATTEMPTS, url))
                     transition_state(conn, url, "apply_failed",
                         reason="HTTP handler error", force=True)
                 elif action == "reset":
