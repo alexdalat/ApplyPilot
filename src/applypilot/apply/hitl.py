@@ -305,6 +305,18 @@ def _stop_hitl_listener(worker_id: int) -> None:
         server.shutdown()
 
 
+def _take_banner_instructions(worker_id: int) -> str | None:
+    """Pop what the user typed into the banner, so it reaches this resume and no later takeover."""
+    from applypilot.apply import launcher
+    with launcher._worker_state_lock:
+        state = launcher._worker_state.get(worker_id)
+        if state is None:
+            return None
+        instructions = state.get("handback_instructions")
+        state["handback_instructions"] = None
+    return instructions
+
+
 # ---------------------------------------------------------------------------
 # Banner injection
 # ---------------------------------------------------------------------------
@@ -733,6 +745,9 @@ def _run_hitl(
     log_payload = _await_action_log(job_hash)
     action_log_section = (_format_action_log(_actions_since(log_payload, pause_started_ms))
                           if log_payload else None)
+    resume_context = "\n\n".join(
+        part for part in (_take_banner_instructions(worker_id), action_log_section) if part
+    ) or None
 
     # 10. Re-launch agent with transient-error retry.
     from applypilot.apply.launcher import run_job
@@ -750,7 +765,7 @@ def _run_hitl(
         last_result, last_dur, last_qs = run_job(
             job, port=port, worker_id=worker_id,
             model=model, dry_run=dry_run, skip_tab_reset=True,
-            extra_context=action_log_section)
+            extra_context=resume_context)
         _hitl_reason = last_result.split(":", 1)[-1] if ":" in last_result else last_result
         if _hitl_reason not in _HITL_TRANSIENT_ERRORS:
             break

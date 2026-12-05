@@ -165,11 +165,12 @@ def _run_hitl(paused, **kwargs):
         "Solve the CAPTCHA.", AGENT_TAB_URL, 5000, **kwargs)
 
 
-def _user_clicks_done(paused, action_log) -> threading.Thread:
+def _user_clicks_done(paused, action_log, instructions: str | None = None) -> threading.Thread:
     """Click Done in the banner, then let content.js post its log a moment later.
 
     ``action_log`` is None (no post) or a callable building the payload when
     the user clicks, so its events carry timestamps from inside the pause.
+    ``instructions`` is what the user typed into the banner before clicking.
     """
     port = paused["server_port"]
     job_hash = hashlib.sha256(paused["job"]["url"].encode()).hexdigest()[:12]
@@ -177,7 +178,7 @@ def _user_clicks_done(paused, action_log) -> threading.Thread:
     def _user():
         while _status(port) != "waiting_human":
             time.sleep(STATUS_POLL_S)
-        _post(port, f"/api/done/{job_hash}")
+        _post(port, f"/api/done/{job_hash}", {"instructions": instructions})
         if action_log is not None:
             time.sleep(ACTION_LOG_DELAY_S)
             _post(port, f"/api/action-log/{job_hash}", action_log())
@@ -231,6 +232,53 @@ def test_resumes_without_context_when_no_action_log_arrives(paused_worker, monke
 
     assert _run_hitl(paused_worker) == ("applied", 1000, [])
     assert paused_worker["relaunches"] == [{"extra_context": None}]
+
+
+def test_instructions_typed_in_the_banner_reach_the_resumed_agent(paused_worker, monkeypatch):
+    monkeypatch.setattr(hitl, "ACTION_LOG_WAIT_S", 0.2)
+    _user_clicks_done(paused_worker, None, instructions="Use the Detroit address")
+
+    _run_hitl(paused_worker)
+
+    assert "Use the Detroit address" in paused_worker["relaunches"][0]["extra_context"]
+
+
+def test_banner_instructions_come_before_the_action_log(paused_worker):
+    def action_log():
+        return {"events": [{"type": "click", "t": time.time() * 1000, "text": "Submit-XYZ"}],
+                "snapshots": {}}
+    _user_clicks_done(paused_worker, action_log, instructions="Skip the cover letter")
+
+    _run_hitl(paused_worker)
+
+    extra = paused_worker["relaunches"][0]["extra_context"]
+    assert extra.index("Skip the cover letter") < extra.index("Submit-XYZ")
+
+
+def test_banner_instructions_are_used_once(paused_worker, monkeypatch):
+    monkeypatch.setattr(hitl, "ACTION_LOG_WAIT_S", 0.2)
+    _user_clicks_done(paused_worker, None, instructions="Use the Detroit address")
+    _run_hitl(paused_worker)
+
+    _user_clicks_done(paused_worker, None)
+    _run_hitl(paused_worker)
+
+    assert paused_worker["relaunches"][1] == {"extra_context": None}
+
+
+def test_a_second_done_for_the_same_pause_does_not_leave_instructions_behind(paused_worker, monkeypatch):
+    # The CDP watcher and the extension relay both report Done for one click.
+    monkeypatch.setattr(hitl, "ACTION_LOG_WAIT_S", 0.2)
+    job_hash = hashlib.sha256(paused_worker["job"]["url"].encode()).hexdigest()[:12]
+    _user_clicks_done(paused_worker, None, instructions="Use the Detroit address")
+    _run_hitl(paused_worker)
+    _post(paused_worker["server_port"], f"/api/done/{job_hash}",
+          {"instructions": "Use the Detroit address"})
+
+    _user_clicks_done(paused_worker, None)
+    _run_hitl(paused_worker)
+
+    assert paused_worker["relaunches"][1] == {"extra_context": None}
 
 
 STDIN_RELEASE_WAIT_S = 3.0

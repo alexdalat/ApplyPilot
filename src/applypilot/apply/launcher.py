@@ -753,9 +753,11 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
         def _handle_done(self):
             body = self._read_body()
             custom_instructions = (body.get("instructions") or "").strip()
-            if custom_instructions:
-                state["handback_instructions"] = custom_instructions
             hitl_evt = state.get("hitl_event")
+            # The CDP watcher and the extension both report one click; only the
+            # first report of a pause may leave instructions for its resume.
+            if custom_instructions and hitl_evt and not hitl_evt.is_set():
+                state["handback_instructions"] = custom_instructions
             if hitl_evt:
                 # Mark as resuming immediately so the extension shows loading state
                 # before the worker loop picks it up and changes status to "applying".
