@@ -68,14 +68,18 @@ def _refuse(*_args, **_kwargs):
 @pytest.fixture
 def server(tmp_db, tmp_path, monkeypatch):
     from applypilot import config
-    from applypilot.apply import launcher
+    from applypilot.apply import chrome, launcher
 
     conn = tmp_db()
     monkeypatch.setattr(config, "PROFILE_PATH", tmp_path / "profile.json")
+    # A guard regression must not let POST /api/sessions/{slug} delete live ATS sessions.
+    monkeypatch.setattr(chrome, "SESSIONS_DIR", tmp_path / "chrome-sessions")
     (tmp_path / "extension_key.b64").write_text(INSTALL_KEY_B64, encoding="utf-8")
-    # The two handlers that would start outside processes (claude, Gmail OAuth).
+    # Handlers that would start outside processes (claude, Gmail OAuth) or read
+    # the Gmail credentials under the home directory.
     monkeypatch.setattr(launcher, "_run_mini_task", _refuse)
     monkeypatch.setattr(launcher, "_trigger_gmail_reauth", _refuse)
+    monkeypatch.setattr(launcher, "_gmail_status", _refuse)
     conn.execute(
         "INSERT INTO accounts (site, domain, email, password, created_at) "
         "VALUES ('workday', 'acme.wd1.myworkdayjobs.com', 'me@example.com', ?, '2026-01-01')",
