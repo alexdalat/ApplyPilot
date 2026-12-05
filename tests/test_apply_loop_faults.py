@@ -453,6 +453,24 @@ def test_skipping_the_url_target_ends_the_worker(apply_env):
     assert apply_env["row"](url)["apply_status"] is None
 
 
+def test_first_ctrl_c_skips_the_job():
+    from applypilot.apply.orchestrator import is_stop_press
+
+    assert not is_stop_press(last_press=None, now=5.0)
+
+
+def test_second_ctrl_c_right_after_the_first_stops_the_run():
+    from applypilot.apply.orchestrator import is_stop_press
+
+    assert is_stop_press(last_press=100.0, now=101.0)
+
+
+def test_ctrl_c_long_after_an_earlier_skip_skips_again():
+    from applypilot.apply.orchestrator import is_stop_press
+
+    assert not is_stop_press(last_press=100.0, now=1300.0)
+
+
 # --- apply-core-4: stopping during a wait releases the job lock ----------------
 
 GREENHOUSE_A = "https://boards.greenhouse.io/acme/jobs/1"

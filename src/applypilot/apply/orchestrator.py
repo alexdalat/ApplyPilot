@@ -85,6 +85,8 @@ logger = logging.getLogger(__name__)
 # ``global POLL_INTERVAL = poll_interval``; read by ``_worker_loop_body``.
 POLL_INTERVAL = config.DEFAULTS["poll_interval"]
 _WAIT_POLL_SECONDS = 5.0
+# A second Ctrl+C this soon after the first stops the run; a later one skips again.
+STOP_PRESS_WINDOW_SECONDS = 5.0
 
 
 def _wait_holding_lock(event: threading.Event, stop_event: threading.Event,
@@ -161,6 +163,11 @@ def _probe_for_reconnect(worker_id: int, port: int) -> tuple[int | None, str | N
     except Exception as exc:
         logger.warning("[W%d] Reconnect probe: could not look up interrupted job: %s", worker_id, exc)
         return pid, None
+
+
+def is_stop_press(last_press: float | None, now: float) -> bool:
+    """Whether a Ctrl+C at ``now`` follows another closely enough to mean stop instead of skip."""
+    return last_press is not None and now - last_press <= STOP_PRESS_WINDOW_SECONDS
 
 
 def split_limit(limit: int, workers: int) -> list[int]:
@@ -779,14 +786,17 @@ def main(limit: int = 1, target_url: str | None = None,
     console.print(f"Launching apply pipeline ({mode_label}, {worker_label}, poll every {POLL_INTERVAL}s)...")
     console.print("[dim]Ctrl+C = skip current job(s) | Ctrl+C x2 = stop[/dim]")
 
-    # Double Ctrl+C handler
-    _ctrl_c_count = 0
+    last_ctrl_c: float | None = None
 
     def _sigint_handler(sig, frame):
-        nonlocal _ctrl_c_count
-        _ctrl_c_count += 1
-        if _ctrl_c_count == 1:
-            console.print("\n[yellow]Skipping current job(s)... (Ctrl+C again to STOP)[/yellow]")
+        nonlocal last_ctrl_c
+        now = time.monotonic()
+        stop = is_stop_press(last_ctrl_c, now)
+        last_ctrl_c = now
+        if not stop:
+            console.print(
+                f"\n[yellow]Skipping current job(s)... "
+                f"(Ctrl+C again within {STOP_PRESS_WINDOW_SECONDS:.0f}s to STOP)[/yellow]")
             # Kill all active Claude processes to skip current jobs
             with _claude_lock:
                 for wid, cproc in list(_claude_procs.items()):
