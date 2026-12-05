@@ -1701,7 +1701,7 @@ def get_applied_jobs(conn: sqlite3.Connection | None = None) -> list[dict]:
     if conn is None:
         conn = get_connection()
     rows = conn.execute(
-        "SELECT url, title, company, application_url, applied_at, site, "
+        "SELECT url, title, company, application_url, applied_at, site, strategy, "
         "       tracking_status, last_email_at "
         "FROM jobs WHERE applied_at IS NOT NULL "
         "ORDER BY applied_at DESC"

@@ -188,6 +188,8 @@ def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
     Returns:
         Dict with {job_url, score, signals} if matched, else None.
     """
+    from applypilot.scoring.tailor import resolve_company_key
+
     sender = email.get("sender", "")
     sender_domain = _extract_domain(sender)
     sender_root = _domain_root(sender_domain)
@@ -216,7 +218,9 @@ def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
 
         job_url = job["url"]
         app_url = job.get("application_url") or ""
-        company = (job.get("company") or "").lower()
+        # jobs.company is NULL on most aggregator rows; the ATS tenant in
+        # application_url (or a direct-employer site) still names the employer.
+        company = resolve_company_key(job) or ""
         title = job.get("title") or ""
 
         # Bonus for real pipeline jobs (not manual:// stubs) — breaks ties in favour of

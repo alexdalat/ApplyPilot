@@ -4,6 +4,9 @@ A job is marked "ghosted" if:
   - applied_at is more than N days ago (default 7)
   - No tracking emails exist for it
   - Current tracking_status is None (no prior classification)
+  - No other job at the same company received an email since it was applied
+    to: the matcher cannot tell sibling applications apart, so that reply may
+    be this job's.
 """
 
 import logging
@@ -29,12 +32,14 @@ def detect_ghosted(
         Number of jobs marked as ghosted.
     """
     from applypilot.database import get_connection, update_tracking_status
+    from applypilot.scoring.tailor import resolve_company_key
 
     if conn is None:
         conn = get_connection()
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=ghosted_days)
     ghosted_count = 0
+    company_replies = _company_reply_times(conn)
 
     for job in applied_jobs:
         # Skip if already has a tracking status
@@ -65,9 +70,33 @@ def detect_ghosted(
         if email_count > 0:
             continue  # Has emails, not ghosted
 
+        key = resolve_company_key(job)
+        if key and any(
+            url != job["url"] and received >= applied_dt
+            for url, received in company_replies.get(key, ())
+        ):
+            continue
+
         # Mark as ghosted
         if update_tracking_status(job["url"], "ghosted", conn):
             ghosted_count += 1
             log.info("Marked as ghosted: %s (%s)", job.get("title", ""), job["url"][:60])
 
     return ghosted_count
+
+
+def _company_reply_times(conn: sqlite3.Connection) -> dict[str, list[tuple[str, datetime]]]:
+    """Map company key to (job url, received_at) for every email stored on a job."""
+    from applypilot.scoring.tailor import resolve_company_key
+
+    rows = conn.execute(
+        "SELECT j.url, j.company, j.application_url, j.site, j.strategy, e.received_at "
+        "FROM tracking_emails e JOIN jobs j ON j.url = e.job_url "
+        "WHERE e.received_at IS NOT NULL"
+    ).fetchall()
+    out: dict[str, list[tuple[str, datetime]]] = {}
+    for row in rows:
+        key = resolve_company_key(dict(row))
+        if key:
+            out.setdefault(key, []).append((row["url"], datetime.fromisoformat(row["received_at"])))
+    return out

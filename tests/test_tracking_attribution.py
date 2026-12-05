@@ -1,0 +1,137 @@
+"""run_tracking attribution and robustness, against a fake Gmail MCP server and a fake LLM."""
+
+import json
+from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
+
+import pytest
+
+from applypilot import llm
+from applypilot.tracking import run_tracking
+from test_tracking_run import FakeGmailServer
+
+NOW = datetime.now(timezone.utc).replace(microsecond=0)
+READ_REPLY = (
+    "Thread ID: t1\nSubject: x\nFrom: Someone <a@example.com>\nTo: me\n"
+    f"Date: {format_datetime(NOW)}\n\nEmail body."
+)
+
+
+def _rfc(dt: datetime) -> str:
+    return format_datetime(dt.astimezone(timezone.utc))
+
+
+def _search_reply(*messages: tuple[str, str, str, str]) -> str:
+    return "".join(f"ID: {i}\nSubject: {s}\nFrom: {f}\nDate: {d}\n\n" for i, s, f, d in messages)
+
+
+def _verdict(classification: str, action_items: tuple = ()) -> str:
+    return json.dumps({
+        "classification": classification, "confidence": 0.9, "summary": classification,
+        "people": [], "dates": [], "action_items": list(action_items),
+    })
+
+
+class FakeLLM:
+    """Answers the classifier by the subject line in its prompt; an Exception value is raised."""
+
+    def __init__(self, monkeypatch, replies: dict):
+        self.replies = replies
+        monkeypatch.setattr(llm, "get_client", lambda quality=False: self)
+
+    def chat(self, messages, **kwargs):
+        prompt = messages[-1]["content"]
+        subject = next(line[len("Subject: "):] for line in prompt.splitlines() if line.startswith("Subject: "))
+        reply = self.replies[subject]
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def _days_ago(days: int) -> str:
+    return (NOW - timedelta(days=days)).isoformat()
+
+
+def _job(conn, url):
+    return conn.execute(
+        "SELECT state, tracking_status, last_email_at FROM jobs WHERE url = ?", (url,)
+    ).fetchone()
+
+
+def _email_rows(conn):
+    return [tuple(r) for r in conn.execute(
+        "SELECT email_id, job_url, classification FROM tracking_emails ORDER BY email_id"
+    ).fetchall()]
+
+
+CHIME_CONFIRMATION = "We received your application"
+
+
+@pytest.fixture
+def null_company_greenhouse_job(tmp_db, seed_job):
+    conn = tmp_db()
+    job = seed_job(conn, company=None, title="Software Engineer I",
+                   application_url="https://boards.greenhouse.io/chime/jobs/123",
+                   apply_status="applied", state="applied", applied_at=_days_ago(10))
+    return conn, job["url"]
+
+
+def _chime_reply_run(monkeypatch):
+    FakeGmailServer(
+        _search_reply(("m1", CHIME_CONFIRMATION, "Chime <no-reply@chime.com>", _rfc(NOW - timedelta(days=9)))),
+        READ_REPLY,
+    ).install(monkeypatch)
+    FakeLLM(monkeypatch, {CHIME_CONFIRMATION: _verdict("confirmation")})
+    run_tracking()
+
+
+def test_reply_is_stored_on_the_job_whose_ats_url_names_the_company(monkeypatch, null_company_greenhouse_job):
+    conn, url = null_company_greenhouse_job
+    _chime_reply_run(monkeypatch)
+    assert _email_rows(conn) == [("m1", url, "confirmation")]
+
+
+def test_reply_to_a_null_company_job_creates_no_stub(monkeypatch, null_company_greenhouse_job):
+    conn, _ = null_company_greenhouse_job
+    _chime_reply_run(monkeypatch)
+    assert conn.execute("SELECT COUNT(*) FROM jobs WHERE url LIKE 'manual://%'").fetchone()[0] == 0
+
+
+def test_null_company_job_that_got_a_reply_is_not_ghosted(monkeypatch, null_company_greenhouse_job):
+    conn, url = null_company_greenhouse_job
+    _chime_reply_run(monkeypatch)
+    assert tuple(_job(conn, url))[:2] == ("responded", "confirmation")
+
+
+ACME_CONFIRMATION = "Thank you for applying to Acme"
+
+
+@pytest.fixture
+def two_acme_applications(tmp_db, seed_job):
+    conn = tmp_db()
+    older = seed_job(conn, company="acme", apply_status="applied", state="applied", applied_at=_days_ago(12))
+    newer = seed_job(conn, company="acme", apply_status="applied", state="applied", applied_at=_days_ago(10))
+    other = seed_job(conn, company="globex", application_url="https://boards.greenhouse.io/globex/jobs/2",
+                     apply_status="applied", state="applied", applied_at=_days_ago(12))
+    return conn, older["url"], newer["url"], other["url"]
+
+
+def _acme_reply_run(monkeypatch):
+    FakeGmailServer(
+        _search_reply(("a1", ACME_CONFIRMATION, "Acme <no-reply@acme.com>", _rfc(NOW - timedelta(days=9)))),
+        READ_REPLY,
+    ).install(monkeypatch)
+    FakeLLM(monkeypatch, {ACME_CONFIRMATION: _verdict("confirmation")})
+    run_tracking()
+
+
+def test_sibling_application_is_not_ghosted_while_its_company_replied(monkeypatch, two_acme_applications):
+    conn, older, _, _ = two_acme_applications
+    _acme_reply_run(monkeypatch)
+    assert _job(conn, older)["tracking_status"] is None
+
+
+def test_application_whose_company_never_replied_is_ghosted(monkeypatch, two_acme_applications):
+    conn, _, _, other = two_acme_applications
+    _acme_reply_run(monkeypatch)
+    assert tuple(_job(conn, other))[:2] == ("ghosted", "ghosted")
