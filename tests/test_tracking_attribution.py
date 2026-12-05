@@ -7,6 +7,7 @@ from email.utils import format_datetime
 import pytest
 
 from applypilot import llm
+from applypilot.database import get_action_items
 from applypilot.tracking import run_tracking
 from test_tracking_run import FakeGmailServer
 
@@ -167,4 +168,46 @@ def test_message_without_a_date_does_not_block_the_rest_of_the_batch(monkeypatch
 
 def test_message_without_a_date_counts_as_an_error(monkeypatch, acme_job):
     assert _run_with_undated_spam(monkeypatch)["errors"] == 1
+
+
+ACME_INTERVIEW = "Interview invitation from Acme"
+INTERVIEW_TASK = {"task": "Book interview slot", "deadline": "2026-12-01"}
+
+
+def _rejection_then_older_interview_run(monkeypatch):
+    rejected_at = NOW - timedelta(days=1)
+    FakeGmailServer(
+        _search_reply(
+            ("r1", ACME_REJECTION, "Acme <recruiting@acme.com>", _rfc(rejected_at)),
+            ("i1", ACME_INTERVIEW, "Acme <recruiting@acme.com>", _rfc(NOW - timedelta(days=10))),
+        ),
+        READ_REPLY,
+    ).install(monkeypatch)
+    FakeLLM(monkeypatch, {ACME_INTERVIEW: _verdict("interview", (INTERVIEW_TASK,))})
+    run_tracking()
+    return rejected_at
+
+
+def test_older_email_processed_later_keeps_the_newest_last_email_at(monkeypatch, acme_job):
+    conn, url = acme_job
+    rejected_at = _rejection_then_older_interview_run(monkeypatch)
+    assert _job(conn, url)["last_email_at"] == rejected_at.isoformat()
+
+
+def test_rejected_job_is_left_out_of_action_items(monkeypatch, acme_job):
+    conn, url = acme_job
+    _rejection_then_older_interview_run(monkeypatch)
+    assert [item["url"] for item in get_action_items(conn)] == []
+
+
+def test_ghosted_job_is_left_out_of_action_items(tmp_db, seed_job):
+    conn = tmp_db()
+    seed_job(conn, tracking_status="ghosted", next_action="Follow up")
+    assert get_action_items(conn) == []
+
+
+def test_interviewing_job_is_listed_in_action_items(tmp_db, seed_job):
+    conn = tmp_db()
+    job = seed_job(conn, tracking_status="interview", next_action="Book interview slot")
+    assert [item["url"] for item in get_action_items(conn)] == [job["url"]]
 

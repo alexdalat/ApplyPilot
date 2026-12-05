@@ -1982,6 +1982,19 @@ def update_job_tracking_fields(job_url: str, fields: dict,
     commit_with_retry(conn)
 
 
+def record_last_email_at(job_url: str, received_at: str,
+                         conn: sqlite3.Connection | None = None) -> None:
+    """Set last_email_at unless the job already has a later email; emails arrive out of date order."""
+    if conn is None:
+        conn = get_connection()
+    conn.execute(
+        "UPDATE jobs SET last_email_at = ? WHERE url = ? "
+        "AND (last_email_at IS NULL OR datetime(last_email_at) < datetime(?))",
+        (received_at, job_url, received_at),
+    )
+    commit_with_retry(conn)
+
+
 def get_tracking_emails(job_url: str, conn: sqlite3.Connection | None = None) -> list[dict]:
     """Get all tracking emails for a job, ordered by received_at."""
     if conn is None:
@@ -2010,14 +2023,21 @@ def get_tracking_people(job_url: str, conn: sqlite3.Connection | None = None) ->
     return []
 
 
+# A task from an earlier email is moot once the application has ended.
+_ACTIONLESS_TRACKING_STATUSES = ("rejection", "ghosted")
+
+
 def get_action_items(conn: sqlite3.Connection | None = None) -> list[dict]:
     """Get all jobs with pending action items, sorted by deadline."""
     if conn is None:
         conn = get_connection()
+    placeholders = ", ".join("?" * len(_ACTIONLESS_TRACKING_STATUSES))
     rows = conn.execute(
         "SELECT url, title, company, tracking_status, next_action, next_action_due "
         "FROM jobs WHERE next_action IS NOT NULL "
-        "ORDER BY CASE WHEN next_action_due IS NULL THEN 1 ELSE 0 END, next_action_due ASC"
+        f"AND COALESCE(tracking_status, '') NOT IN ({placeholders}) "
+        "ORDER BY CASE WHEN next_action_due IS NULL THEN 1 ELSE 0 END, next_action_due ASC",
+        _ACTIONLESS_TRACKING_STATUSES,
     ).fetchall()
     if rows:
         columns = rows[0].keys()

@@ -69,6 +69,7 @@ def _process_classified_email(
         update_tracking_status,
         update_job_tracking_fields,
         create_stub_job,
+        record_last_email_at,
     )
 
     classification = result["classification"]
@@ -124,9 +125,7 @@ def _process_classified_email(
     }, conn)
 
     update_tracking_status(job_url, classification, conn)
-    update_job_tracking_fields(job_url, {
-        "last_email_at": email.get("date", now),
-    }, conn)
+    record_last_email_at(job_url, email["date"], conn)
 
     action_items = result.get("action_items", [])
     if action_items:
