@@ -263,6 +263,18 @@ def collect_detail_intelligence(page) -> dict:
 
 # -- Tier 1: JSON-LD extraction -----------------------------------------------
 
+def _is_true(value) -> bool:
+    """weworkremotely.com writes ``"directApply": "False"``, a truthy string."""
+    return value is True or (isinstance(value, str) and value.strip().lower() == "true")
+
+
+def _not_site_root(url: str | None) -> str | None:
+    """``url``, or None for a bare site root: an employer's home page is no application form."""
+    if url and urlparse(url).path in ("", "/"):
+        return None
+    return url
+
+
 def extract_from_json_ld(intel: dict) -> dict | None:
     """Extract description and apply URL from JSON-LD JobPosting.
     Returns {"full_description": str, "application_url": str|None} or None."""
@@ -300,14 +312,14 @@ def extract_from_json_ld(intel: dict) -> dict | None:
             continue
 
         apply_url = None
-        if posting.get("directApply"):
-            apply_url = posting.get("url")
+        if _is_true(posting.get("directApply")):
+            apply_url = _not_site_root(posting.get("url"))
         if not apply_url:
             contact = posting.get("applicationContact")
             if isinstance(contact, dict):
-                apply_url = contact.get("url")
+                apply_url = _not_site_root(contact.get("url"))
         if not apply_url:
-            apply_url = posting.get("url")
+            apply_url = _not_site_root(posting.get("url"))
 
         return {
             "full_description": desc_clean,
@@ -369,6 +381,10 @@ _LABELLED_LINK_HREFS_JS = """() => [...document.querySelectorAll('a[href]')]
     .filter(a => { const t = a.innerText.trim().toLowerCase(); return t && !t.includes('apply'); })
     .map(a => a.href)"""
 _APPLY_URL_WORDS = ("apply", "application")
+# weworkremotely.com's apply buttons carry apply-btn--locked and lead to its sign-up page.
+_LOCKED_CONTROL_JS = """e => e.hasAttribute('disabled')
+    || e.getAttribute('aria-disabled') === 'true'
+    || [...e.classList].some(c => /(locked|disabled)$/i.test(c))"""
 
 
 def _is_other_page_link(href: str, page_url: str, labelled_hrefs: set[str]) -> bool:
@@ -394,13 +410,14 @@ def extract_apply_url_deterministic(page) -> str | None:
     def _usable(href: str | None) -> bool:
         return bool(
             href and href != "#" and "javascript:" not in href
+            and _not_site_root(href)
             and not _is_other_page_link(href, page.url, labelled_hrefs)
         )
 
     for sel in APPLY_SELECTORS:
         try:
             el = page.query_selector(sel)
-            if el:
+            if el and not el.evaluate(_LOCKED_CONTROL_JS):
                 # el.href is the DOM property → already absolute, unlike
                 # el.get_attribute("href") which returns the literal href.
                 href = el.evaluate("e => e.href || null")
@@ -419,7 +436,7 @@ def extract_apply_url_deterministic(page) -> str | None:
         links = page.query_selector_all("a")
         for link in links:
             text = link.inner_text().strip().lower()
-            if "apply" in text and len(text) < 50:
+            if "apply" in text and len(text) < 50 and not link.evaluate(_LOCKED_CONTROL_JS):
                 href = link.evaluate("e => e.href || null")
                 if _usable(href):
                     return href
