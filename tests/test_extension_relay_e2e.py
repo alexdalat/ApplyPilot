@@ -11,6 +11,7 @@ and the banner helpers are the real ones.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 import threading
 import time
@@ -34,6 +35,9 @@ BANNER_BUTTON_JS = ("Array.from(document.querySelectorAll('#__ap_banner_root but
 
 pytestmark = pytest.mark.skipif(not CFT_BIN.exists(),
                                 reason=f"Chrome for Testing not installed at {CFT_BIN}")
+
+PILL_JS = "document.getElementById('applypilot-capture-pill')"
+SYNTHETIC_CLICK_SETTLE_S = 2.0
 
 
 def _wait_for(check, what: str):
@@ -183,16 +187,41 @@ def test_public_page_cannot_fetch_the_worker_api(plain_browser):
     assert result == "blocked"
 
 
+def _job_row(browser):
+    return browser["conn"].execute(
+        "SELECT 1 FROM jobs WHERE url = ?", (browser["job_url"],)).fetchone()
+
+
+def _wait_for_pill(cdp: _Cdp, session: str) -> None:
+    _wait_for(lambda: cdp.evaluate(session, f"!!{PILL_JS}"), "the Add to ApplyPilot pill")
+
+
+def _click_like_a_user(cdp: _Cdp, session: str, element_js: str) -> None:
+    centre = json.loads(cdp.evaluate(session, (
+        "JSON.stringify((r => ({x: r.x + r.width / 2, y: r.y + r.height / 2}))"
+        f"({element_js}.getBoundingClientRect()))")))
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent",
+                 {"type": kind, "button": "left", "clickCount": 1, **centre}, session)
+
+
 def test_pill_on_a_public_job_page_adds_the_job(worker_browser):
     cdp, session = worker_browser["cdp"], worker_browser["session"]
-    _wait_for(lambda: cdp.evaluate(session, "!!document.getElementById('applypilot-capture-pill')"),
-              "the Add to ApplyPilot pill")
+    _wait_for_pill(cdp, session)
 
-    cdp.evaluate(session, "document.getElementById('applypilot-capture-pill').click()")
+    _click_like_a_user(cdp, session, PILL_JS)
 
-    _wait_for(lambda: worker_browser["conn"].execute(
-        "SELECT 1 FROM jobs WHERE url = ?", (worker_browser["job_url"],)).fetchone(),
-        "the job row")
+    _wait_for(lambda: _job_row(worker_browser), "the job row")
+
+
+def test_page_script_clicking_the_pill_adds_nothing(worker_browser):
+    cdp, session = worker_browser["cdp"], worker_browser["session"]
+    _wait_for_pill(cdp, session)
+
+    cdp.evaluate(session, f"{PILL_JS}.click()")
+
+    time.sleep(SYNTHETIC_CLICK_SETTLE_S)
+    assert _job_row(worker_browser) is None
 
 
 def test_banner_done_on_a_public_page_resumes_the_pause(worker_browser):

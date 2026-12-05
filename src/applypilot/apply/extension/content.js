@@ -212,7 +212,10 @@ function createPill() {
   pill.addEventListener('mouseleave', () => {
     if (_state === 'idle') pill.style.background = '#312e81';
   });
-  pill.addEventListener('click', captureJob);
+  // A page script can dispatch a click on the pill; only a real one may add a job.
+  pill.addEventListener('click', (event) => {
+    if (event.isTrusted) captureJob();
+  });
   return pill;
 }
 
