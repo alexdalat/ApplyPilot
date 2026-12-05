@@ -731,7 +731,8 @@ def _mark_enrich_result(
         from applypilot.discovery.url_normalize import canonicalize_application_url
         canonical = canonicalize_application_url(application_url) if application_url else application_url
         conn.execute(
-            "UPDATE jobs SET full_description = ?, application_url = ?, "
+            # A page with no apply link keeps the URL discovery stored for the job.
+            "UPDATE jobs SET full_description = ?, application_url = COALESCE(?, application_url), "
             "detail_scraped_at = ?, detail_error = NULL, "
             "detail_error_category = NULL, enrich_attempts = 0, "
             "enrich_next_retry_at = NULL WHERE url = ?",

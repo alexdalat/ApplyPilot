@@ -185,3 +185,33 @@ def test_job_after_a_non_challenge_error_is_still_scraped(site_page, tmp_db, see
 
     assert _row(conn, gone)["detail_error_category"] == "expired"
     assert _row(conn, live)["state"] == "enriched"
+
+
+DISCOVERY_APPLY_URL = "https://jobs.example.com/acme/apply/42"
+FOUND_APPLY_URL = "https://jobs.example.com/acme/apply/43"
+DESCRIPTION = "Build integrations between a modern claims platform and legacy systems."
+
+
+def _enrich(conn, job: dict, status: str, application_url: str | None) -> str | None:
+    detail._mark_enrich_result(
+        conn, job["url"], status=status, full_description=DESCRIPTION,
+        application_url=application_url, error=None, tier=1, retry_count=0)
+    conn.commit()
+    return conn.execute(
+        "SELECT application_url FROM jobs WHERE url = ?", (job["url"],)).fetchone()[0]
+
+
+def test_enrichment_that_finds_no_apply_url_keeps_the_one_discovery_stored(tmp_db, seed_job):
+    conn = tmp_db()
+    job = seed_job(conn, state="discovered", full_description=None,
+                   application_url=DISCOVERY_APPLY_URL)
+
+    assert _enrich(conn, job, "partial", None) == DISCOVERY_APPLY_URL
+
+
+def test_enrichment_that_finds_an_apply_url_replaces_the_one_discovery_stored(tmp_db, seed_job):
+    conn = tmp_db()
+    job = seed_job(conn, state="discovered", full_description=None,
+                   application_url=DISCOVERY_APPLY_URL)
+
+    assert _enrich(conn, job, "ok", FOUND_APPLY_URL) == FOUND_APPLY_URL
