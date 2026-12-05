@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from applypilot import config, database
+from applypilot.claude_cli import ClaudeCliClient, ClaudeCliError
 from applypilot.database import current_state, get_jobs_by_stage, state_history, transition_state
 from applypilot.scoring import cover_letter as cl
 from applypilot.scoring import pdf, tailor
@@ -147,6 +148,38 @@ def test_tailor_cap_without_an_age_filter_counts_resumes_older_than_the_default_
     _fake_cli(monkeypatch)
 
     tailor.run_tailoring(limit=10, max_age_days=0)
+
+    assert _committed(url) == {"state": "scored", "tailor_attempts": 0}
+
+
+def test_missing_claude_binary_raises_a_cli_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+
+    with pytest.raises(ClaudeCliError, match="not found"):
+        ClaudeCliClient().ask("hi")
+
+
+def test_missing_claude_binary_aborts_the_tailor_batch_as_an_outage(tailor_env, seed_job, tmp_path, monkeypatch):
+    url = _untailored(tailor_env, seed_job, "only", "scored")
+    job = get_jobs_by_stage(tailor_env, "pending_tailor", max_age_days=0)[0]
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    monkeypatch.setenv("PATH", str(empty_bin))
+
+    results, outage = tailor._tailor_batch([job], load_master(tailor.MASTER_RESUME_PATH), PROFILE, workers=1)
+
+    assert (results, type(outage)) == ([], ClaudeCliError)
+    assert _committed(url) == {"state": "scored", "tailor_attempts": 0}
+
+
+def test_missing_claude_binary_spends_no_tailor_attempt(tailor_env, seed_job, tmp_path, monkeypatch):
+    url = _untailored(tailor_env, seed_job, "only", "scored")
+    empty_bin = tmp_path / "empty-bin"
+    empty_bin.mkdir()
+    monkeypatch.setenv("PATH", str(empty_bin))
+
+    with pytest.raises(ClaudeCliError):
+        tailor.run_tailoring(limit=10, max_age_days=0)
 
     assert _committed(url) == {"state": "scored", "tailor_attempts": 0}
 

@@ -59,10 +59,13 @@ class ClaudeCliClient:
     def chat(self, messages: list[dict], temperature: float = 0.0, max_tokens: int = 4096) -> str:
         system, prompt = render_prompt(messages)
         env = {k: v for k, v in os.environ.items() if k not in _STRIPPED_ENV}
-        proc = subprocess.run(
-            build_command(self.model, system),
-            input=prompt, capture_output=True, text=True, env=env, timeout=_TIMEOUT_SECONDS,
-        )
+        try:
+            proc = subprocess.run(
+                build_command(self.model, system),
+                input=prompt, capture_output=True, text=True, env=env, timeout=_TIMEOUT_SECONDS,
+            )
+        except FileNotFoundError as error:
+            raise ClaudeCliError("claude CLI not found on PATH") from error
         if proc.returncode != 0:
             raise ClaudeCliError(f"claude CLI exited {proc.returncode}: {proc.stderr.strip() or proc.stdout.strip()}")
         return parse_output(proc.stdout)
