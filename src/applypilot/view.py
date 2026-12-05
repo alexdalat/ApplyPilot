@@ -23,6 +23,7 @@ from rich.console import Console
 
 from applypilot.config import APP_DIR, DEFAULTS, LOG_DIR
 from applypilot.database import get_connection, get_stats
+from applypilot.scoring.tailor import MAX_ATTEMPTS as MAX_TAILOR_ATTEMPTS
 
 console = Console()
 
@@ -154,8 +155,11 @@ def _classify_job(row) -> tuple[str, str]:
     if _safe_get(row, "eligibility") == "non_us_only":
         return "non_us_only", "archive"
 
-    retired_stage = _RETIRED_STATE_STAGES.get(_safe_get(row, "state"))
-    if retired_stage:
+    tailor_retries_left = (row["tailor_attempts"] or 0) < MAX_TAILOR_ATTEMPTS
+    state = _safe_get(row, "state")
+    retired_stage = _RETIRED_STATE_STAGES.get(state)
+    # Every failed tailor attempt sets state tailor_failed, but pending_tailor retries it until attempts run out.
+    if retired_stage and not (state == "tailor_failed" and tailor_retries_left):
         return retired_stage, "archive"
 
     # Pre-apply pipeline stages (no category set)
@@ -163,7 +167,7 @@ def _classify_job(row) -> tuple[str, str]:
         return "cover_ready", "active"
     if row["tailored_resume_path"] and not row["apply_error"]:
         return "tailored", "active"
-    if (row["tailor_attempts"] or 0) >= 5 and not row["tailored_resume_path"]:
+    if not tailor_retries_left and not row["tailored_resume_path"]:
         return "tailor_failed", "archive"
     if row["fit_score"] is not None:
         if row["fit_score"] >= DEFAULTS["min_score"]:

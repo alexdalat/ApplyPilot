@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from applypilot import config, web_export
+from applypilot.database import get_jobs_by_stage
+from applypilot.scoring.tailor import MAX_ATTEMPTS, _mark_tailor_result
 
 COVER_LETTER_PDF = Path(__file__).parent / "fixtures" / "skill_match" / "Jane_Doe_Software_Engineer_c2db09a6_CL.pdf"
 UNTAILORED = {"tailored_resume_path": None, "cover_letter_path": None}
@@ -57,10 +59,19 @@ def test_low_score_state_is_archived_whatever_the_score(conn, seed_job):
     assert _stage_tab("Low") == ("scored", "archive")
 
 
-def test_tailor_failed_state_is_archived_as_tailor_failed(conn, seed_job):
-    seed_job(conn, title="Unfit", fit_score=9, state="tailor_failed", tailor_attempts=1, **UNTAILORED)
+def test_tailor_failed_job_with_attempts_used_up_is_archived(conn, seed_job):
+    seed_job(conn, title="Unfit", fit_score=9, state="tailor_failed", tailor_attempts=MAX_ATTEMPTS, **UNTAILORED)
 
     assert _stage_tab("Unfit") == ("tailor_failed", "archive")
+
+
+def test_tailor_failed_job_with_retries_left_stays_to_tailor(conn, seed_job):
+    url = seed_job(conn, title="Retry", fit_score=9, state="scored", **UNTAILORED)["url"]
+    _mark_tailor_result(conn, url, "failed_fit", None)
+    conn.commit()
+
+    assert url in {job["url"] for job in get_jobs_by_stage(conn, "pending_tailor")}
+    assert _stage_tab("Retry") == ("scored_high", "active")
 
 
 def test_applied_job_later_archived_stays_on_the_applied_tab(conn, seed_job):
