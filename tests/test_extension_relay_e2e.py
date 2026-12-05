@@ -16,9 +16,11 @@ import subprocess
 import threading
 import time
 import urllib.request
+import warnings
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
+from websocket import WebSocketTimeoutException
 
 from test_dry_run_gate import CFT_BIN, CHROME_START_TIMEOUT_S, _Cdp, _free_port
 
@@ -29,6 +31,7 @@ JOB_PAGE = (b"<html><head><title>Software Engineer job - Apply</title></head>"
 WAIT_S = 15.0
 POLL_S = 0.1
 EXTENSION_SETTLE_S = 2.0
+LAUNCH_ATTEMPTS = 3
 CUSTOM_INSTRUCTIONS = "Skip the cover letter field and submit"
 BANNER_BUTTON_JS = ("Array.from(document.querySelectorAll('#__ap_banner_root button'))"
                     ".find(b => b.textContent.includes('{label}'))")
@@ -122,6 +125,31 @@ def _open_job_page(cdp: _Cdp, site_port: int) -> str:
     return session
 
 
+def _stop_chrome(cdp: _Cdp, proc: subprocess.Popen) -> None:
+    cdp.close()
+    proc.kill()
+    proc.wait()
+
+
+def _extension_answers(cdp: _Cdp, ext_id: str) -> bool:
+    """Whether the extension's service worker runs script.
+
+    About one headless launch in forty leaves the worker listed as a target
+    that never answers, and extension pages then never load. The cause is
+    inside Chrome and unknown; these tests are about the relay, so the fixture
+    relaunches and warns instead of failing on it.
+    """
+    workers = [t for t in cdp.call("Target.getTargets")["targetInfos"]
+               if t["type"] == "service_worker" and ext_id in t["url"]]
+    if not workers:
+        return False
+    try:
+        cdp.evaluate(cdp.attach(workers[0]["targetId"]), "1")
+    except WebSocketTimeoutException:
+        return False
+    return True
+
+
 @pytest.fixture
 def worker_browser(listener, public_site, tmp_path):
     """Worker Chrome with the deployed extension, showing the public job page."""
@@ -130,17 +158,29 @@ def worker_browser(listener, public_site, tmp_path):
 
     chrome.setup_worker_profile(WORKER_ID)
     extension_dir = config.CHROME_WORKER_DIR / "extensions" / f"worker-{WORKER_ID}"
-    proc, cdp_port = _launch_chrome(tmp_path, public_site, extension_dir)
-    cdp = _Cdp(cdp_port)
+    for attempt in range(LAUNCH_ATTEMPTS):
+        profile_parent = tmp_path / f"launch-{attempt}"
+        profile_parent.mkdir()
+        proc, cdp_port = _launch_chrome(profile_parent, public_site, extension_dir)
+        cdp = _Cdp(cdp_port)
+        try:
+            time.sleep(EXTENSION_SETTLE_S)  # the service worker seeds its tab set at startup
+            session = _open_job_page(cdp, public_site)
+            alive = _extension_answers(cdp, chrome._applypilot_ext_id())
+        except BaseException:
+            _stop_chrome(cdp, proc)
+            raise
+        if alive:
+            break
+        _stop_chrome(cdp, proc)
+        warnings.warn("the extension service worker never answered after launch; Chrome was relaunched")
+    else:
+        pytest.fail(f"the extension service worker never answered in {LAUNCH_ATTEMPTS} launches")
     try:
-        time.sleep(EXTENSION_SETTLE_S)  # the service worker seeds its tab set at startup
-        session = _open_job_page(cdp, public_site)
         yield {**listener, "cdp": cdp, "session": session, "cdp_port": cdp_port,
                "job_url": f"http://127.0.0.1:{public_site}{JOB_PATH}"}
     finally:
-        cdp.close()
-        proc.kill()
-        proc.wait()
+        _stop_chrome(cdp, proc)
 
 
 @pytest.fixture
