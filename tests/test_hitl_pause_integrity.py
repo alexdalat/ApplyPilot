@@ -135,3 +135,68 @@ def test_worker_shows_applying_while_the_agent_resumes_after_terminal_done(
     _run_hitl(paused)
 
     assert status_seen_by_resumed_agent == ["applying"]
+
+
+TERMINAL_SETTLE_S = 1.5
+SCREENING_QUESTIONS = [{"question": "Years of Python?"}, {"question": "Middle initial?"}]
+
+
+def _pause_in_background(paused) -> dict:
+    outcome: dict = {}
+    thread = threading.Thread(target=lambda: outcome.update(result=_run_hitl(paused)),
+                              daemon=True)
+    thread.start()
+    _wait_until_waiting(paused)
+    outcome["thread"] = thread
+    return outcome
+
+
+def _end_pause(paused, outcome: dict) -> None:
+    _post_raw(paused["server_port"], f"/api/done/{_job_hash(paused['job'])}", {})
+    outcome["thread"].join(WAIT_S)
+
+
+def test_bare_enter_in_the_terminal_does_not_end_the_pause(paused):
+    outcome = _pause_in_background(paused)
+
+    os.write(paused["stdin_w"], b"\n")
+    time.sleep(TERMINAL_SETTLE_S)
+
+    assert _status(paused["server_port"]) == "waiting_human"
+    _end_pause(paused, outcome)
+
+
+def test_terminal_done_after_a_stray_enter_still_ends_the_pause(paused, monkeypatch):
+    monkeypatch.setattr(hitl_module, "ACTION_LOG_WAIT_S", 0.2)
+    outcome = _pause_in_background(paused)
+
+    os.write(paused["stdin_w"], b"\n")
+    time.sleep(TERMINAL_SETTLE_S)
+    os.write(paused["stdin_w"], b"done\n")
+    outcome["thread"].join(WAIT_S)
+
+    assert outcome["result"] == ("applied", 1000, [])
+
+
+def test_screening_answers_typed_during_another_workers_pause_reach_the_qa_prompt(paused):
+    import io
+
+    from rich.console import Console
+
+    from applypilot.apply.orchestrator import _prompt_user_for_qa
+
+    outcome = _pause_in_background(paused)
+    answers: dict = {}
+    qa = threading.Thread(target=lambda: answers.update(got=_prompt_user_for_qa(
+        Console(file=io.StringIO()), 1, SCREENING_QUESTIONS)), daemon=True)
+    qa.start()
+
+    os.write(paused["stdin_w"], b"3\n")
+    time.sleep(TERMINAL_SETTLE_S)
+    os.write(paused["stdin_w"], b"d\n")
+    qa.join(WAIT_S)
+    time.sleep(TERMINAL_SETTLE_S)
+
+    assert answers["got"] == ["3", "d"]
+    assert _status(paused["server_port"]) == "waiting_human"
+    _end_pause(paused, outcome)

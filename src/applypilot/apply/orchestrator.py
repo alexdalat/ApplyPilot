@@ -65,6 +65,7 @@ from applypilot.apply.hitl import (
     _run_hitl,
     _unregister_waiting,
     get_hitl_instruction,
+    qa_prompt_active,
 )
 from applypilot.apply.result_handlers import (
     HITL_AUTO_ROUTE,
@@ -619,6 +620,15 @@ def _prompt_user_for_qa(console: Console, worker_id: int,
     Returns:
         List of answer strings (one per question).
     """
+    qa_prompt_active.set()
+    try:
+        return _ask_screening_questions(console, worker_id, questions)
+    finally:
+        qa_prompt_active.clear()
+
+
+def _ask_screening_questions(console: Console, worker_id: int,
+                             questions: list[dict]) -> list[str]:
     console.print(f"\n[bold cyan]Worker {worker_id} needs your help with screening questions:[/bold cyan]")
     answers: list[str] = []
     for i, q in enumerate(questions, 1):

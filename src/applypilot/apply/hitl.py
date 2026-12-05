@@ -70,6 +70,11 @@ _stdin_fallback_lock = threading.Lock()
 # How often the stdin reader checks whether its pause already ended, so it
 # lets go of the lock without consuming a line meant for a later pause.
 STDIN_POLL_S = 0.5
+# Set while the main thread prompts for another worker's screening answers:
+# the stdin reader leaves the terminal alone so it cannot take those lines.
+qa_prompt_active = threading.Event()
+# Only these end a pause from the terminal; a stray Enter must not.
+STDIN_DONE_WORDS = ("done", "d")
 
 # Action-log cache for the pause-cycle data flow (spec §4.1 / §4.4). The
 # extension content script POSTs /api/action-log/{hash} (handled in
@@ -687,19 +692,21 @@ def _run_hitl(
         def _stdin_done_reader() -> None:
             try:
                 while not _pause_over():
+                    if qa_prompt_active.is_set():
+                        time.sleep(STDIN_POLL_S)
+                        continue
                     readable, _, _ = select.select([sys.stdin], [], [], STDIN_POLL_S)
-                    if readable and not _pause_over():
-                        break
-                else:
-                    return
-                line = sys.stdin.readline()
-                # '' is end-of-file (stdin closed, e.g. under nohup): nobody typed done.
-                if not line:
-                    return
-                if line.strip().lower() in ("done", "d", "") and not hitl_event.is_set():
-                    if add_event:
-                        add_event(f"[W{worker_id}] stdin fallback: 'done' received")
-                    hitl_event.set()
+                    if not readable or _pause_over() or qa_prompt_active.is_set():
+                        continue
+                    line = sys.stdin.readline()
+                    # '' is end-of-file (stdin closed, e.g. under nohup): nobody typed done.
+                    if not line:
+                        return
+                    if line.strip().lower() in STDIN_DONE_WORDS and not hitl_event.is_set():
+                        if add_event:
+                            add_event(f"[W{worker_id}] stdin fallback: 'done' received")
+                        hitl_event.set()
+                        return
             except Exception:
                 logger.debug("stdin fallback reader crashed", exc_info=True)
             finally:
@@ -707,7 +714,7 @@ def _run_hitl(
         try:
             print(
                 f"[hitl] worker {worker_id} paused on {navigate_url[:60]} — "
-                "type 'done' here to override the banner button",
+                "type 'done' and press Enter here to resume",
                 flush=True,
             )
         except Exception:
