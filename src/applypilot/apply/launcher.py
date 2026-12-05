@@ -128,6 +128,14 @@ DRY_RUN_GATE_FAILED = "dry_run_gate_failed"
 CLAUDE_CLI_FAULT = "claude_cli_fault"
 # A result subtype that is the agent's own failure on this job.
 _JOB_LEVEL_RESULT_SUBTYPES = frozenset({"error_max_turns"})
+# `api_error` causes that come from this job's conversation (a page too big
+# for the context window, output the model could not finish). Stopping the run
+# on them would end every later run at the same job.
+_JOB_LEVEL_API_ERRORS = frozenset({
+    "prompt_too_long", "request_too_large", "message_over_context_limit",
+    "max_output_tokens", "autocompact_thrashing", "malformed_tool_use_exhausted",
+    "empty_completion", "safety_monitor_blocked",
+})
 # Outcomes of _infer_result_from_output that mean the application went in.
 _INFERRED_SUBMITTED = frozenset({"applied", "already_applied"})
 _GATE_WATCH_POLL_S = 0.5
@@ -2379,7 +2387,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         text_parts: list[str] = []
         screening_qs: list[dict] = []
         cli_error: str | None = None
-        agent_hit_turn_cap = False
+        job_level_error = False
         # Maps Claude Code tool_use_id → fully-qualified MCP tool name. Used
         # below to label tool_result blocks (which only carry the id) so we
         # can selectively log gmail results and any errors.
@@ -2493,8 +2501,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
                             "turns": msg.get("num_turns", 0),
                         }
                         text_parts.append(msg.get("result", ""))
-                        if msg.get("subtype") in _JOB_LEVEL_RESULT_SUBTYPES:
-                            agent_hit_turn_cap = True
+                        if (msg.get("subtype") in _JOB_LEVEL_RESULT_SUBTYPES
+                                or msg.get("api_error") in _JOB_LEVEL_API_ERRORS):
+                            job_level_error = True
                         elif msg.get("is_error"):
                             cli_error = msg.get("result") or "; ".join(msg.get("errors") or []) \
                                 or str(msg.get("subtype"))
@@ -2555,7 +2564,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
 
         # A submission the agent described before the CLI died stays an
         # application: releasing the job would let the next run submit it again.
-        if ("RESULT:" not in output and not agent_hit_turn_cap and (cli_error or returncode)
+        if ("RESULT:" not in output and not job_level_error and (cli_error or returncode)
                 and _infer_result_from_output(output) not in _INFERRED_SUBMITTED):
             return _cli_fault_result(cli_error or f"exit code {returncode}: {output[-200:].strip()}")
 

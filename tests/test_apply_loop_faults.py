@@ -36,6 +36,11 @@ MAX_TURNS_RESULT = {
     "type": "result", "subtype": "error_max_turns", "is_error": True,
     "num_turns": 40, "errors": ["Reached maximum number of turns (40)"],
 }
+PAGE_TOO_BIG_RESULT = {
+    "type": "result", "subtype": "success", "is_error": True,
+    "api_error_status": 400, "api_error": "prompt_too_long", "num_turns": 12,
+    "result": "Prompt is too long",
+}
 CLI_EXIT_ERROR = 1
 KILLED_BY_SIGTERM = -15
 
@@ -306,6 +311,29 @@ def test_agent_out_of_turns_counts_as_a_job_failure(apply_env):
 
     row = apply_env["row"](url)
     assert (row["apply_status"], row["apply_attempts"]) == ("failed", 1)
+
+
+def test_page_too_big_for_the_model_counts_as_a_job_failure(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude(
+        [_text("Reading the form."), _result(PAGE_TOO_BIG_RESULT)], returncode=CLI_EXIT_ERROR))
+
+    _run_worker(target_url=url)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["apply_attempts"]) == ("failed", 1)
+
+
+def test_run_continues_after_a_page_too_big_for_the_model(apply_env):
+    urls = [apply_env["make_job"](company=f"co{i}",
+                                  application_url=f"https://jobs.example{i}.com/{i}")["url"]
+            for i in range(2)]
+    apply_env["set_agent_runs"](
+        _FakeClaude([_result(PAGE_TOO_BIG_RESULT)], returncode=CLI_EXIT_ERROR), _applied())
+
+    _run_worker(limit=2)
+
+    assert "applied" in [apply_env["row"](url)["apply_status"] for url in urls]
 
 
 def test_agent_ending_without_result_line_counts_as_a_job_failure(apply_env):
