@@ -31,6 +31,8 @@ from applypilot.config import (
 
 console = Console()
 
+GEMINI_DEFAULT_MODEL = "gemini-2.5-flash"
+
 
 def _confirm_replace(dest: Path) -> bool:
     """Ask before replacing an existing file (default: keep it)."""
@@ -285,9 +287,11 @@ def _setup_ai_features() -> None:
 
     if provider == "gemini":
         api_key = Prompt.ask("Gemini API key (from aistudio.google.com)")
-        model = Prompt.ask("Model", default="gemini-2.0-flash")
+        model = Prompt.ask("Model", default=GEMINI_DEFAULT_MODEL)
         env_lines.append(f"GEMINI_API_KEY={api_key}")
-        env_lines.append(f"LLM_MODEL={model}")
+        # Without LLM_MODEL the quality tier uses its own default (gemini-2.5-pro) instead of the fast model.
+        if model != GEMINI_DEFAULT_MODEL:
+            env_lines.append(f"LLM_MODEL={model}")
     elif provider == "openai":
         api_key = Prompt.ask("OpenAI API key")
         model = Prompt.ask("Model", default="gpt-4o-mini")

@@ -94,3 +94,28 @@ def test_resume_step_asks_for_the_tex_master_after_a_non_tex_resume(tmp_path, mo
 
     assert remaining == []
     assert fresh_resume_paths["MASTER_RESUME_PATH"].read_text(encoding="utf-8") == "\\documentclass{article}"
+
+
+def _gemini_chain_after_wizard_defaults(tmp_path, monkeypatch, quality: bool) -> list[str]:
+    env_path = tmp_path / ".env"
+    monkeypatch.setattr(init, "ENV_PATH", env_path)
+    monkeypatch.setattr(init.Prompt, "ask", lambda text, *a, default="", **k: "test-key" if "API key" in text else default)
+    monkeypatch.setattr(init.Confirm, "ask", lambda text, *a, default=False, **k: default)
+
+    init._setup_ai_features()
+
+    for line in env_path.read_text(encoding="utf-8").splitlines():
+        if "=" in line and not line.startswith("#"):
+            name, value = line.split("=", 1)
+            monkeypatch.setenv(name, value)
+    base_url, model, api_key = llm._detect_provider(quality=quality)
+    chain = llm._build_fallback_chain(model, quality=quality, primary_base_url=base_url, primary_api_key=api_key)
+    return [entry.name for entry in chain]
+
+
+def test_wizard_gemini_defaults_keep_gemini_2_5_flash_in_the_fast_chain(tmp_path, clean_llm_env):
+    assert "gemini-2.5-flash" in _gemini_chain_after_wizard_defaults(tmp_path, clean_llm_env, quality=False)
+
+
+def test_wizard_gemini_defaults_lead_the_quality_chain_with_gemini_2_5_pro(tmp_path, clean_llm_env):
+    assert _gemini_chain_after_wizard_defaults(tmp_path, clean_llm_env, quality=True)[0] == "gemini-2.5-pro"
