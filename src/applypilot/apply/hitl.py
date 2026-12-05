@@ -612,7 +612,7 @@ def _run_hitl(
       10. Re-launch agent on same Chrome, retry up to 3× on transient errors.
 
     Returns (result, duration_ms, screening_qs) from the post-resume run_job,
-    or None if no_hitl or stop was signaled.
+    or None if no_hitl, stop was signaled, or the job left needs_human during the pause.
     """
     import hashlib
 
@@ -735,8 +735,13 @@ def _run_hitl(
     if stop_event is not None and stop_event.is_set():
         return None
 
-    # 9. Reset DB row.
-    reset_needs_human(job["url"], worker_id=worker_id)
+    # 9. Re-lock the row. Nothing matches when the job left needs_human
+    # during the pause (a popup action, then perhaps another worker), and
+    # relaunching then could submit the job twice.
+    if not reset_needs_human(job["url"], worker_id=worker_id):
+        if add_event:
+            add_event(f"[W{worker_id}] Job changed during the pause; not resuming it")
+        return None
 
     # 9b. Take the action log POSTed by the extension during the pause and
     # format it for the agent's resume prompt (spec §4.4). If no log arrives

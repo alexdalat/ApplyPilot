@@ -858,6 +858,15 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                 self.end_headers()
                 self.wfile.write(str(e).encode())
 
+        # A worker in these statuses still owns its paused job and resumes it on Done.
+        _PAUSED_STATUSES = ("waiting_human", "resuming")
+
+        def _paused_on(self, url: str) -> bool:
+            with _worker_state_lock:
+                return any((ws.get("job") or {}).get("url") == url
+                           and ws.get("status") in self._PAUSED_STATUSES
+                           for ws in _worker_state.values())
+
         def _handle_jobs_mark(self):
             """Manually mark a job's apply status from the extension Jobs tab."""
             from applypilot.database import get_connection
@@ -897,6 +906,12 @@ def _start_worker_listener(worker_id: int, no_hitl: bool = False) -> int:
                     transition_state(conn, url, "apply_failed",
                         reason="HTTP handler error", force=True)
                 elif action == "reset":
+                    if self._paused_on(url):
+                        self.send_response(409)
+                        self._send_cors()
+                        self.end_headers()
+                        self.wfile.write(b"a worker is paused on this job")
+                        return
                     row = conn.execute(
                         "SELECT tailored_resume_path FROM jobs WHERE url=?", (url,)
                     ).fetchone()
