@@ -211,3 +211,38 @@ def test_interviewing_job_is_listed_in_action_items(tmp_db, seed_job):
     job = seed_job(conn, tracking_status="interview", next_action="Book interview slot")
     assert [item["url"] for item in get_action_items(conn)] == [job["url"]]
 
+
+RECEIPT = "Your receipt"
+
+
+def _receipt_run(monkeypatch, reply):
+    FakeGmailServer(
+        _search_reply(("n1", RECEIPT, "Shop <noreply@shop.example>", _rfc(NOW - timedelta(days=1)))),
+        READ_REPLY,
+    ).install(monkeypatch)
+    FakeLLM(monkeypatch, {RECEIPT: reply})
+    return run_tracking()
+
+
+def test_llm_noise_email_is_not_classified_again_next_run(monkeypatch, tmp_db):
+    tmp_db()
+    _receipt_run(monkeypatch, _verdict("noise"))
+    assert _receipt_run(monkeypatch, _verdict("noise"))["classified"] == 0
+
+
+def test_llm_noise_email_creates_no_job(monkeypatch, tmp_db):
+    conn = tmp_db()
+    _receipt_run(monkeypatch, _verdict("noise"))
+    assert conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0] == 0
+
+
+def test_email_whose_classification_failed_is_classified_next_run(monkeypatch, tmp_db):
+    tmp_db()
+    _receipt_run(monkeypatch, RuntimeError("LLM unavailable"))
+    assert _receipt_run(monkeypatch, _verdict("noise"))["classified"] == 1
+
+
+def test_email_with_an_unparseable_llm_reply_is_classified_next_run(monkeypatch, tmp_db):
+    tmp_db()
+    _receipt_run(monkeypatch, "not json at all")
+    assert _receipt_run(monkeypatch, _verdict("noise"))["classified"] == 1

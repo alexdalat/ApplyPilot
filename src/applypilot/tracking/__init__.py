@@ -21,6 +21,10 @@ from applypilot.database import (
 log = logging.getLogger(__name__)
 console = Console()
 
+# tracking_emails.job_url is NOT NULL; LLM-noise emails are stored under this
+# placeholder so the next run's dedup skips them instead of paying the LLM again.
+NOISE_EMAIL_JOB_URL = "noise://"
+
 
 def show_action_items() -> None:
     """Display pending action items as a Rich table."""
@@ -74,6 +78,18 @@ def _process_classified_email(
 
     classification = result["classification"]
     if classification == "noise":
+        if not dry_run:
+            store_tracking_email({
+                "email_id": email["id"],
+                "thread_id": email.get("thread_id"),
+                "job_url": NOISE_EMAIL_JOB_URL,
+                "sender": email.get("sender"),
+                "sender_name": email.get("sender_name"),
+                "subject": email.get("subject"),
+                "received_at": email.get("date"),
+                "classification": classification,
+                "classified_at": datetime.now(timezone.utc).isoformat(),
+            }, conn)
         return
 
     match = match_email_to_job(email, applied_jobs)
@@ -300,7 +316,9 @@ def relabel_all_tracked(conn=None) -> int:
     if conn is None:
         conn = get_connection()
 
-    rows = conn.execute("SELECT email_id FROM tracking_emails").fetchall()
+    rows = conn.execute(
+        "SELECT email_id FROM tracking_emails WHERE job_url != ?", (NOISE_EMAIL_JOB_URL,)
+    ).fetchall()
     email_ids = [r["email_id"] for r in rows]
 
     if not email_ids:
@@ -425,15 +443,8 @@ def run_tracking(
                 classified_count += 1
             except Exception as e:
                 log.warning("Classification failed for email %s: %s", email["id"], e)
-                result = {
-                    "classification": "noise",
-                    "confidence": 0.0,
-                    "summary": "",
-                    "people": [],
-                    "dates": [],
-                    "action_items": [],
-                }
                 error_count += 1
+                continue
 
             _process_classified_email(email, result, applied_jobs, dry_run, conn, counters)
 

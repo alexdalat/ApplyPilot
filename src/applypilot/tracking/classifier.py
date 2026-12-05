@@ -75,7 +75,11 @@ def classify_email(email: dict) -> dict:
 
 
 def _parse_response(response: str) -> dict:
-    """Parse the LLM JSON response, with fallback for malformed output."""
+    """Parse the LLM JSON response; raises ValueError when it holds no valid verdict.
+
+    A noise verdict is stored and never re-classified, so a malformed reply
+    must not pass for one.
+    """
     # Strip markdown code fences if present
     text = response.strip()
     if text.startswith("```"):
@@ -91,20 +95,15 @@ def _parse_response(response: str) -> dict:
         start = text.find("{")
         end = text.rfind("}") + 1
         if start >= 0 and end > start:
-            try:
-                data = json.loads(text[start:end])
-            except json.JSONDecodeError:
-                log.warning("Failed to parse LLM response as JSON: %s", text[:200])
-                return _default_result()
+            data = json.loads(text[start:end])
         else:
-            log.warning("No JSON found in LLM response: %s", text[:200])
-            return _default_result()
+            raise ValueError(f"No JSON found in LLM response: {text[:200]!r}")
 
     # Validate required fields
     valid_classifications = {"confirmation", "rejection", "interview", "follow_up", "offer", "noise"}
-    classification = data.get("classification", "noise")
+    classification = data.get("classification")
     if classification not in valid_classifications:
-        classification = "noise"
+        raise ValueError(f"Invalid classification in LLM response: {classification!r}")
 
     return {
         "classification": classification,
@@ -115,14 +114,3 @@ def _parse_response(response: str) -> dict:
         "action_items": data.get("action_items", []),
     }
 
-
-def _default_result() -> dict:
-    """Return a default noise classification when parsing fails."""
-    return {
-        "classification": "noise",
-        "confidence": 0.0,
-        "summary": "",
-        "people": [],
-        "dates": [],
-        "action_items": [],
-    }
