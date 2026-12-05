@@ -205,6 +205,7 @@ def apply_env(tmp_db, seed_job, tmp_path, monkeypatch):
     }
 
     launcher._stop_event.clear()
+    launcher._skipped_this_run.clear()
 
 
 def _run_worker(limit: int = 1, target_url: str | None = None, dry_run: bool = False,
@@ -372,3 +373,39 @@ def test_dry_run_reports_what_the_agent_found(apply_env):
 
     assert any("dry run" in event.lower() and "form_interaction_error" in event
                for event in _events)
+
+
+# --- apply-core-3: a job skipped with Ctrl+C is not offered again ------------
+
+def _killed() -> _FakeClaude:
+    return _FakeClaude([_text("Opening the form.")], returncode=KILLED_BY_SIGTERM)
+
+
+def test_skipped_job_is_passed_over_for_the_next_one(apply_env):
+    first = apply_env["make_job"](fit_score=9, company="first",
+                                  application_url="https://first.example.com/1")["url"]
+    second = apply_env["make_job"](fit_score=8, company="second",
+                                   application_url="https://second.example.com/2")["url"]
+    apply_env["set_agent_runs"](_killed(), _applied())
+
+    _run_worker(limit=1)
+
+    assert (apply_env["row"](first)["apply_status"], apply_env["row"](second)["apply_status"]) == (
+        None, "applied")
+
+
+def test_skipped_job_keeps_its_attempts(apply_env):
+    url = apply_env["make_job"](fit_score=9)["url"]
+    apply_env["set_agent_runs"](_killed(), _applied())
+
+    _run_worker(limit=1)
+
+    assert apply_env["row"](url)["apply_attempts"] == 0
+
+
+def test_skipping_the_url_target_ends_the_worker(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_killed(), _applied())
+
+    assert _run_worker(target_url=url) == (0, 0)
+    assert apply_env["row"](url)["apply_status"] is None

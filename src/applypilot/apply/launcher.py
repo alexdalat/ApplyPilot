@@ -19,6 +19,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Collection
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -111,6 +112,9 @@ def _load_blocked():
 
 # Thread-safe shutdown coordination
 _stop_event = threading.Event()
+# Jobs the user skipped with Ctrl+C; acquire_job passes over them until the
+# next `applypilot apply` run.
+_skipped_this_run: set[str] = set()
 
 # run_job status for a dry run that reached the submit step. The worker loop
 # releases the lock on it instead of recording an application.
@@ -1603,7 +1607,8 @@ def acquire_job(target_url: str | None = None,
                 min_score: int | None = None,
                 max_score: int | None = None,
                 max_age_days: int | None = None,
-                worker_id: int = 0) -> dict | None:
+                worker_id: int = 0,
+                exclude_urls: Collection[str] = ()) -> dict | None:
     """Atomically acquire the next job to apply to.
 
     Enforces:
@@ -1700,6 +1705,10 @@ def acquire_job(target_url: str | None = None,
                 company_excl = ""
                 company_excl_params = []
 
+            skip_excl = ""
+            if exclude_urls:
+                skip_excl = f"AND j.url NOT IN ({','.join('?' * len(exclude_urls))})"
+
             # Age filter
             age_filter = ""
             age_params: list = []
@@ -1734,6 +1743,7 @@ def acquire_job(target_url: str | None = None,
                   AND {site_filter}
                   AND {url_filter}
                   {company_excl}
+                  {skip_excl}
                   {age_filter}
                   AND NOT EXISTS (
                       SELECT 1 FROM jobs j2
@@ -1745,7 +1755,7 @@ def acquire_job(target_url: str | None = None,
                   )
                 ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
                 LIMIT 100
-            """, (min_score, *company_excl_params, *age_params)).fetchall()
+            """, (min_score, *company_excl_params, *exclude_urls, *age_params)).fetchall()
 
             # Build in-flight buckets once, reuse for every candidate.
             # Use resolve_company_key so Greenhouse/Workday jobs (NULL company,

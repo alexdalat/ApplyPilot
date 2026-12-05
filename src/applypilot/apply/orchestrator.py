@@ -220,7 +220,7 @@ def _worker_loop_body(
 ) -> tuple[int, int]:
     """Main per-worker processing loop."""
     from applypilot.apply.launcher import (
-        _stop_event, _worker_state, _worker_state_lock,
+        _stop_event, _skipped_this_run, _worker_state, _worker_state_lock,
         _takeover_events, _handback_events, _qa_queue,
         run_job, acquire_job, mark_result, release_lock, DRY_RUN_RESULT,
         DRY_RUN_GATE_FAILED, CLAUDE_CLI_FAULT,
@@ -245,7 +245,7 @@ def _worker_loop_body(
 
         job = acquire_job(target_url=_effective_target, min_score=min_score,
                           max_score=max_score, max_age_days=max_age_days,
-                          worker_id=worker_id)
+                          worker_id=worker_id, exclude_urls=tuple(_skipped_this_run))
         if not job:
             if not continuous:
                 add_event(f"[W{worker_id}] Queue empty")
@@ -333,6 +333,7 @@ def _worker_loop_body(
 
                 if result == "skipped":
                     release_lock(job["url"])
+                    _skipped_this_run.add(job["url"])
                     add_event(f"[W{worker_id}] Skipped: {(job.get('title') or '')[:30]}")
                     was_skipped = True
                     break
@@ -548,7 +549,10 @@ def _worker_loop_body(
             release_lock(job["url"])
             if _stop_event.is_set():
                 break
+            _skipped_this_run.add(job["url"])
             add_event(f"[W{worker_id}] Job skipped (Ctrl+C)")
+            if target_url:
+                break
             continue
         except Exception as e:
             logger.exception("Worker %d launcher error", worker_id)
@@ -564,6 +568,8 @@ def _worker_loop_body(
         if stop_reason:
             break
         if was_skipped:
+            if target_url:
+                break
             continue
         jobs_done += 1
         if target_url:
@@ -699,11 +705,12 @@ def main(limit: int = 1, target_url: str | None = None,
         no_focus: Prevent Chrome windows from stealing keyboard focus (Linux/GNOME only).
     """
     from applypilot.apply.launcher import (
-        _stop_event, _claude_lock, _claude_procs, _qa_queue,
+        _stop_event, _skipped_this_run, _claude_lock, _claude_procs, _qa_queue,
     )
     global POLL_INTERVAL
     POLL_INTERVAL = poll_interval
     _stop_event.clear()
+    _skipped_this_run.clear()
 
     config.ensure_dirs()
     console = Console()
