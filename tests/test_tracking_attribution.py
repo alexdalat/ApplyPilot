@@ -135,3 +135,36 @@ def test_application_whose_company_never_replied_is_ghosted(monkeypatch, two_acm
     conn, _, _, other = two_acme_applications
     _acme_reply_run(monkeypatch)
     assert tuple(_job(conn, other))[:2] == ("ghosted", "ghosted")
+
+
+ACME_REJECTION = "Unfortunately, Acme is not moving forward with your application"
+
+
+@pytest.fixture
+def acme_job(tmp_db, seed_job):
+    conn = tmp_db()
+    job = seed_job(conn, company="acme", application_url="https://careers.acme.com/job/1",
+                   apply_status="applied", state="applied", applied_at=_days_ago(20))
+    return conn, job["url"]
+
+
+def _run_with_undated_spam(monkeypatch):
+    FakeGmailServer(
+        _search_reply(
+            ("r1", ACME_REJECTION, "Acme <no-reply@acme.com>", _rfc(NOW - timedelta(days=1))),
+            ("spam1", "Your application", "x@spam.example", ""),
+        ),
+        READ_REPLY,
+    ).install(monkeypatch)
+    return run_tracking()
+
+
+def test_message_without_a_date_does_not_block_the_rest_of_the_batch(monkeypatch, acme_job):
+    conn, url = acme_job
+    _run_with_undated_spam(monkeypatch)
+    assert _email_rows(conn) == [("r1", url, "rejection")]
+
+
+def test_message_without_a_date_counts_as_an_error(monkeypatch, acme_job):
+    assert _run_with_undated_spam(monkeypatch)["errors"] == 1
+

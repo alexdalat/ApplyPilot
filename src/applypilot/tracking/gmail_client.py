@@ -228,7 +228,7 @@ def _normalize_email(raw: dict) -> dict:
     }
 
 
-async def search_application_emails(days: int = 14, limit: int = 100) -> list[dict]:
+async def search_application_emails(days: int = 14, limit: int = 100) -> tuple[list[dict], int]:
     """Search Gmail for application-related emails, returning metadata only.
 
     Runs the 3 search queries and returns normalized email dicts with
@@ -239,7 +239,8 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> list[di
         limit: Maximum emails to return.
 
     Returns:
-        List of normalized email dicts (body will be empty).
+        (normalized email dicts with empty bodies, count of messages skipped
+        because their Date header is missing or unparseable).
     """
     from mcp import ClientSession
 
@@ -256,6 +257,7 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> list[di
     ]
 
     all_emails: dict[str, dict] = {}  # Deduplicate by ID
+    skipped_ids: set[str] = set()
 
     try:
         async with await _create_mcp_client() as (read, write):
@@ -272,10 +274,18 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> list[di
 
                     for msg in results:
                         msg_id = msg.get("id")
-                        if not msg_id or msg_id in all_emails:
+                        if not msg_id or msg_id in all_emails or msg_id in skipped_ids:
                             continue
 
-                        normalized = _normalize_email(msg)
+                        # The MCP server prints an empty Date for a message with
+                        # no Date header; one such message must not sink the batch.
+                        try:
+                            normalized = _normalize_email(msg)
+                        except ValueError as e:
+                            log.error("Skipping email %s with bad Date %r: %s",
+                                      msg_id, msg.get("date"), e)
+                            skipped_ids.add(msg_id)
+                            continue
                         all_emails[msg_id] = normalized
 
                         if len(all_emails) >= limit:
@@ -285,7 +295,7 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> list[di
         log.error("Gmail MCP session failed: %s", e)
         raise
 
-    return list(all_emails.values())
+    return list(all_emails.values()), len(skipped_ids)
 
 
 async def read_email_bodies(email_ids: list[str]) -> dict[str, dict]:
@@ -408,7 +418,7 @@ async def fetch_application_emails(days: int = 14, limit: int = 100) -> list[dic
     Returns:
         List of normalized email dicts with body text.
     """
-    emails = await search_application_emails(days=days, limit=limit)
+    emails, _ = await search_application_emails(days=days, limit=limit)
     if not emails:
         return emails
 

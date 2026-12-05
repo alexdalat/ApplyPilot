@@ -362,13 +362,15 @@ def run_tracking(
 
     # 1. Search emails (metadata only — no body reads)
     try:
-        emails = asyncio.run(search_application_emails(days=days, limit=limit))
+        emails, malformed_count = asyncio.run(search_application_emails(days=days, limit=limit))
     except Exception as e:
         console.print(f"[red]Gmail fetch failed:[/red] {e}")
         console.print("[dim]Run `applypilot track --setup` to verify Gmail connectivity.[/dim]")
         return {"fetched": 0, "matched": 0, "classified": 0, "ghosted": 0, "errors": 1}
 
     console.print(f"  Fetched {len(emails)} emails from Gmail")
+    if malformed_count:
+        console.print(f"  [yellow]Skipped {malformed_count} emails with a missing or bad Date header[/yellow]")
 
     # 2. Deduplicate
     new_emails = [e for e in emails if not email_already_tracked(e["id"], conn)]
@@ -380,7 +382,7 @@ def run_tracking(
         if not dry_run:
             ghosted_count = detect_ghosted(applied_jobs, ghosted_days=ghosted_days, conn=conn)
         return {"fetched": len(emails), "matched": 0, "stubs": 0,
-                "classified": 0, "ghosted": ghosted_count, "errors": 0,
+                "classified": 0, "ghosted": ghosted_count, "errors": malformed_count,
                 "triage_savings_pct": 0.0}
 
     # 3. Triage with pure Python
@@ -389,7 +391,7 @@ def run_tracking(
 
     counters = {"matched": 0, "stubs": 0}
     classified_count = 0
-    error_count = 0
+    error_count = malformed_count
 
     # 4. Read bodies only for LLM-needed emails, before anything is stored,
     #    so a failed read leaves every email untracked and retried next run.
