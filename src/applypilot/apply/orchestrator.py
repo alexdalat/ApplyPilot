@@ -229,6 +229,9 @@ def _worker_loop_body(
     # If a previous run was killed while Chrome was running, adopt the existing
     # browser and resume the interrupted job rather than starting fresh.
     _reconnect_pid, _reconnect_url = _probe_for_reconnect(worker_id, port)
+    if target_url:
+        # The probe already returned the interrupted job to the queue.
+        _reconnect_url = None
     # ─────────────────────────────────────────────────────────────────────────
 
     stop_reason: str | None = None

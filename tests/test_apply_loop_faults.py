@@ -481,3 +481,47 @@ def test_stop_during_screening_question_wait_releases_the_job(apply_env, drained
 
     row = apply_env["row"](url)
     assert (row["apply_status"], row["agent_id"]) == (None, None)
+
+
+# --- apply-core-6: --url wins over resuming an interrupted job -----------------
+
+LEFTOVER_CHROME_PID = 4321
+
+
+@pytest.fixture
+def leftover_chrome_with_interrupted_job(apply_env, monkeypatch):
+    """Chrome from a killed run still answers on the worker port, holding job B."""
+    from datetime import datetime, timezone
+
+    from applypilot.apply import orchestrator
+
+    monkeypatch.setattr(orchestrator, "probe_existing_chrome",
+                        lambda port, profile_dir: LEFTOVER_CHROME_PID)
+    return apply_env["make_job"](
+        company="interrupted", application_url="https://interrupted.example.com/b",
+        apply_status="in_progress", agent_id="worker-0",
+        last_attempted_at=datetime.now(timezone.utc).isoformat(),
+    )["url"]
+
+
+def test_url_target_is_applied_instead_of_the_interrupted_job(
+        apply_env, leftover_chrome_with_interrupted_job):
+    target = apply_env["make_job"](company="target",
+                                   application_url="https://target.example.com/x")["url"]
+    apply_env["set_agent_runs"](_applied())
+
+    _run_worker(target_url=target)
+
+    assert apply_env["row"](target)["apply_status"] == "applied"
+
+
+def test_interrupted_job_is_returned_to_the_queue_when_url_is_given(
+        apply_env, leftover_chrome_with_interrupted_job):
+    target = apply_env["make_job"](company="target",
+                                   application_url="https://target.example.com/x")["url"]
+    apply_env["set_agent_runs"](_applied())
+
+    _run_worker(target_url=target)
+
+    row = apply_env["row"](leftover_chrome_with_interrupted_job)
+    assert (row["apply_status"], row["agent_id"]) == (None, None)
