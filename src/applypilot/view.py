@@ -171,6 +171,9 @@ def _classify_job(row) -> tuple[str, str]:
         return "tailor_failed", "archive"
     if row["fit_score"] is not None:
         if row["fit_score"] >= DEFAULTS["min_score"]:
+            # Tailoring skips a job with no application URL; applying to it is manual (decision #20).
+            if not row["application_url"]:
+                return "manual_only", "archive"
             return "scored_high", "active"
         return "scored", "archive"
     if row["detail_error"]:

@@ -39,6 +39,12 @@ def test_job_scored_at_min_score_is_to_tailor(conn, seed_job):
     assert _stage_tab("At") == ("scored_high", "active")
 
 
+def test_high_scoring_job_without_an_application_url_is_manual_only(conn, seed_job):
+    seed_job(conn, title="Easy Apply", fit_score=9, state="scored", application_url=None, **UNTAILORED)
+
+    assert _stage_tab("Easy Apply") == ("manual_only", "archive")
+
+
 def test_archived_high_scoring_job_is_on_the_archive_tab(conn, seed_job):
     seed_job(conn, title="Stale", fit_score=9, state="archived", **UNTAILORED)
 
