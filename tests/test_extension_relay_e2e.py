@@ -317,3 +317,92 @@ def test_popup_of_the_undeployed_extension_says_it_has_no_token(listener, public
         cdp.close()
         proc.kill()
         proc.wait()
+
+
+OTHER_PAGE_PATH = "/jobs/4242/login"
+BANNER_SETTLE_S = 2.0
+
+
+def _paused_job(browser) -> dict:
+    return {"url": browser["job_url"], "title": "Software Engineer", "site": "acme",
+            "fit_score": 9, "needs_human_instructions": "Log in, then click Done."}
+
+
+@pytest.fixture
+def banner_pause(plain_browser):
+    """A HITL pause with the banner painted and its done watcher running."""
+    from applypilot.apply.human_review import (
+        _banner_js_for, _inject_banner, _job_hash, _start_done_watcher)
+
+    event = threading.Event()
+    plain_browser["state"]["hitl_event"] = event
+    job = _paused_job(plain_browser)
+    assert _inject_banner(plain_browser["cdp_port"], job)
+    watcher = _start_done_watcher(plain_browser["cdp_port"], plain_browser["port"],
+                                  _job_hash(job["url"]), _banner_js_for(job))
+    try:
+        yield {**plain_browser, "event": event, "watcher": watcher}
+    finally:
+        watcher.kill()
+        watcher.wait()
+
+
+def _go_to(browser, path: str) -> None:
+    cdp, session = browser["cdp"], browser["session"]
+    cdp.call("Page.navigate", {"url": f"http://127.0.0.1:{_site_port(browser)}{path}"}, session)
+    _wait_for(lambda: cdp.evaluate(session, f"location.pathname === {path!r}"
+                                            " && document.readyState === 'complete'"), path)
+
+
+def _site_port(browser) -> int:
+    return int(browser["job_url"].split(":")[2].split("/")[0])
+
+
+def _banner_done_button(browser):
+    cdp, session = browser["cdp"], browser["session"]
+    return _wait_for(lambda: cdp.evaluate(session, f"!!({BANNER_BUTTON_JS.format(label='Done')})"),
+                     "the banner")
+
+
+def test_banner_survives_the_users_navigation_and_its_done_resumes_the_pause(banner_pause):
+    _go_to(banner_pause, OTHER_PAGE_PATH)
+
+    _banner_done_button(banner_pause)
+    cdp, session = banner_pause["cdp"], banner_pause["session"]
+    cdp.evaluate(session, f"{BANNER_BUTTON_JS.format(label='Done')}.click()")
+
+    assert banner_pause["event"].wait(WAIT_S)
+
+
+def test_banner_survives_a_reload(banner_pause):
+    cdp, session = banner_pause["cdp"], banner_pause["session"]
+    cdp.call("Page.reload", {}, session)
+    time.sleep(BANNER_SETTLE_S)
+
+    assert _banner_done_button(banner_pause)
+
+
+def test_banner_is_gone_after_the_pause_ends(banner_pause):
+    cdp, session = banner_pause["cdp"], banner_pause["session"]
+    _banner_done_button(banner_pause)
+    cdp.evaluate(session, f"{BANNER_BUTTON_JS.format(label='Done')}.click()")
+    assert banner_pause["event"].wait(WAIT_S)
+    banner_pause["watcher"].wait(WAIT_S)
+
+    _go_to(banner_pause, OTHER_PAGE_PATH)
+    time.sleep(BANNER_SETTLE_S)
+
+    assert cdp.evaluate(session, "!!document.getElementById('__ap_banner_root')") is False
+
+
+def test_banner_is_gone_after_a_pause_ended_elsewhere(banner_pause):
+    # Done from the extension, the popup or the terminal: _stop_hitl_listener kills the watcher.
+    cdp, session = banner_pause["cdp"], banner_pause["session"]
+    _banner_done_button(banner_pause)
+    banner_pause["watcher"].kill()
+    banner_pause["watcher"].wait()
+
+    _go_to(banner_pause, OTHER_PAGE_PATH)
+    time.sleep(BANNER_SETTLE_S)
+
+    assert cdp.evaluate(session, "!!document.getElementById('__ap_banner_root')") is False

@@ -328,6 +328,13 @@ def _take_banner_instructions(worker_id: int) -> str | None:
 # Banner injection
 # ---------------------------------------------------------------------------
 
+def _banner_job(job: dict, reason: str, instructions: str | None) -> dict:
+    """``job`` with the instructions its banner shows."""
+    if instructions is None:
+        instructions = get_hitl_instruction(reason)
+    return {**job, "needs_human_instructions": instructions}
+
+
 def _inject_banner_for_worker(worker_id: int, cdp_port: int, job: dict,
                               reason: str,
                               navigate_url: str | None = None,
@@ -344,13 +351,7 @@ def _inject_banner_for_worker(worker_id: int, cdp_port: int, job: dict,
         _navigate_chrome(cdp_port, navigate_url)
         time.sleep(1)  # Give the page a moment to start loading
 
-    # Build a job-like dict with HITL fields for the banner
-    banner_job = dict(job)
-    if instructions is None:
-        instructions = get_hitl_instruction(reason)
-    banner_job["needs_human_instructions"] = instructions
-
-    result = _inject_banner(cdp_port, banner_job)
+    result = _inject_banner(cdp_port, _banner_job(job, reason, instructions))
 
     # Un-minimize Chrome so the user sees the HITL request
     bring_to_foreground()
@@ -654,8 +655,9 @@ def _run_hitl(
 
     _inject_banner_for_worker(worker_id, port, job, reason,
                               navigate_url=navigate_url, instructions=instructions)
-    from applypilot.apply.human_review import _start_done_watcher
-    _watcher = _start_done_watcher(port, hitl_port, job_hash)
+    from applypilot.apply.human_review import _banner_js_for, _start_done_watcher
+    banner_js = _banner_js_for(_banner_job(job, reason, instructions))
+    _watcher = _start_done_watcher(port, hitl_port, job_hash, banner_js)
 
     # 6. Desktop notify + 7. worker state.
     notify_human_needed(job, reason, navigate_url)

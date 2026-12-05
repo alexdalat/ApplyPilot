@@ -8,8 +8,9 @@ path, which is now covered by `_run_hitl`'s own pause-survival logic.
 Public surface (still imported by launcher.py):
 - `_inject_banner(port, job)` — paint banner via CDP.
 - `_navigate_chrome(port, url)` — show the working tab, or open url if none.
-- `_start_done_watcher(cdp_port, server_port, hash)` — CDP poller of
-  window.__ap_hitl_done that POSTs /api/done/{hash} on click.
+- `_start_done_watcher(cdp_port, server_port, hash, banner_js)` — keeps the
+  banner on new documents and polls window.__ap_hitl_done, POSTing
+  /api/done/{hash} on click.
 - Internal helpers: `_job_hash`, `_cdp_list_targets`, `_build_banner_js`.
 """
 
@@ -43,13 +44,15 @@ def _cdp_list_targets(port: int) -> list[dict]:
 
 # @playwright/test is not installed for Node on worker hosts; the Python
 # playwright package is a declared dependency, so both CDP helpers run on it.
+# This paints the open pages only: an init script lives as long as the CDP
+# session that added it, so the done watcher, which lasts the whole pause,
+# keeps the banner on new documents.
 _INJECT_BANNER_SCRIPT = """
 import sys
 from playwright.sync_api import sync_playwright
 banner_js = sys.stdin.read()
 with sync_playwright() as p:
     ctx = p.chromium.connect_over_cdp(sys.argv[1]).contexts[0]
-    ctx.add_init_script(banner_js)
     for page in ctx.pages:
         try:
             page.evaluate(banner_js)
@@ -64,16 +67,7 @@ def _inject_banner(port: int, job: dict) -> bool:
 
     Returns True on success, False if injection failed.
     """
-    h = _job_hash(job["url"])
-    title = (job.get("title") or "Unknown Position").replace("\\", "\\\\").replace("'", "\\'")
-    company = (job.get("site") or job.get("company") or "").replace("\\", "\\\\").replace("'", "\\'")
-    score = job.get("fit_score", "?")
-    instructions = (
-        (job.get("needs_human_instructions") or "Complete the required action on this page.")
-        .replace("\\", "\\\\").replace("'", "\\'")
-    )
-
-    js = _build_banner_js(h, title, company, score, instructions)
+    js = _banner_js_for(job)
     try:
         result = subprocess.run(
             [sys.executable, "-c", _INJECT_BANNER_SCRIPT, f"http://localhost:{port}"],
@@ -89,6 +83,20 @@ def _inject_banner(port: int, job: dict) -> bool:
     except Exception as e:
         logger.warning("Banner injection error: %s", e)
         return False
+
+
+def _banner_js_for(job: dict) -> str:
+    """The banner script for ``job``, whose ``needs_human_instructions`` it shows."""
+    h = _job_hash(job["url"])
+    title = (job.get("title") or "Unknown Position").replace("\\", "\\\\").replace("'", "\\'")
+    company = (job.get("site") or job.get("company") or "").replace("\\", "\\\\").replace("'", "\\'")
+    score = job.get("fit_score", "?")
+    instructions = (
+        (job.get("needs_human_instructions") or "Complete the required action on this page.")
+        .replace("\\", "\\\\").replace("'", "\\'")
+    )
+
+    return _build_banner_js(h, title, company, score, instructions)
 
 
 def _escape_line_breaks(text: str) -> str:
@@ -365,8 +373,11 @@ import json, os, sys, time, urllib.request
 from playwright.sync_api import sync_playwright
 
 cdp_url, server_port, job_hash, token_header, token_env = sys.argv[1:6]
+banner_js = sys.stdin.read()
 POLL_S = 0.5
-GIVE_UP_S = 1800
+# The pause owner kills this process when the pause ends; an orphan stops here.
+parent_pid = os.getppid()
+HAS_BANNER = "() => !!document.getElementById('__ap_banner_root')"
 READ_SIGNAL = "() => [window.__ap_hitl_done || null, window.__ap_hitl_instructions || null]"
 CONFIRM_BUTTONS = \"\"\"() => {
   var root = document.getElementById('__ap_banner_root');
@@ -386,10 +397,20 @@ def post_done(instructions):
         headers={"Content-Type": "application/json", token_header: os.environ[token_env]})
     urllib.request.urlopen(req, timeout=5).close()
 
-deadline = time.monotonic() + GIVE_UP_S
 with sync_playwright() as p:
     ctx = p.chromium.connect_over_cdp(cdp_url).contexts[0]
-    while time.monotonic() < deadline:
+    if banner_js:
+        # Registered on this session, so the banner returns on every document
+        # the user opens until this process ends with the pause. Top frame only:
+        # Done is read from each page's main frame.
+        ctx.add_init_script("if (window.top === window) {\\n" + banner_js + "\\n}")
+        for page in ctx.pages:
+            try:
+                if not page.evaluate(HAS_BANNER):
+                    page.evaluate(banner_js)
+            except Exception:
+                pass
+    while os.getppid() == parent_pid:
         for page in ctx.pages:
             try:
                 done, instructions = page.evaluate(READ_SIGNAL)
@@ -407,13 +428,15 @@ sys.exit(2)
 """
 
 
-def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subprocess.Popen | None:
-    """Start a background process that polls the pages for the HITL done signal.
+def _start_done_watcher(cdp_port: int, server_port: int, hash_: str,
+                        banner_js: str = "") -> subprocess.Popen | None:
+    """Start a background process that keeps the banner up and polls for the HITL done signal.
 
     The banner sets window.__ap_hitl_done = hash_ (a JS assignment that
     page CSP cannot block). This watcher reads it over CDP, outside the
     page, and POSTs /api/done/{hash_} to the worker HTTP server. It is the
-    Done path that works without the extension.
+    Done path that works without the extension. It also paints
+    ``banner_js`` on every document loaded while it runs.
 
     Returns the subprocess handle (so the caller can kill it when HITL ends),
     or None if the process could not start.
@@ -426,9 +449,13 @@ def _start_done_watcher(cdp_port: int, server_port: int, hash_: str) -> subproce
              f"http://localhost:{cdp_port}", str(server_port), hash_,
              WORKER_API_TOKEN_HEADER, _WATCHER_TOKEN_ENV],
             env=env,
+            stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
+            text=True,
         )
+        proc.stdin.write(banner_js)
+        proc.stdin.close()
         logger.debug("Done watcher started (pid=%d) for hash=%s port=%d",
                      proc.pid, hash_, server_port)
         return proc
