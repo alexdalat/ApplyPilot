@@ -99,6 +99,14 @@ def _wait_holding_lock(event: threading.Event, stop_event: threading.Event,
             last_beat = time.monotonic()
 
 
+def _live_no_hitl(worker_id: int, cli_no_hitl: bool) -> bool:
+    """The popup's no-hitl toggle when it has been set, else the CLI flag (decision #49)."""
+    from applypilot.apply import launcher
+    with launcher._worker_state_lock:
+        live = (launcher._worker_state.get(worker_id) or {}).get("no_hitl")
+    return cli_no_hitl if live is None else bool(live)
+
+
 def _probe_for_reconnect(worker_id: int, port: int) -> tuple[int | None, str | None]:
     """Check if a previous Chrome session can be reconnected to.
 
@@ -447,7 +455,8 @@ def _worker_loop_body(
                     # In no_hitl mode nobody answers the prompt (stdin is often
                     # not a TTY), so the Q&A relaunch would loop on blank
                     # answers; fall through to _run_hitl, which parks the job.
-                    if nh_reason == "screening_questions" and screening_qs and not no_hitl:
+                    if (nh_reason == "screening_questions" and screening_qs
+                            and not _live_no_hitl(worker_id, no_hitl)):
                         add_event(f"[W{worker_id}] Q&A: {len(screening_qs)} question(s) — waiting for answers")
                         update_state(worker_id, status="waiting_answer",
                                      last_action=f"Q&A: {len(screening_qs)} question(s)")

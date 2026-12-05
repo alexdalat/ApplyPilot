@@ -564,3 +564,34 @@ def test_continuous_worker_stops_at_its_limit(apply_env):
     _run_worker(limit=1, continuous=True)
 
     assert sorted(apply_env["row"](url)["apply_status"] or "" for url in urls) == ["", "applied"]
+
+
+# --- HITL-7: the popup no-hitl toggle also covers screening questions ----------
+
+@pytest.fixture
+def popup_no_hitl_on(monkeypatch):
+    from applypilot.apply import launcher
+
+    monkeypatch.setitem(launcher._worker_state, 0, {"no_hitl": True})
+
+
+def test_screening_questions_park_the_job_when_popup_no_hitl_is_on(
+        apply_env, popup_no_hitl_on, drained_qa_queue):
+    url = apply_env["make_job"](company="acme", application_url=GREENHOUSE_A)["url"]
+    apply_env["set_agent_runs"](_FakeClaude([_text(SCREENING_TEXT)]))
+
+    _run_worker(limit=1, no_hitl=False)
+
+    assert apply_env["row"](url)["apply_status"] == "needs_human"
+
+
+def test_screening_questions_are_not_asked_in_the_terminal_when_popup_no_hitl_is_on(
+        apply_env, popup_no_hitl_on, drained_qa_queue):
+    from applypilot.apply.launcher import _qa_queue
+
+    apply_env["make_job"](company="acme", application_url=GREENHOUSE_A)
+    apply_env["set_agent_runs"](_FakeClaude([_text(SCREENING_TEXT)]))
+
+    _run_worker(limit=1, no_hitl=False)
+
+    assert _qa_queue.empty()
