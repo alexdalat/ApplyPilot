@@ -108,7 +108,7 @@ def _build_fallback_chain(
     # The configured primary always leads, on the provider its base_url names.
     # Seating it here rather than inside a per-provider branch is what makes an
     # LLM_MODEL that appears in none of the lists below actually get called.
-    if primary_model and primary_base_url and primary_api_key:
+    if primary_model and primary_base_url:
         chain.append(ModelEntry(
             primary_model,
             _provider_for_url(primary_base_url),
@@ -285,10 +285,10 @@ class LLMClient:
                            temperature: float, max_tokens: int,
                            is_last: bool = False) -> str | None:
         """Try an OpenAI-compatible endpoint (Gemini, OpenAI, local)."""
-        headers = {
-            "Content-Type": "application/json",
-            "Authorization": f"Bearer {entry.api_key}",
-        }
+        headers = {"Content-Type": "application/json"}
+        # Keyless local servers (llama.cpp, Ollama) get no Authorization header rather than an empty bearer.
+        if entry.api_key:
+            headers["Authorization"] = f"Bearer {entry.api_key}"
         # DeepSeek deepseek-chat has an 8192 max output token limit
         if entry.provider == "deepseek":
             max_tokens = min(max_tokens, 8192)
