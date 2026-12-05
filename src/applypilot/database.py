@@ -1156,6 +1156,19 @@ def extract_company(application_url: str | None) -> str | None:
             parts = [p for p in path.split("/") if p]
             if parts and parts[0] != "j":
                 return parts[0].lower()
+            return None
+
+        # Eightfold: paypal.eightfold.ai/careers/... → paypal (app.eightfold.ai names no employer)
+        if host.endswith(".eightfold.ai"):
+            tenant = host.split(".")[0]
+            return None if tenant in ("app", "www") else tenant.lower()
+
+        # Workday (myworkdaysite): wd5.myworkdaysite.com/en-US/recruiting/{tenant}/... → tenant
+        if host.endswith("myworkdaysite.com"):
+            parts = [p for p in path.split("/") if p]
+            if "recruiting" in parts[:-1]:
+                return parts[parts.index("recruiting") + 1].lower()
+            return None
 
         # Recruitee: {company}.recruitee.com/... → company
         if "recruitee.com" in host:
@@ -1190,16 +1203,18 @@ def extract_company(application_url: str | None) -> str | None:
             return None
 
         # Strip common subdomains
+        generic_labels = ("jobs", "careers", "career", "www", "apply", "hire")
         parts = host.split(".")
         if len(parts) >= 2:
-            # jobs.twilio.com → twilio, careers.foo.com → foo, www.foo.com → foo
-            if parts[0] in ("jobs", "careers", "career", "www", "apply", "hire"):
-                company = parts[1]
-            else:
-                # foo.com → foo
-                company = parts[-2]
-            # Skip generic TLDs as company names
-            if company not in ("com", "org", "net", "io", "co", "ca"):
+            # jobs.twilio.com → twilio, www.careers.ford.com → ford, www.foo.com → foo
+            stripped = False
+            while len(parts) > 2 and parts[0] in generic_labels:
+                parts = parts[1:]
+                stripped = True
+            # foo.com → foo
+            company = parts[0] if stripped else parts[-2]
+            # Skip generic labels and TLDs as company names
+            if company not in generic_labels and company not in ("com", "org", "net", "io", "co", "ca"):
                 return company.lower()
 
         return None
