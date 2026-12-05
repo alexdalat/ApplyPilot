@@ -587,6 +587,9 @@ def _worker_loop_body(
             failed += 1
             update_state(worker_id, jobs_failed=failed)
         finally:
+            # A HITL pause may have relaunched Chrome; the registry holds the live one.
+            with _chrome_lock:
+                chrome_proc = _chrome_procs.get(worker_id, chrome_proc)
             if chrome_proc:
                 cleanup_worker(worker_id, chrome_proc)
 

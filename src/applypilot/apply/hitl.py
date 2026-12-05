@@ -39,6 +39,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from applypilot import config
 from applypilot.apply.chrome import (
     HITL_LISTEN_BASE_PORT,
+    _chrome_lock,
+    _chrome_procs,
     bring_to_foreground,
     launch_chrome,
 )
@@ -721,7 +723,10 @@ def _run_hitl(
             pass
         threading.Thread(target=_stdin_done_reader, daemon=True).start()
 
-    # 8. Wait, with Chrome-crash recovery.
+    # 8. Wait, with Chrome-crash recovery. A Chrome relaunched by an earlier
+    # pause of this job is registered here; the caller's handle is dead.
+    with _chrome_lock:
+        chrome_proc = _chrome_procs.get(worker_id, chrome_proc)
     while stop_event is None or not stop_event.is_set():
         if hitl_event.wait(timeout=5.0):
             break
@@ -732,6 +737,10 @@ def _run_hitl(
                 chrome_proc = launch_chrome(worker_id, port=port,
                                             headless=headless, ats_slug=ats_slug,
                                             total_workers=total_workers)
+                with _chrome_lock:
+                    _chrome_procs[worker_id] = chrome_proc
+                if ws is not None:
+                    ws["chrome_pid"] = chrome_proc.pid
                 _inject_banner_for_worker(worker_id, port, job, reason,
                                           navigate_url=navigate_url,
                                           instructions=instructions)

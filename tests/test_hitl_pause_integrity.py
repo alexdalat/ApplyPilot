@@ -200,3 +200,52 @@ def test_screening_answers_typed_during_another_workers_pause_reach_the_qa_promp
     assert answers["got"] == ["3", "d"]
     assert _status(paused["server_port"]) == "waiting_human"
     _end_pause(paused, outcome)
+
+
+class _FakeChrome:
+    """A Chrome process handle: ``exit_code`` None means it is still running."""
+
+    def __init__(self, pid: int, exit_code: int | None):
+        self.pid = pid
+        self.exit_code = exit_code
+
+    def poll(self):
+        return self.exit_code
+
+
+CRASHED_PID, RELAUNCHED_PID = 1001, 1002
+CRASH_CHECK_WAIT_S = 12.0  # the pause checks Chrome every 5 s
+
+
+def test_second_pause_keeps_the_chrome_relaunched_during_the_first(paused, monkeypatch):
+    from applypilot.apply import chrome
+
+    monkeypatch.setattr(hitl_module, "ACTION_LOG_WAIT_S", 0.2)
+    launches: list[int] = []
+
+    def _launch_chrome(worker_id, **kwargs):
+        launches.append(worker_id)
+        return _FakeChrome(RELAUNCHED_PID, None)
+
+    monkeypatch.setattr(hitl_module, "launch_chrome", _launch_chrome)
+    crashed = _FakeChrome(CRASHED_PID, -9)
+
+    def _done_after(check) -> None:
+        def _user():
+            _wait_until_waiting(paused)
+            deadline = time.time() + CRASH_CHECK_WAIT_S
+            while not check() and time.time() < deadline:
+                time.sleep(STATUS_POLL_S)
+            _post_raw(paused["server_port"], f"/api/done/{_job_hash(paused['job'])}", {})
+        threading.Thread(target=_user, daemon=True).start()
+
+    try:
+        _done_after(lambda: launches)
+        _run_hitl(paused, chrome_proc=crashed)
+        _done_after(lambda: len(launches) > 1)
+        _run_hitl(paused, chrome_proc=crashed)
+
+        assert len(launches) == 1
+    finally:
+        with chrome._chrome_lock:
+            chrome._chrome_procs.pop(HITL_TEST_WORKER_ID, None)
