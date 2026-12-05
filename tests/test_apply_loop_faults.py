@@ -1,0 +1,331 @@
+"""The apply worker loop separates account faults, dry runs, skips and stops from job failures.
+
+The claude CLI subprocess, Chrome and the CDP dry-run gate are the external
+boundaries and are faked; the launcher, orchestrator, dashboard and DB run
+for real.
+"""
+from __future__ import annotations
+
+import json
+import threading
+
+import pytest
+import yaml
+
+LOOP_TIMEOUT_S = 10
+STOP_AFTER_S = 0.3
+FAST_WAIT_POLL_S = 0.05
+
+# Shapes of the `result` message claude CLI 2.1.336 prints under
+# --output-format stream-json (read from its bundled result schema).
+USAGE_LIMIT_RESULT = {
+    "type": "result", "subtype": "success", "is_error": True,
+    "api_error_status": 429, "num_turns": 1,
+    "result": "You've hit your limit · resets 3pm",
+}
+AUTH_FAILED_RESULT = {
+    "type": "result", "subtype": "success", "is_error": True,
+    "api_error_status": 401, "num_turns": 0,
+    "result": "Invalid API key · Please run /login",
+}
+STARTUP_FAILED_RESULT = {
+    "type": "result", "subtype": "error_during_execution", "is_error": True,
+    "num_turns": 0, "errors": ["Session expired. Please run /login to sign in again."],
+}
+MAX_TURNS_RESULT = {
+    "type": "result", "subtype": "error_max_turns", "is_error": True,
+    "num_turns": 40, "errors": ["Reached maximum number of turns (40)"],
+}
+CLI_EXIT_ERROR = 1
+KILLED_BY_SIGTERM = -15
+
+_PROFILE = {
+    "personal": {
+        "full_name": "Test User",
+        "preferred_name": "Test",
+        "email": "test@example.com",
+        "phone": "555-000-0000",
+        "address": "1 Main St",
+        "city": "Seattle",
+        "province_state": "WA",
+        "country": "USA",
+        "postal_code": "98101",
+    },
+    "work_authorization": {
+        "legally_authorized": True,
+        "needs_sponsorship": False,
+        "citizenships": ["United States"],
+    },
+    "availability": {"earliest_start_date": "Immediately"},
+    "compensation": {"salary_expectation": "150000", "salary_currency": "USD"},
+    "experience": {
+        "years_of_experience_total": "1",
+        "current_job_title": "Software Engineer",
+    },
+    "eeo_voluntary": {},
+    "skills_boundary": {},
+    "resume_facts": {},
+    "site_credentials": {},
+    "files": {},
+}
+
+_SEARCH = {"location": {"primary": "Seattle", "accept_patterns": ["Seattle"]}}
+
+
+def _text(text: str) -> str:
+    return json.dumps({"type": "assistant", "message": {"content": [
+        {"type": "text", "text": text},
+    ]}}) + "\n"
+
+
+def _result(message: dict) -> str:
+    return json.dumps(message) + "\n"
+
+
+class _FakeStdin:
+    def write(self, _data: str) -> None:
+        pass
+
+    def close(self) -> None:
+        pass
+
+
+class _FakeClaude:
+    """Stands in for one `claude -p` run: its stream-json lines and exit code."""
+
+    pid = 999_999
+
+    def __init__(self, lines: list[str], returncode: int = 0):
+        self.stdin = _FakeStdin()
+        self.stdout = iter(lines)
+        self.returncode = returncode
+
+    def wait(self, timeout=None) -> int:
+        return self.returncode
+
+    def poll(self) -> int:
+        return self.returncode
+
+
+class _FakeChrome:
+    pid = 999_998
+
+
+class _FakeDryRunGate:
+    """Stands in for the CDP submit gate, which needs a real Chrome."""
+
+    def __init__(self, port: int):
+        self.failed = threading.Event()
+        self.failure = None
+
+    def start(self) -> "_FakeDryRunGate":
+        return self
+
+    def close(self) -> None:
+        pass
+
+
+def _applied() -> _FakeClaude:
+    return _FakeClaude([_text("Submitted.\nRESULT:APPLIED")])
+
+
+@pytest.fixture
+def apply_env(tmp_db, seed_job, tmp_path, monkeypatch):
+    from applypilot import config
+    from applypilot.apply import (
+        chrome, dashboard, launcher, orchestrator, result_handlers, successful_paths,
+    )
+
+    conn = tmp_db()
+
+    profile_path = tmp_path / "profile.json"
+    profile_path.write_text(json.dumps(_PROFILE), encoding="utf-8")
+    search_path = tmp_path / "searches.yaml"
+    search_path.write_text(yaml.safe_dump(_SEARCH), encoding="utf-8")
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    resume_pdf_dir = tmp_path / "resumes"
+    resume_pdf_dir.mkdir()
+    tailored_dir = tmp_path / "tailored_resumes"
+    tailored_dir.mkdir()
+    resume_txt = tailored_dir / "Test_User_SWE_abc.txt"
+    resume_txt.write_text("Test User\nSoftware Engineer", encoding="utf-8")
+    (resume_pdf_dir / "Test_User_SWE_abc.pdf").write_bytes(b"%PDF-1.4")
+
+    monkeypatch.setattr(config, "PROFILE_PATH", profile_path)
+    monkeypatch.setattr(config, "SEARCH_CONFIG_PATH", search_path)
+    monkeypatch.setattr(config, "LOG_DIR", log_dir)
+    monkeypatch.setattr(config, "RESUME_PDF_DIR", resume_pdf_dir)
+    monkeypatch.setattr(config, "APPLY_WORKER_DIR", tmp_path / "apply-workers")
+    monkeypatch.setattr(config, "CHROME_WORKER_DIR", tmp_path / "chrome-workers")
+    monkeypatch.setattr(config, "SESSIONS_DIR", tmp_path / "chrome-sessions")
+    monkeypatch.setattr(successful_paths, "PATHS_DIR", tmp_path / "successful_paths")
+    monkeypatch.setattr(result_handlers, "_FAILED_LOG", log_dir / "failed_actions.log")
+    monkeypatch.setattr(result_handlers, "_MANUAL_LOG", tmp_path / "manual_actions.md")
+
+    monkeypatch.setattr(chrome, "DryRunGate", _FakeDryRunGate)
+    monkeypatch.setattr(chrome, "_get_real_user_agent", lambda: "Mozilla/5.0 test")
+    monkeypatch.setattr(launcher, "_reset_browser_tabs", lambda port: None)
+    monkeypatch.setattr(launcher, "_activate_agent_tab", lambda port, timeout=20.0: None)
+    monkeypatch.setattr(launcher, "_refresh_gmail_token", lambda: False)
+    monkeypatch.setattr(orchestrator, "probe_existing_chrome", lambda port, profile_dir: None)
+    monkeypatch.setattr(orchestrator, "launch_chrome", lambda *a, **kw: _FakeChrome())
+    monkeypatch.setattr(orchestrator, "cleanup_worker", lambda worker_id, proc: None)
+    monkeypatch.setattr(orchestrator, "_WAIT_POLL_SECONDS", FAST_WAIT_POLL_S)
+
+    monkeypatch.setattr(dashboard, "_events", [])
+    dashboard.init_worker(0)
+
+    def make_job(**overrides) -> dict:
+        fields = {"tailored_resume_path": str(resume_txt),
+                  "cover_letter_path": None, "state": "ready_to_apply"}
+        fields.update(overrides)
+        return seed_job(conn, **fields)
+
+    def set_agent_runs(*runs: _FakeClaude) -> None:
+        """Each `claude` launch gets the next run; launches past the last reuse it."""
+        queue = list(runs)
+
+        def popen(*_a, **_kw):
+            return queue.pop(0) if len(queue) > 1 else queue[0]
+
+        monkeypatch.setattr(launcher.subprocess, "Popen", popen)
+
+    def row(url: str):
+        return conn.execute(
+            "SELECT apply_status, apply_attempts, apply_error, agent_id, state "
+            "FROM jobs WHERE url = ?", (url,),
+        ).fetchone()
+
+    yield {
+        "conn": conn,
+        "make_job": make_job,
+        "set_agent_runs": set_agent_runs,
+        "row": row,
+    }
+
+    launcher._stop_event.clear()
+
+
+def _run_worker(limit: int = 1, target_url: str | None = None, dry_run: bool = False,
+                no_hitl: bool = True, continuous: bool = False) -> tuple[int, int]:
+    """Run the worker loop in a thread; a loop that does not end is stopped and fails the test."""
+    from applypilot.apply.launcher import _stop_event
+    from applypilot.apply.orchestrator import _worker_loop_body
+
+    outcome: list = []
+    errors: list = []
+
+    def body() -> None:
+        try:
+            outcome.append(_worker_loop_body(
+                worker_id=0, limit=limit, target_url=target_url,
+                min_score=0, max_score=None, max_age_days=None, headless=True,
+                model="sonnet", dry_run=dry_run, fresh_sessions=False,
+                applied=0, failed=0, continuous=continuous, jobs_done=0, empty_polls=0,
+                port=9222, total_workers=1, no_hitl=no_hitl,
+            ))
+        except BaseException as exc:  # surfaced to the test below
+            errors.append(exc)
+
+    worker = threading.Thread(target=body, daemon=True)
+    worker.start()
+    worker.join(LOOP_TIMEOUT_S)
+    if worker.is_alive():
+        _stop_event.set()
+        worker.join(LOOP_TIMEOUT_S)
+        pytest.fail("worker loop did not end on its own")
+    if errors:
+        raise errors[0]
+    return outcome[0]
+
+
+# --- apply-core-1: a claude CLI fault is not a job failure -------------------
+
+@pytest.mark.parametrize("message", [USAGE_LIMIT_RESULT, AUTH_FAILED_RESULT, STARTUP_FAILED_RESULT],
+                         ids=["usage_limit", "auth_failed", "startup_failed"])
+def test_cli_fault_leaves_every_queued_job_unattempted(apply_env, message):
+    urls = [apply_env["make_job"](company=f"co{i}",
+                                  application_url=f"https://jobs.example{i}.com/{i}")["url"]
+            for i in range(3)]
+    apply_env["set_agent_runs"](_FakeClaude([_result(message)], returncode=CLI_EXIT_ERROR))
+
+    _run_worker(limit=3)
+
+    rows = [apply_env["row"](url) for url in urls]
+    assert [(r["apply_status"], r["apply_attempts"], r["state"]) for r in rows] == [
+        (None, 0, "ready_to_apply")] * 3
+
+
+def test_cli_fault_stops_the_run(apply_env):
+    from applypilot.apply.launcher import _stop_event
+
+    apply_env["make_job"]()
+    apply_env["set_agent_runs"](_FakeClaude([_result(USAGE_LIMIT_RESULT)],
+                                            returncode=CLI_EXIT_ERROR))
+
+    _run_worker(limit=3)
+
+    assert _stop_event.is_set()
+
+
+def test_cli_exit_with_no_output_leaves_the_job_unattempted(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude(["Error: claude crashed\n"], returncode=CLI_EXIT_ERROR))
+
+    _run_worker(target_url=url)
+
+    assert apply_env["row"](url)["apply_attempts"] == 0
+
+
+def test_claude_binary_that_cannot_start_leaves_the_job_unattempted(apply_env, monkeypatch):
+    from applypilot.apply import launcher
+
+    url = apply_env["make_job"]()["url"]
+
+    def missing_binary(*_a, **_kw):
+        raise FileNotFoundError(2, "No such file or directory", "claude")
+
+    monkeypatch.setattr(launcher.subprocess, "Popen", missing_binary)
+
+    _run_worker(target_url=url)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["apply_attempts"]) == (None, 0)
+
+
+def test_agent_out_of_turns_counts_as_a_job_failure(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude(
+        [_text("Filling the form."), _result(MAX_TURNS_RESULT)], returncode=CLI_EXIT_ERROR))
+
+    _run_worker(target_url=url)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["apply_attempts"]) == ("failed", 1)
+
+
+def test_agent_ending_without_result_line_counts_as_a_job_failure(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude([
+        _text("Filled every field."),
+        _result({"type": "result", "subtype": "success", "is_error": False,
+                 "num_turns": 30, "result": "Filled every field."}),
+    ]))
+
+    _run_worker(target_url=url)
+
+    row = apply_env["row"](url)
+    assert (row["apply_status"], row["apply_attempts"], row["apply_error"]) == (
+        "failed", 1, "no_result_line")
+
+
+def test_result_line_before_a_cli_error_is_honored(apply_env):
+    url = apply_env["make_job"]()["url"]
+    apply_env["set_agent_runs"](_FakeClaude(
+        [_text("Submitted.\nRESULT:APPLIED"), _result(USAGE_LIMIT_RESULT)],
+        returncode=CLI_EXIT_ERROR))
+
+    _run_worker(target_url=url)
+
+    assert apply_env["row"](url)["apply_status"] == "applied"

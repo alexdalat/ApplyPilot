@@ -223,7 +223,7 @@ def _worker_loop_body(
         _stop_event, _worker_state, _worker_state_lock,
         _takeover_events, _handback_events, _qa_queue,
         run_job, acquire_job, mark_result, release_lock, DRY_RUN_RESULT,
-        DRY_RUN_GATE_FAILED,
+        DRY_RUN_GATE_FAILED, CLAUDE_CLI_FAULT,
     )
     # ── Reconnect probe ───────────────────────────────────────────────────────
     # If a previous run was killed while Chrome was running, adopt the existing
@@ -346,8 +346,8 @@ def _worker_loop_body(
                     stop_reason = "dry-run submit gate failed"
                     add_event(f"[W{worker_id}] Stopping: {stop_reason}")
                     break
-                elif "credits_exhausted" in result:
-                    # The account is out of credits; the job itself is fine.
+                elif "credits_exhausted" in result or result == f"failed:{CLAUDE_CLI_FAULT}":
+                    # The account or the CLI failed; the job itself is fine.
                     release_lock(job["url"])
                     _stop_event.set()
                     break

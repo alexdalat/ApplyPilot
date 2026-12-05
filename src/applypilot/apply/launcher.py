@@ -118,6 +118,12 @@ DRY_RUN_RESULT = "dry_run"
 # run_job failure reason when the dry-run gate breaks mid-session; the agent
 # is killed because a tab may no longer be gated.
 DRY_RUN_GATE_FAILED = "dry_run_gate_failed"
+# run_job failure reason when the claude CLI itself failed (usage limit, auth,
+# API outage after its retries, binary missing): the account is at fault, so
+# the worker loop releases the lock and stops instead of spending an attempt.
+CLAUDE_CLI_FAULT = "claude_cli_fault"
+# A result subtype that is the agent's own failure on this job.
+_JOB_LEVEL_RESULT_SUBTYPES = frozenset({"error_max_turns"})
 _GATE_WATCH_POLL_S = 0.5
 
 # An in_progress lock older than this is treated as left by a crashed run.
@@ -2292,24 +2298,33 @@ def run_job(job: dict, port: int, worker_id: int = 0,
                 _kill_process_tree(agent.pid)
                 return
 
+    def _cli_fault_result(cause: str) -> tuple[str, int, list[dict]]:
+        add_event(f"[W{worker_id}] STOPPING: claude CLI failed: {cause[:60]}")
+        update_state(worker_id, status="cli_fault", last_action="CLAUDE CLI FAILED")
+        logger.error("claude CLI failed, stopping apply workers: %s", cause)
+        return f"failed:{CLAUDE_CLI_FAULT}", int((time.time() - start) * 1000), []
+
     def _gate_failed_result() -> tuple[str, int, list[dict]]:
         add_event(f"[W{worker_id}] DRY RUN STOPPED: submit gate {dry_run_gate.failure[:40]}")
         update_state(worker_id, status="failed", last_action="dry-run gate failed")
         return f"failed:{DRY_RUN_GATE_FAILED}", int((time.time() - start) * 1000), []
 
     try:
-        proc = subprocess.Popen(
-            cmd,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            env=env,
-            cwd=str(worker_dir),
-            start_new_session=True,
-        )
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env=env,
+                cwd=str(worker_dir),
+                start_new_session=True,
+            )
+        except OSError as exc:
+            return _cli_fault_result(f"could not start claude: {exc}")
         with _claude_lock:
             _claude_procs[worker_id] = proc
 
@@ -2336,6 +2351,8 @@ def run_job(job: dict, port: int, worker_id: int = 0,
 
         text_parts: list[str] = []
         screening_qs: list[dict] = []
+        cli_error: str | None = None
+        agent_hit_turn_cap = False
         # Maps Claude Code tool_use_id → fully-qualified MCP tool name. Used
         # below to label tool_result blocks (which only carry the id) so we
         # can selectively log gmail results and any errors.
@@ -2449,6 +2466,11 @@ def run_job(job: dict, port: int, worker_id: int = 0,
                             "turns": msg.get("num_turns", 0),
                         }
                         text_parts.append(msg.get("result", ""))
+                        if msg.get("subtype") in _JOB_LEVEL_RESULT_SUBTYPES:
+                            agent_hit_turn_cap = True
+                        elif msg.get("is_error"):
+                            cli_error = msg.get("result") or "; ".join(msg.get("errors") or []) \
+                                or str(msg.get("subtype"))
                 except json.JSONDecodeError:
                     text_parts.append(line)
                     lf.write(line + "\n")
@@ -2503,6 +2525,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         job_url = job.get("url")
         job_ats = detect_ats(job.get("application_url") or job_url or "")
         _parse_qa_lines(output, job_url=job_url, ats_slug=job_ats)
+
+        if "RESULT:" not in output and not agent_hit_turn_cap and (cli_error or returncode):
+            return _cli_fault_result(cli_error or f"exit code {returncode}: {output[-200:].strip()}")
 
         def _clean_reason(s: str) -> str:
             return re.sub(r'[*`"]+$', '', s).strip()
