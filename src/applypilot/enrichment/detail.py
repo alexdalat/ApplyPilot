@@ -895,6 +895,99 @@ def scrape_detail_page(page, url: str) -> dict:
     return result
 
 
+def _scrape_jobs(
+    conn: sqlite3.Connection,
+    site: str,
+    page,
+    jobs: list[tuple],
+    stats: dict,
+    *,
+    delay: float,
+    now: str,
+) -> bool:
+    """Scrape and store ``jobs`` one by one on ``page``; True when the browser died."""
+    for i, (url, title) in enumerate(jobs):
+        log.info("[%d/%d] %s", i + 1, len(jobs), title[:50] if title else url[:50])
+
+        result = scrape_detail_page(page, url)
+        stats["processed"] += 1
+
+        tier = result.get("tier_used")
+        status = result["status"]
+        elapsed = result.get("elapsed", 0)
+
+        if tier:
+            stats["tiers"][tier] = stats["tiers"].get(tier, 0) + 1
+
+        tier_str = f"T{tier}" if tier else "--"
+        desc_len = len(result.get("full_description") or "")
+        apply_str = "yes" if result.get("application_url") else "no"
+        err_str = f" | err={result.get('error')}" if result.get("error") else ""
+
+        log.info("  %s | %s | desc=%s chars | apply=%s | %.1fs%s",
+                 status, tier_str, f"{desc_len:,}", apply_str, elapsed, err_str)
+
+        if status in ("ok", "partial"):
+            stats[status] += 1
+            _mark_enrich_result(
+                conn, url,
+                status=status,
+                full_description=result.get("full_description"),
+                application_url=result.get("application_url"),
+                error=None,
+                tier=tier,
+                retry_count=0,
+                now=now,
+            )
+        else:
+            stats["error"] += 1
+            # Fetch current retry count before classifying so the
+            # helper can compute the right backoff window.
+            row = conn.execute(
+                "SELECT COALESCE(enrich_attempts, 0) FROM jobs WHERE url = ?", (url,)
+            ).fetchone()
+            retry_count = row[0] if row else 0
+            error_msg = result.get("error", "unknown")
+            _cat, _next = _classify_detail_error(error_msg, retry_count)
+            log.info("  error_category=%s retry=%d/%d next=%s",
+                     _cat, retry_count + 1, MAX_DETAIL_RETRIES,
+                     _next or "never")
+            _mark_enrich_result(
+                conn, url,
+                status=status,
+                full_description=None,
+                application_url=None,
+                error=error_msg,
+                tier=tier,
+                retry_count=retry_count,
+                category=_cat,
+                next_retry_at=_next,
+                now=now,
+            )
+
+        commit_with_retry(conn)
+
+        if status == "error" and any(p in error_msg for p in _BROWSER_GONE_PATTERNS):
+            # Every later goto on this page fails the same way; leave
+            # the rest of the batch pending for the next run.
+            log.error("%s: browser gone, stopping batch with %d job(s) left",
+                      site, len(jobs) - i - 1)
+            return True
+
+        if status == "error" and error_msg == BOT_CHALLENGE_ERROR:
+            # startup.jobs and weworkremotely.com challenge every request
+            # after the first in a session; going on would spend an attempt
+            # on each remaining job without fetching it.
+            log.warning("%s: bot challenge, stopping batch with %d job(s) left",
+                        site, len(jobs) - i - 1)
+            return False
+
+        if i < len(jobs) - 1:
+            time.sleep(delay)
+
+    return False
+
+
 def scrape_site_batch(
     conn: sqlite3.Connection | None,
     site: str,
@@ -929,80 +1022,7 @@ def scrape_site_batch(
             context = browser.new_context(user_agent=UA)
             context.add_init_script(_STEALTH_INIT_SCRIPT)
             page = context.new_page()
-            browser_gone = False
-
-            for i, (url, title) in enumerate(jobs):
-                log.info("[%d/%d] %s", i + 1, len(jobs), title[:50] if title else url[:50])
-
-                result = scrape_detail_page(page, url)
-                stats["processed"] += 1
-
-                tier = result.get("tier_used")
-                status = result["status"]
-                elapsed = result.get("elapsed", 0)
-
-                if tier:
-                    stats["tiers"][tier] = stats["tiers"].get(tier, 0) + 1
-
-                tier_str = f"T{tier}" if tier else "--"
-                desc_len = len(result.get("full_description") or "")
-                apply_str = "yes" if result.get("application_url") else "no"
-                err_str = f" | err={result.get('error')}" if result.get("error") else ""
-
-                log.info("  %s | %s | desc=%s chars | apply=%s | %.1fs%s",
-                         status, tier_str, f"{desc_len:,}", apply_str, elapsed, err_str)
-
-                if status in ("ok", "partial"):
-                    stats[status] += 1
-                    _mark_enrich_result(
-                        conn, url,
-                        status=status,
-                        full_description=result.get("full_description"),
-                        application_url=result.get("application_url"),
-                        error=None,
-                        tier=tier,
-                        retry_count=0,
-                        now=now,
-                    )
-                else:
-                    stats["error"] += 1
-                    # Fetch current retry count before classifying so the
-                    # helper can compute the right backoff window.
-                    row = conn.execute(
-                        "SELECT COALESCE(enrich_attempts, 0) FROM jobs WHERE url = ?", (url,)
-                    ).fetchone()
-                    retry_count = row[0] if row else 0
-                    error_msg = result.get("error", "unknown")
-                    _cat, _next = _classify_detail_error(error_msg, retry_count)
-                    log.info("  error_category=%s retry=%d/%d next=%s",
-                             _cat, retry_count + 1, MAX_DETAIL_RETRIES,
-                             _next or "never")
-                    _mark_enrich_result(
-                        conn, url,
-                        status=status,
-                        full_description=None,
-                        application_url=None,
-                        error=error_msg,
-                        tier=tier,
-                        retry_count=retry_count,
-                        category=_cat,
-                        next_retry_at=_next,
-                        now=now,
-                    )
-
-                commit_with_retry(conn)
-
-                if status == "error" and any(p in error_msg for p in _BROWSER_GONE_PATTERNS):
-                    # Every later goto on this page fails the same way; leave
-                    # the rest of the batch pending for the next run.
-                    log.error("%s: browser gone, stopping batch with %d job(s) left",
-                              site, len(jobs) - i - 1)
-                    browser_gone = True
-                    break
-
-                if i < len(jobs) - 1:
-                    time.sleep(delay)
-
+            browser_gone = _scrape_jobs(conn, site, page, jobs, stats, delay=delay, now=now)
             if not browser_gone:
                 browser.close()
     finally:

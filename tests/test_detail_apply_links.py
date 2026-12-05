@@ -7,14 +7,18 @@ are limited.
 
 import json
 import re
+from datetime import datetime, timezone
 
 import pytest
 
 from applypilot.enrichment import detail
 from test_detail_site_extraction import (
     BUILTIN_URL,
+    HTTP_FORBIDDEN,
     HTTP_OK,
+    STARTUP_JOBS_CHALLENGED_URL,
     STARTUP_JOBS_URL,
+    WWR_CHALLENGED_URL,
     WWR_JOB_URL,
     _html,
     browser,  # noqa: F401  (fixture)
@@ -24,6 +28,9 @@ from test_detail_site_extraction import (
 
 WWR_LOCKED_CLASSES = 'class="apply-btn apply-btn--locked"'
 WWR_EMPLOYER_PAGE = "https://www.oddball.io/careers/integration-engineer"
+STARTUP_JOBS_SECOND_CHALLENGED_URL = "https://startup.jobs/backend-engineer-acme-10930001"
+HTTP_NOT_FOUND = 404
+NO_DELAY = 0.0
 
 
 def _wwr_posting() -> dict:
@@ -95,3 +102,74 @@ def test_json_ld_direct_apply_true_uses_the_posting_url(flag):
     result = detail.extract_from_json_ld({"json_ld": [posting]})
 
     assert result["application_url"] == WWR_EMPLOYER_PAGE
+
+
+@pytest.fixture
+def site_page(browser):  # noqa: F811
+    """A real page whose requests are answered from ``pages`` (URL -> (status, body))."""
+    contexts = []
+
+    def _page(pages: dict):
+        context = browser.new_context()
+        contexts.append(context)
+
+        def _serve(route):
+            served = pages.get(route.request.url)
+            if served is None:
+                route.abort()
+                return
+            status, body = served
+            route.fulfill(status=status, body=body, headers={"content-type": "text/html"})
+
+        context.route("**/*", _serve)
+        return context.new_page()
+
+    yield _page
+    for context in contexts:
+        context.close()
+
+
+def _row(conn, url: str) -> dict:
+    return dict(conn.execute(
+        "SELECT state, detail_error, detail_error_category, detail_scraped_at, "
+        "COALESCE(enrich_attempts, 0) AS attempts FROM jobs WHERE url = ?", (url,),
+    ).fetchone())
+
+
+def _run_batch(conn, page, urls: list[str]) -> dict:
+    stats = {"processed": 0, "ok": 0, "partial": 0, "error": 0, "tiers": {1: 0, 2: 0, 3: 0}}
+    detail._scrape_jobs(
+        conn, "Startup.jobs", page, [(u, "AI Engineer") for u in urls], stats,
+        delay=NO_DELAY, now=datetime.now(timezone.utc).isoformat(),
+    )
+    return stats
+
+
+def test_bot_challenge_leaves_the_rest_of_the_site_batch_untouched(site_page, tmp_db, seed_job):
+    conn = tmp_db()
+    urls = [STARTUP_JOBS_CHALLENGED_URL, STARTUP_JOBS_SECOND_CHALLENGED_URL]
+    for url in urls:
+        seed_job(conn, url=url, state="discovered", full_description=None, detail_scraped_at=None)
+    challenge = _html("startup_jobs_cloudflare_challenge.html")
+    page = site_page({url: (HTTP_FORBIDDEN, challenge) for url in urls})
+
+    _run_batch(conn, page, urls)
+
+    challenged, untouched = _row(conn, urls[0]), _row(conn, urls[1])
+    assert challenged["detail_error"] == detail.BOT_CHALLENGE_ERROR
+    assert challenged["detail_error_category"] == "retriable"
+    assert untouched == {"state": "discovered", "detail_error": None, "detail_error_category": None,
+                         "detail_scraped_at": None, "attempts": 0}
+
+
+def test_job_after_a_non_challenge_error_is_still_scraped(site_page, tmp_db, seed_job):
+    conn = tmp_db()
+    gone, live = WWR_CHALLENGED_URL, WWR_JOB_URL
+    for url in (gone, live):
+        seed_job(conn, url=url, state="discovered", full_description=None, detail_scraped_at=None)
+    page = site_page({gone: (HTTP_NOT_FOUND, "Not Found"), live: (HTTP_OK, _html("weworkremotely_job.html"))})
+
+    _run_batch(conn, page, [gone, live])
+
+    assert _row(conn, gone)["detail_error_category"] == "expired"
+    assert _row(conn, live)["state"] == "enriched"
