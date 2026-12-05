@@ -952,14 +952,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
         "SELECT COUNT(*) FROM jobs WHERE tailored_resume_path IS NOT NULL"
     ).fetchone()[0]
 
-    from applypilot.config import DEFAULTS as _DEFAULTS
-    stats["untailored_eligible"] = conn.execute(
-        "SELECT COUNT(*) FROM jobs "
-        "WHERE fit_score >= ? AND full_description IS NOT NULL "
-        "AND tailored_resume_path IS NULL "
-        "AND (eligibility IS NULL OR eligibility = 'eligible')",
-        (_DEFAULTS["min_score"],),
-    ).fetchone()[0]
+    stats["untailored_eligible"] = count_jobs_by_stage(conn, "pending_tailor", max_age_days=0)
 
     stats["tailor_exhausted"] = conn.execute(
         "SELECT COUNT(*) FROM jobs "
@@ -1040,6 +1033,7 @@ def get_stats(conn: sqlite3.Connection | None = None) -> dict:
             SUM(CASE WHEN applied_at IS NULL
                       AND tailored_resume_path IS NULL
                       AND full_description IS NOT NULL
+                      AND application_url IS NOT NULL AND application_url != ''
                       AND COALESCE(apply_status,'') NOT IN ('applied','manual')
                  THEN 1 ELSE 0 END)                                             AS needs_tailor,
             SUM(CASE WHEN apply_error IS NOT NULL THEN 1 ELSE 0 END)           AS errors
@@ -1636,6 +1630,8 @@ def _stage_where(stage: str, min_score: int | None,
             "fit_score >= ? AND full_description IS NOT NULL "
             "AND tailored_resume_path IS NULL AND COALESCE(tailor_attempts, 0) < 5 "
             "AND (eligibility IS NULL OR eligibility = 'eligible') "
+            # Apply needs an application URL; jobs without one are manual applications (security decision #20).
+            "AND application_url IS NOT NULL AND application_url != '' "
             # low_score stays so a lowered --min-score reaches it; archived and apply-side states never re-enter.
             "AND state IN ('scored', 'low_score', 'tailor_failed')"
         ),

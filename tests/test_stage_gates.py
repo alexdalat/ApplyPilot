@@ -8,7 +8,8 @@ import pytest
 
 from applypilot import config, database
 from applypilot.claude_cli import ClaudeCliClient, ClaudeCliError
-from applypilot.database import current_state, get_jobs_by_stage, state_history, transition_state
+from applypilot.database import count_jobs_by_stage, current_state, get_jobs_by_stage, state_history, transition_state
+from applypilot.pipeline import _count_pending
 from applypilot.scoring import cover_letter as cl
 from applypilot.scoring import pdf, tailor
 from applypilot.scoring.master_resume import load_master
@@ -107,6 +108,31 @@ def test_rescore_non_us_again_keeps_the_job_archived(tmp_db, seed_job):
     assert current_state(conn, url) == "archived"
 
 
+@pytest.mark.parametrize("missing", [None, ""], ids=["null", "empty"])
+def test_pending_tailor_skips_a_job_without_an_application_url(tmp_db, seed_job, missing):
+    conn = tmp_db()
+    with_url = _untailored(conn, seed_job, "has-url", "scored", application_url=APPLY_URL)
+    _untailored(conn, seed_job, "no-url", "scored", application_url=missing)
+
+    assert _selected(conn) == {with_url}
+    assert count_jobs_by_stage(conn, "pending_tailor", min_score=MIN_SCORE, max_age_days=0) == 1
+
+
+def test_stream_pending_tailor_count_excludes_jobs_without_an_application_url(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "no-url", "scored", application_url=None)
+
+    assert _count_pending("tailor", min_score=MIN_SCORE, max_age_days=0) == 0
+
+
+def test_status_backlog_excludes_jobs_without_an_application_url(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "has-url", "scored", application_url=APPLY_URL)
+    _untailored(conn, seed_job, "no-url", "scored", application_url=None)
+
+    assert database.get_stats(conn)["untailored_eligible"] == 1
+
+
 @pytest.fixture
 def tailor_env(tmp_db, tmp_path, monkeypatch):
     master = tmp_path / "master_resume.tex"
@@ -126,6 +152,17 @@ def _invalid_reply() -> dict:
 
 def _fake_cli(monkeypatch) -> None:
     monkeypatch.setattr(tailor, "ClaudeCliClient", lambda: FakeLLM(_invalid_reply()))
+
+
+def test_tailor_run_leaves_a_job_without_an_application_url_untouched(tailor_env, seed_job, monkeypatch):
+    with_url = _untailored(tailor_env, seed_job, "has-url", "scored", application_url=APPLY_URL)
+    no_url = _untailored(tailor_env, seed_job, "no-url", "scored", application_url=None)
+    _fake_cli(monkeypatch)
+
+    tailor.run_tailoring(limit=10, max_age_days=0)
+
+    assert _committed(with_url) == {"state": "tailor_failed", "tailor_attempts": 1}
+    assert _committed(no_url) == {"state": "scored", "tailor_attempts": 0}
 
 
 def test_tailor_run_does_not_revive_an_archived_job(tailor_env, seed_job, monkeypatch):
