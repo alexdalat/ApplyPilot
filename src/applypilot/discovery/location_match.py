@@ -51,7 +51,7 @@ COUNTRY_ALIASES: dict[str, tuple[str, ...]] = {
     "portugal": ("lisbon",),
     "sweden": ("stockholm",),
     "czech": ("czechia", "prague"),
-    "europe": ("eu",),
+    "europe": ("eu", "european"),
 }
 
 _REGION_SUFFIX = re.compile(r"^[^a-z]*(?P<code>[a-z]{2})$")

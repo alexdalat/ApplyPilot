@@ -72,6 +72,7 @@ def test_accepts_us_and_canadian_cities_and_subdivision_codes(location, patterns
     ("Dublin, London, Paris, Berlin, Stockholm", ["france"]),
     ("Warminster, Wiltshire", ["england"]),
     ("EU, India, Singapore", ["europe"]),
+    ("European Union", ["europe"]),
     ("North America, Latin America, APAC", ["canada"]),
 ])
 def test_accepts_european_and_north_american_aliases_of_a_configured_country(location, patterns):
