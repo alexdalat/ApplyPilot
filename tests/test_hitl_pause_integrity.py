@@ -249,3 +249,19 @@ def test_second_pause_keeps_the_chrome_relaunched_during_the_first(paused, monke
     finally:
         with chrome._chrome_lock:
             chrome._chrome_procs.pop(HITL_TEST_WORKER_ID, None)
+
+
+def test_banner_opens_the_job_when_only_the_worker_homepage_is_loaded(banner_calls):  # noqa: F811
+    from applypilot.apply.chrome import HITL_LISTEN_BASE_PORT
+    from test_hitl_behavior import APPLICATION_URL, _page, _StubCDP
+
+    homepage = f"http://localhost:{HITL_LISTEN_BASE_PORT + HITL_TEST_WORKER_ID}/"
+    cdp = _StubCDP([_page("home", homepage)])
+    try:
+        hitl_module._inject_banner_for_worker(HITL_TEST_WORKER_ID, cdp.port,
+                                              {"url": APPLICATION_URL}, "captcha",
+                                              navigate_url=APPLICATION_URL)
+    finally:
+        cdp.close()
+
+    assert f"/json/new?{APPLICATION_URL}" in cdp.requests

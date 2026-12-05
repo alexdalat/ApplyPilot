@@ -348,7 +348,7 @@ def _inject_banner_for_worker(worker_id: int, cdp_port: int, job: dict,
     from applypilot.apply.human_review import _inject_banner, _navigate_chrome
 
     if navigate_url:
-        _navigate_chrome(cdp_port, navigate_url)
+        _navigate_chrome(cdp_port, navigate_url, HITL_LISTEN_BASE_PORT + worker_id)
         time.sleep(1)  # Give the page a moment to start loading
 
     result = _inject_banner(cdp_port, _banner_job(job, reason, instructions))
@@ -746,6 +746,13 @@ def _run_hitl(
                 _inject_banner_for_worker(worker_id, port, job, reason,
                                           navigate_url=navigate_url,
                                           instructions=instructions)
+                # The old watcher's browser is gone, and with it the banner's
+                # init script and the Done poll.
+                if _watcher is not None:
+                    _watcher.kill()
+                _watcher = _start_done_watcher(port, hitl_port, job_hash, banner_js)
+                if ws is not None:
+                    ws["hitl_watcher_proc"] = _watcher
             except Exception:
                 logger.debug("Chrome relaunch during HITL failed", exc_info=True)
     _stop_hitl_listener(worker_id)

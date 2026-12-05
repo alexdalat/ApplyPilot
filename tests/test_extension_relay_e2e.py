@@ -88,15 +88,16 @@ def listener(tmp_db, tmp_path, monkeypatch):
         launcher._worker_state.pop(WORKER_ID, None)
 
 
-def _launch_chrome(tmp_path, site_port: int, extension_dir=None) -> tuple[subprocess.Popen, int]:
-    cdp_port = _free_port()
+def _launch_chrome(tmp_path, site_port: int, extension_dir=None, cdp_port: int | None = None,
+                   start_url: str = "about:blank") -> tuple[subprocess.Popen, int]:
+    cdp_port = cdp_port or _free_port()
     cmd = [str(CFT_BIN), "--headless=new", f"--user-data-dir={tmp_path / 'profile'}",
            f"--remote-debugging-port={cdp_port}", "--remote-allow-origins=http://localhost",
            "--no-first-run", "--no-default-browser-check", "--deny-permission-prompts",
            f"--ip-address-space-overrides=127.0.0.1:{site_port}=public"]
     if extension_dir is not None:
         cmd.append(f"--load-extension={extension_dir}")
-    proc = subprocess.Popen(cmd + ["about:blank"],
+    proc = subprocess.Popen(cmd + [start_url],
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.time() + CHROME_START_TIMEOUT_S
     while True:
@@ -406,3 +407,79 @@ def test_banner_is_gone_after_a_pause_ended_elsewhere(banner_pause):
     time.sleep(BANNER_SETTLE_S)
 
     assert cdp.evaluate(session, "!!document.getElementById('__ap_banner_root')") is False
+
+
+RELAUNCH_WAIT_S = 30.0
+
+
+def test_pause_survives_a_chrome_relaunch_with_the_job_reopened_and_done_working(
+        listener, public_site, tmp_path, monkeypatch):
+    from applypilot.apply import chrome, hitl, launcher
+
+    job_url = f"http://127.0.0.1:{public_site}{JOB_PATH}"
+    conn = listener["conn"]
+    conn.execute("INSERT INTO jobs (url, title, site, fit_score, apply_status, agent_id)"
+                 " VALUES (?, 'Software Engineer', 'acme', 9, 'in_progress', ?)",
+                 (job_url, f"worker-{WORKER_ID}"))
+    conn.commit()
+    job = {"url": job_url, "title": "Software Engineer", "site": "acme", "fit_score": 9}
+    homepage = f"http://localhost:{listener['port']}/"
+    browsers: list[subprocess.Popen] = []
+
+    def _relaunch(worker_id, port, **kwargs):
+        proc, _ = _launch_chrome(tmp_path, public_site, cdp_port=port, start_url=homepage)
+        browsers.append(proc)
+        return proc
+
+    monkeypatch.setattr(hitl, "launch_chrome", _relaunch)
+    monkeypatch.setattr(hitl, "bring_to_foreground", lambda: None)
+    monkeypatch.setattr(hitl, "_send_desktop_notification", lambda *a: None)
+    monkeypatch.setattr(hitl, "ACTION_LOG_WAIT_S", 0.2)
+    monkeypatch.setattr(launcher, "run_job", lambda job, **kw: ("applied", 1000, []))
+
+    first, cdp_port = _launch_chrome(tmp_path, public_site, start_url=job_url)
+    browsers.append(first)
+    outcome: dict = {}
+    pause = threading.Thread(target=lambda: outcome.update(result=hitl._run_hitl(
+        WORKER_ID, cdp_port, job, "login_required", "Log in, then click Done.", job_url, 0,
+        chrome_proc=first)), daemon=True)
+    try:
+        pause.start()
+        _wait_for(lambda: listener["state"]["status"] == "waiting_human", "the pause")
+        first.kill()
+        first.wait()
+
+        def _job_tab_with_banner():
+            if len(browsers) < 2:
+                return None
+            cdp = _Cdp(cdp_port)
+            for target in cdp.call("Target.getTargets")["targetInfos"]:
+                if target["type"] == "page" and target["url"] == job_url:
+                    session = cdp.attach(target["targetId"])
+                    if cdp.evaluate(session, f"!!({BANNER_BUTTON_JS.format(label='Done')})"):
+                        return cdp, session
+            cdp.close()
+            return None
+
+        deadline = time.time() + RELAUNCH_WAIT_S
+        found = None
+        while found is None and time.time() < deadline:
+            try:
+                found = _job_tab_with_banner()
+            except (OSError, RuntimeError):
+                found = None
+            time.sleep(POLL_S)
+        assert found, "no job tab with the banner after the relaunch"
+        cdp, session = found
+        cdp.evaluate(session, f"{BANNER_BUTTON_JS.format(label='Done')}.click()")
+        cdp.close()
+        pause.join(WAIT_S)
+
+        assert outcome.get("result") == ("applied", 1000, [])
+    finally:
+        hitl._stop_hitl_listener(WORKER_ID)
+        for proc in browsers:
+            proc.kill()
+            proc.wait()
+        with chrome._chrome_lock:
+            chrome._chrome_procs.pop(WORKER_ID, None)

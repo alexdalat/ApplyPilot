@@ -7,7 +7,7 @@ path, which is now covered by `_run_hitl`'s own pause-survival logic.
 
 Public surface (still imported by launcher.py):
 - `_inject_banner(port, job)` — paint banner via CDP.
-- `_navigate_chrome(port, url)` — show the working tab, or open url if none.
+- `_navigate_chrome(port, url, home_port)` — show the working tab, or open url if none.
 - `_start_done_watcher(cdp_port, server_port, hash, banner_js)` — keeps the
   banner on new documents and polls window.__ap_hitl_done, POSTing
   /api/done/{hash} on click.
@@ -467,8 +467,18 @@ def _start_done_watcher(cdp_port: int, server_port: int, hash_: str,
 _LOADED_PAGE_SCHEMES = ("http://", "https://")
 
 
-def _navigate_chrome(port: int, url: str) -> bool:
-    """Bring the worker's working tab forward, opening ``url`` only if no page is loaded."""
+def _is_worker_homepage(url: str, home_port: int) -> bool:
+    from urllib.parse import urlsplit
+    parts = urlsplit(url)
+    return parts.hostname in ("localhost", "127.0.0.1") and parts.port == home_port
+
+
+def _navigate_chrome(port: int, url: str, home_port: int) -> bool:
+    """Bring the worker's working tab forward, opening ``url`` only if no job page is loaded.
+
+    ``home_port`` serves the worker homepage, a relaunched Chrome's startup
+    tab, which reloads itself and is never the agent's working page.
+    """
     import urllib.request
     try:
         targets = _cdp_list_targets(port)
@@ -477,7 +487,8 @@ def _navigate_chrome(port: int, url: str) -> bool:
             return False
         # /json lists the most recently active tab first, so this is the tab
         # the agent stopped in. Replacing it would discard the filled form.
-        loaded = [p for p in pages if p.get("url", "").startswith(_LOADED_PAGE_SCHEMES)]
+        loaded = [p for p in pages if p.get("url", "").startswith(_LOADED_PAGE_SCHEMES)
+                  and not _is_worker_homepage(p["url"], home_port)]
         if loaded:
             urllib.request.urlopen(
                 f"http://localhost:{port}/json/activate/{loaded[0]['id']}", timeout=3
