@@ -96,6 +96,7 @@ class _FakeClaude:
     pid = 999_999
 
     def __init__(self, lines: list[str], returncode: int = 0):
+        self.lines = lines
         self.stdin = _FakeStdin()
         self.stdout = iter(lines)
         self.returncode = returncode
@@ -187,7 +188,8 @@ def apply_env(tmp_db, seed_job, tmp_path, monkeypatch):
         queue = list(runs)
 
         def popen(*_a, **_kw):
-            return queue.pop(0) if len(queue) > 1 else queue[0]
+            run = queue.pop(0) if len(queue) > 1 else queue[0]
+            return _FakeClaude(run.lines, run.returncode)
 
         monkeypatch.setattr(launcher.subprocess, "Popen", popen)
 
@@ -525,3 +527,40 @@ def test_interrupted_job_is_returned_to_the_queue_when_url_is_given(
 
     row = apply_env["row"](leftover_chrome_with_interrupted_job)
     assert (row["apply_status"], row["agent_id"]) == (None, None)
+
+
+# --- web-config-cli-1: --limit is a hard cap; only --continuous keeps polling ---
+
+@pytest.mark.parametrize("limit, workers, expected", [
+    (2, 5, [1, 1]),
+    (1, 5, [1]),
+    (7, 3, [3, 2, 2]),
+    (3, 3, [1, 1, 1]),
+    (0, 3, [0, 0, 0]),
+])
+def test_limit_is_split_without_uncapped_workers(limit, workers, expected):
+    from applypilot.apply.orchestrator import split_limit
+
+    assert split_limit(limit, workers) == expected
+
+
+def _two_open_jobs(apply_env) -> list[str]:
+    return [apply_env["make_job"](company=f"co{i}",
+                                  application_url=f"https://jobs.example{i}.com/{i}")["url"]
+            for i in range(2)]
+
+
+def test_worker_without_limit_drains_the_queue_and_exits(apply_env):
+    _two_open_jobs(apply_env)
+    apply_env["set_agent_runs"](_applied())
+
+    assert _run_worker(limit=0, continuous=False) == (2, 0)
+
+
+def test_continuous_worker_stops_at_its_limit(apply_env):
+    urls = _two_open_jobs(apply_env)
+    apply_env["set_agent_runs"](_applied())
+
+    _run_worker(limit=1, continuous=True)
+
+    assert sorted(apply_env["row"](url)["apply_status"] or "" for url in urls) == ["", "applied"]

@@ -180,7 +180,7 @@ def run(
 
 @app.command()
 def apply(
-    limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Max applications to submit."),
+    limit: Optional[int] = typer.Option(None, "--limit", "-l", help="Max jobs to attempt across all workers (default: no cap). Starts no more workers than this."),
     workers: int = typer.Option(5, "--workers", "-w", help="Number of parallel browser workers."),
     min_score: int = typer.Option(
         config.DEFAULTS["min_score"], "--min-score",
@@ -196,7 +196,7 @@ def apply(
     ),
     max_score: Optional[int] = typer.Option(None, "--max-score", help="Maximum fit score for job selection (useful for testing on lower-score jobs)."),
     model: str = typer.Option("sonnet", "--model", "-m", help="Claude model name (sonnet | haiku | opus)."),
-    continuous: bool = typer.Option(False, "--continuous", "-c", help="Run forever, polling for new jobs."),
+    continuous: bool = typer.Option(False, "--continuous", "-c", help="Keep polling for new jobs after the queue empties. Without it the run exits once the queue is empty."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Preview actions without submitting."),
     headless: bool = typer.Option(False, "--headless", help="Run browsers in headless mode."),
     url: Optional[str] = typer.Option(None, "--url", help="Apply to a specific job URL."),
@@ -336,12 +336,15 @@ def apply(
         return
 
     from applypilot.apply.launcher import main as apply_main
+    from applypilot.apply.orchestrator import split_limit
 
     effective_limit = limit if limit is not None else 0
+    started_workers = 1 if url else len(split_limit(effective_limit, workers))
 
     console.print("\n[bold blue]Launching Auto-Apply[/bold blue]")
-    console.print(f"  Limit:    {'unlimited' if continuous else effective_limit}")
-    console.print(f"  Workers:  {workers}")
+    console.print(f"  Limit:    {effective_limit or 'no cap'}")
+    console.print(f"  Mode:     {'continuous (polls for new jobs)' if continuous else 'exits when the queue is empty'}")
+    console.print(f"  Workers:  {started_workers}")
     console.print(f"  Model:    {model}")
     console.print(f"  Headless: {headless}")
     console.print(f"  Dry run:  {dry_run}")

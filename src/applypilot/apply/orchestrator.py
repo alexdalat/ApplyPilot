@@ -154,6 +154,15 @@ def _probe_for_reconnect(worker_id: int, port: int) -> tuple[int | None, str | N
         return pid, None
 
 
+def split_limit(limit: int, workers: int) -> list[int]:
+    """Per-worker caps summing to ``limit``, one per worker that gets at least one job (0 = no cap)."""
+    if not limit:
+        return [0] * workers
+    workers = min(workers, limit)
+    base, extra = divmod(limit, workers)
+    return [base + (1 if i < extra else 0) for i in range(workers)]
+
+
 def worker_loop(worker_id: int = 0, limit: int = 1,
                 target_url: str | None = None,
                 min_score: int | None = None,
@@ -163,12 +172,13 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
                 model: str = "sonnet", dry_run: bool = False,
                 fresh_sessions: bool = False,
                 total_workers: int = 1,
-                no_hitl: bool = False) -> tuple[int, int]:
+                no_hitl: bool = False,
+                continuous: bool = False) -> tuple[int, int]:
     """Run jobs sequentially until limit is reached or queue is empty.
 
     Args:
         worker_id: Numeric worker identifier.
-        limit: Max jobs to process (0 = continuous).
+        limit: Max jobs to process (0 = no cap).
         target_url: Apply to a specific URL.
         min_score: Minimum fit_score threshold.
         max_score: Maximum fit_score threshold (optional).
@@ -178,6 +188,7 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
         dry_run: Don't click Submit.
         fresh_sessions: Refresh Chrome session cookies before launching.
         total_workers: Total concurrent workers (used for window tiling).
+        continuous: Keep polling when the queue is empty instead of exiting.
 
     Returns:
         Tuple of (applied_count, failed_count).
@@ -192,7 +203,6 @@ def worker_loop(worker_id: int = 0, limit: int = 1,
     failed = 0
     if target_url:
         limit = 1
-    continuous = limit == 0
     jobs_done = 0
     empty_polls = 0
     port = BASE_CDP_PORT + worker_id
@@ -236,7 +246,7 @@ def _worker_loop_body(
 
     stop_reason: str | None = None
     while not _stop_event.is_set():
-        if not continuous and jobs_done >= limit:
+        if limit and jobs_done >= limit:
             break
 
         update_state(worker_id, status="idle", job_title="", company="",
@@ -694,7 +704,7 @@ def main(limit: int = 1, target_url: str | None = None,
     """Launch the apply pipeline.
 
     Args:
-        limit: Max jobs to apply to (0 or with continuous=True means run forever).
+        limit: Max jobs across all workers (0 = no cap); never starts more workers than this.
         target_url: Apply to a specific URL.
         min_score: Minimum fit_score threshold.
         max_score: Maximum fit_score threshold (optional, for testing on lower-score jobs).
@@ -702,7 +712,7 @@ def main(limit: int = 1, target_url: str | None = None,
         headless: Run Chrome in headless mode.
         model: Claude model name.
         dry_run: Don't click Submit.
-        continuous: Run forever, polling for new jobs.
+        continuous: Keep polling for new jobs after the queue empties.
         poll_interval: Seconds between DB polls when queue is empty.
         workers: Number of parallel workers (default 1).
         fresh_sessions: Refresh Chrome session cookies from user's real profile.
@@ -729,16 +739,13 @@ def main(limit: int = 1, target_url: str | None = None,
         console.print(f"[yellow]Re-queued {_nh_count} needs_human job(s) from previous session[/yellow]")
         logger.info("Startup: re-queued %d needs_human jobs from previous session", _nh_count)
 
-    if continuous:
-        effective_limit = 0
-        mode_label = "continuous"
-    else:
-        effective_limit = limit
-        mode_label = f"{limit} jobs"
-
     if target_url:
         # Every worker would acquire the same target; extra workers only re-apply.
         workers = 1
+    limits = split_limit(limit, workers)
+    workers = len(limits)
+    cap_label = f"up to {limit} jobs" if limit else "no job cap"
+    mode_label = f"{cap_label}, {'continuous' if continuous else 'until the queue is empty'}"
 
     # Initialize dashboard for all workers
     for i in range(workers):
@@ -791,15 +798,6 @@ def main(limit: int = 1, target_url: str | None = None,
             refresh_thread = threading.Thread(target=_refresh, daemon=True)
             refresh_thread.start()
 
-            # Always use executor — main thread handles Q&A input
-            if effective_limit:
-                base = effective_limit // workers
-                extra = effective_limit % workers
-                limits = [base + (1 if i < extra else 0)
-                          for i in range(workers)]
-            else:
-                limits = [0] * workers  # continuous mode
-
             # Prevent Chrome windows from stealing keyboard focus while workers run.
             # Restores the previous GNOME focus-new-windows setting when done.
             _prev_focus_mode = prevent_focus_stealing() if (no_focus and not headless) else None
@@ -821,6 +819,7 @@ def main(limit: int = 1, target_url: str | None = None,
                         fresh_sessions=fresh_sessions,
                         total_workers=workers,
                         no_hitl=no_hitl,
+                        continuous=continuous,
                     ): i
                     for i in range(workers)
                 }
