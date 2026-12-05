@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from applypilot.config import COVER_LETTER_DIR, load_profile
-from applypilot.database import get_connection, transition_state, write_with_retry
+from applypilot.database import current_state, get_connection, transition_state, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.validator import (
     sanitize_text,
@@ -24,6 +24,9 @@ from applypilot.scoring.validator import (
 log = logging.getLogger(__name__)
 
 MAX_ATTEMPTS = 5  # max cross-run retries before giving up
+# States the cover stage owns. Apply can take a job while its letter is being written; a result
+# that arrives after that must not move the job back from applying/applied/needs_human.
+COVER_STATES = ("tailored", "cover_failed")
 
 
 # ── Prompt Builder (profile-driven) ──────────────────────────────────────
@@ -278,6 +281,9 @@ def _mark_cover_result(
     """
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
+    owns_state = current_state(conn, url) in COVER_STATES
+    if not owns_state:
+        log.info("Cover result for %s kept its state: apply took the job meanwhile", url[:60])
 
     if path:
         conn.execute(
@@ -285,23 +291,25 @@ def _mark_cover_result(
             "cover_attempts=COALESCE(cover_attempts,0)+1 WHERE url=?",
             (path, now, url),
         )
-        transition_state(
-            conn, url, "ready_to_apply",
-            reason="cover letter done",
-            metadata={"path": path},
-            force=True,
-        )
+        if owns_state:
+            transition_state(
+                conn, url, "ready_to_apply",
+                reason="cover letter done",
+                metadata={"path": path},
+                force=True,
+            )
     else:
         conn.execute(
             "UPDATE jobs SET cover_attempts=COALESCE(cover_attempts,0)+1 WHERE url=?",
             (url,),
         )
-        transition_state(
-            conn, url, "cover_failed",
-            reason="cover generation failed",
-            metadata={"error": error},
-            force=True,
-        )
+        if owns_state:
+            transition_state(
+                conn, url, "cover_failed",
+                reason="cover generation failed",
+                metadata={"error": error},
+                force=True,
+            )
 
 
 def run_cover_letters(min_score: int | None = None, limit: int = 20, workers: int = 1,

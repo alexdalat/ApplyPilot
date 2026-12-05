@@ -7,6 +7,7 @@ import pytest
 
 from applypilot import config, database
 from applypilot.database import current_state, get_jobs_by_stage, state_history, transition_state
+from applypilot.scoring import cover_letter as cl
 from applypilot.scoring import tailor
 from applypilot.scoring.master_resume import load_master
 from applypilot.scoring.scorer import _flush_score_batch
@@ -132,4 +133,50 @@ def test_tailor_run_does_not_revive_an_archived_job(tailor_env, seed_job, monkey
     tailor.run_tailoring(limit=10, max_age_days=0)
 
     assert _committed(url) == {"state": "archived", "tailor_attempts": 0}
+
+
+def _applied_meanwhile(conn, seed_job, suffix: str) -> str:
+    url = seed_job(conn, url_suffix=suffix, state="tailored", cover_letter_path=None)["url"]
+    for state in ("ready_to_apply", "applying", "applied"):
+        transition_state(conn, url, state)
+    conn.execute("UPDATE jobs SET apply_status = 'applied' WHERE url = ?", (url,))
+    conn.commit()
+    return url
+
+
+def test_cover_letter_written_after_apply_finished_leaves_the_job_applied(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _applied_meanwhile(conn, seed_job, "raced-ok")
+
+    cl._mark_cover_result(conn, url, "/x_CL.pdf")
+
+    assert current_state(conn, url) == "applied"
+
+
+def test_cover_letter_failure_after_apply_finished_leaves_the_job_applied(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _applied_meanwhile(conn, seed_job, "raced-fail")
+
+    cl._mark_cover_result(conn, url, None, error="validation failed")
+
+    assert current_state(conn, url) == "applied"
+
+
+@pytest.mark.parametrize("from_state", ["tailored", "cover_failed"])
+def test_cover_letter_done_moves_the_job_to_ready_to_apply(tmp_db, seed_job, from_state):
+    conn = tmp_db()
+    url = seed_job(conn, state=from_state, cover_letter_path=None)["url"]
+
+    cl._mark_cover_result(conn, url, "/x_CL.pdf")
+
+    assert current_state(conn, url) == "ready_to_apply"
+
+
+def test_cover_letter_failure_moves_a_tailored_job_to_cover_failed(tmp_db, seed_job):
+    conn = tmp_db()
+    url = seed_job(conn, state="tailored", cover_letter_path=None)["url"]
+
+    cl._mark_cover_result(conn, url, None, error="validation failed")
+
+    assert current_state(conn, url) == "cover_failed"
 
