@@ -362,6 +362,26 @@ DESCRIPTION_SELECTORS = [
 ]
 
 
+# Hrefs of links whose label is not an apply call: a similar-job card's title,
+# a nav entry. startup.jobs gives each similar-job card an "Apply" button
+# pointing at that other posting, next to a title link to the same URL.
+_LABELLED_LINK_HREFS_JS = """() => [...document.querySelectorAll('a[href]')]
+    .filter(a => { const t = a.innerText.trim().toLowerCase(); return t && !t.includes('apply'); })
+    .map(a => a.href)"""
+_APPLY_URL_WORDS = ("apply", "application")
+
+
+def _is_other_page_link(href: str, page_url: str, labelled_hrefs: set[str]) -> bool:
+    """True for a same-site link to a different page that the page also links under a non-apply label."""
+    target, here = urlparse(href), urlparse(page_url)
+    return (
+        target.netloc == here.netloc
+        and target.path.rstrip("/") != here.path.rstrip("/")
+        and not any(w in href.lower() for w in _APPLY_URL_WORDS)
+        and href in labelled_hrefs
+    )
+
+
 def extract_apply_url_deterministic(page) -> str | None:
     """Try known CSS patterns for apply buttons/links.
 
@@ -369,6 +389,14 @@ def extract_apply_url_deterministic(page) -> str | None:
     ``el.href`` (DOM property, not the ``href`` attribute) so SimplyHired's
     ``/out?r=...`` style apply links land in the DB as absolute.
     """
+    labelled_hrefs = set(page.evaluate(_LABELLED_LINK_HREFS_JS))
+
+    def _usable(href: str | None) -> bool:
+        return bool(
+            href and href != "#" and "javascript:" not in href
+            and not _is_other_page_link(href, page.url, labelled_hrefs)
+        )
+
     for sel in APPLY_SELECTORS:
         try:
             el = page.query_selector(sel)
@@ -376,12 +404,12 @@ def extract_apply_url_deterministic(page) -> str | None:
                 # el.href is the DOM property → already absolute, unlike
                 # el.get_attribute("href") which returns the literal href.
                 href = el.evaluate("e => e.href || null")
-                if href and href != "#" and "javascript:" not in href:
+                if _usable(href):
                     return href
                 tag = el.evaluate("el => el.tagName.toLowerCase()")
                 if tag == "button":
                     parent_href = el.evaluate("el => el.parentElement?.querySelector('a')?.href || null")
-                    if parent_href:
+                    if _usable(parent_href):
                         return parent_href
                     return page.url
         except Exception:
@@ -393,7 +421,7 @@ def extract_apply_url_deterministic(page) -> str | None:
             text = link.inner_text().strip().lower()
             if "apply" in text and len(text) < 50:
                 href = link.evaluate("e => e.href || null")
-                if href and href != "#" and "javascript:" not in href:
+                if _usable(href):
                     return href
     except Exception:
         pass
