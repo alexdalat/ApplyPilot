@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Suspense } from "react";
 import { NavLinks, PlainNavLinks } from "@/components/NavLink";
+import { PasteJob } from "@/components/PasteJob";
 import { RefreshButton } from "@/components/RefreshButton";
 import "./globals.css";
 
@@ -21,7 +22,8 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <NavLinks />
             </Suspense>
           </nav>
-          <div className="ml-auto">
+          <div className="ml-auto flex items-center gap-2">
+            <PasteJob />
             <RefreshButton />
           </div>
         </header>

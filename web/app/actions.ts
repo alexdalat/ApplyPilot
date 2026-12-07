@@ -3,6 +3,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { refresh } from "next/cache";
+import { type PasteOutcome, pastedJob, pasteJob } from "@/lib/paste";
 import { refreshFailure } from "@/lib/refresh";
 import { keptPreviousReason } from "@/lib/retailor";
 import { dataDir, EXPORT_MODULE, pythonBin } from "@/lib/snapshot";
@@ -56,4 +57,11 @@ export async function retailorJob(url: string): Promise<string | null> {
   }
   refresh();
   return kept;
+}
+
+/** Tailor a resume (and, when asked, a cover letter) for the job in the form, then rewrite the snapshot. */
+export async function tailorPastedJob(form: FormData): Promise<PasteOutcome> {
+  const outcome = await pasteJob(pastedJob(form));
+  refresh();
+  return outcome;
 }

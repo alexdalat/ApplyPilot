@@ -8,6 +8,7 @@ import { Runs } from "@/components/Runs";
 import { SkillBoard } from "@/components/SkillBoard";
 import { type BlockGroup, groupBlocks } from "@/lib/blocks";
 import { withEvidence } from "@/lib/evidence";
+import { isWebUrl } from "@/lib/paste";
 import { buildPreview, isPreviewStem } from "@/lib/preview";
 import { getSkillJob } from "@/lib/snapshot";
 import {
@@ -203,9 +204,11 @@ async function JobView({
                 {job.tailoring.outdated && " (outdated)"}
               </span>
             )}
-            <a href={job.url} target="_blank" rel="noopener">
-              Posting ↗
-            </a>
+            {isWebUrl(job.url) && (
+              <a href={job.url} target="_blank" rel="noopener">
+                Posting ↗
+              </a>
+            )}
             {job.resumePdf && (
               <a href={`/documents/${job.resumePdf}`} download>
                 Resume PDF

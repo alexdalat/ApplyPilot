@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CoverLetter } from "@/components/CoverLetter";
 import { jobAge } from "@/lib/age";
+import { isWebUrl } from "@/lib/paste";
 import type { JobCard, StageMeta } from "@/lib/types";
 
 const HIGH_FIT = 7;
@@ -50,14 +51,20 @@ export function JobCardView({
         >
           {stage.label}
         </span>
-        <a
-          href={job.url}
-          target="_blank"
-          rel="noopener"
-          className="font-semibold leading-snug text-ink hover:underline"
-        >
-          {job.title}
-        </a>
+        {isWebUrl(job.url) ? (
+          <a
+            href={job.url}
+            target="_blank"
+            rel="noopener"
+            className="font-semibold leading-snug text-ink hover:underline"
+          >
+            {job.title}
+          </a>
+        ) : (
+          <span className="font-semibold leading-snug text-ink">
+            {job.title}
+          </span>
+        )}
       </div>
       <div className="flex flex-wrap gap-1.5">
         {job.company && <Tag>{job.company}</Tag>}
