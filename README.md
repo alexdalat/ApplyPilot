@@ -216,6 +216,10 @@ applypilot track --dry-run              # fetch and classify without writing to 
 
 Requires Gmail OAuth setup. Run `.venv/bin/python scripts/gmail_oauth.py` once to authorize access and save credentials locally.
 
+### Hand applications (dashboard)
+
+For a job you apply to yourself (LinkedIn Easy Apply, a referral, any posting), open `applypilot dashboard` and press **Tailor job**. Enter the title, company, an optional link and the job description; the resume is tailored from the master the same way as in the pipeline, with a cover letter unless you untick the box. The job page offers the resume and letter PDFs and a **Mark applied** button, and the job is listed under **Apply manually** until then. Auto-apply, scoring and enrichment never touch a pasted job. A link that matches a job already in the database (any LinkedIn URL form included) reuses that row.
+
 ---
 
 ## Q&A Knowledge Base
