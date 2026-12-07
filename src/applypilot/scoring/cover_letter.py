@@ -270,9 +270,10 @@ def _mark_cover_result(
     """
     if now is None:
         now = datetime.now(timezone.utc).isoformat()
-    owns_state = current_state(conn, url) in COVER_STATES
+    state = current_state(conn, url)
+    owns_state = state in COVER_STATES
     if not owns_state:
-        log.info("Cover result for %s kept its state: apply took the job meanwhile", url[:60])
+        log.info("Cover result for %s kept state %s", url[:60], state)
 
     if path:
         conn.execute(

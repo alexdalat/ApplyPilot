@@ -86,3 +86,16 @@ def test_shared_ats_sender_domain_alone_does_not_match(applied_northwind_on_leve
 def test_company_named_in_subject_from_shared_ats_sender_matches(applied_northwind_on_lever):
     email = _searched("Thank you for applying to Northwind", sender="Northwind <no-reply@hire.lever.co>")
     assert match_email_to_job(email, applied_northwind_on_lever)["job_url"] == NORTHWIND_LEVER_URL
+
+
+def test_a_pasted_job_marked_applied_matches_by_its_company(tmp_db, seed_job):
+    from applypilot.pasted_job import mark_manual_applied
+
+    conn = tmp_db()
+    pasted = "pasted://0123456789abcdef"
+    seed_job(conn, url=pasted, title="Software Engineer, New Grad", company="Northwind", site="pasted",
+             application_url=None, fit_score=None, state="manual_only", apply_status="manual")
+    mark_manual_applied(pasted)
+
+    email = _searched("Thank you for applying to Northwind")
+    assert match_email_to_job(email, get_applied_jobs(conn))["job_url"] == pasted

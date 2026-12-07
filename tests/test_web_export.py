@@ -1,8 +1,11 @@
 """JSON export behind the web app: pipeline paging and filters, skill-match index and per-job blocks."""
 
+import io
 import json
 import os
 import shutil
+import subprocess
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -512,3 +515,108 @@ def test_skill_preview_offers_no_documents(untailored, tmp_path):
     data = _preview(tmp_path, FakeClient())
 
     assert (data["resumePdf"], data["coverLetterPdf"]) == (None, None)
+
+
+PASTE_URL = "https://example.com/job/paste-cli"
+PROFILE = {"personal": {"full_name": "Jane Doe"}}
+
+
+@pytest.fixture
+def paste_env(conn, seed_job, tmp_path, monkeypatch):
+    """A job whose current resume matches the pasted text, so a paste reuses it with no tailoring call."""
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps(PROFILE), encoding="utf-8")
+    monkeypatch.setattr(config, "PROFILE_PATH", profile)
+    monkeypatch.setattr(config, "load_env", lambda: None)
+    monkeypatch.setattr(llm, "get_client", lambda quality=False: FakeClient())
+    tailored = _copy_trio(tmp_path / "tr", STEM, with_skills=True)
+    seed_job(conn, url=PASTE_URL, title="Software Engineer", company="Grist", full_description=JD_TEXT,
+             tailored_resume_path=str(tailored), tailored_at=AFTER_MASTER, fit_score=9, state="ready_to_apply",
+             cover_letter_path=None)
+    return tmp_path / "web_data"
+
+
+def _stdin(monkeypatch, payload: dict) -> None:
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+
+
+def _paste_payload(**overrides) -> dict:
+    return {"title": "Software Engineer", "company": "Grist", "link": PASTE_URL, "description": JD_TEXT,
+            "coverLetter": False, **overrides}
+
+
+def test_cli_paste_prints_the_result_as_its_last_line_and_writes_the_page(paste_env, monkeypatch, capsys):
+    _stdin(monkeypatch, _paste_payload())
+
+    web_export.main([str(paste_env), "--paste"])
+
+    last = [line for line in capsys.readouterr().out.splitlines() if line.strip()][-1]
+    assert json.loads(last) == {"url": PASTE_URL, "stem": STEM, "coverError": None}
+    page = _read(paste_env / "skills" / f"{STEM}.json")
+    assert (page["state"], page["resumePdf"]) == ("manual_only", f"{STEM}.pdf")
+    assert _card(_read(paste_env / web_export.PIPELINE_FILE), "Software Engineer")["stage"] == "apply_manually"
+
+
+def test_cli_paste_of_an_applied_job_exits_with_the_reason(paste_env, conn, monkeypatch):
+    conn.execute("UPDATE jobs SET applied_at = ?, apply_status = 'applied', state = 'applied'", (AFTER_MASTER,))
+    conn.commit()
+    _stdin(monkeypatch, _paste_payload())
+
+    with pytest.raises(SystemExit) as exited:
+        web_export.main([str(paste_env), "--paste"])
+
+    assert exited.value.code == f"Already applied: {PASTE_URL}"
+
+
+def test_cli_mark_applied_records_the_application_and_rewrites_the_snapshot(paste_env, monkeypatch):
+    _stdin(monkeypatch, _paste_payload())
+    web_export.main([str(paste_env), "--paste"])
+
+    web_export.main([str(paste_env), f"--mark-applied={PASTE_URL}"])
+
+    card = _card(_read(paste_env / web_export.PIPELINE_FILE), "Software Engineer")
+    assert (card["stage"], card["tab"]) == ("applied", "applied")
+
+
+def test_cli_mark_applied_refuses_a_job_that_is_not_a_manual_application(paste_env):
+    with pytest.raises(ValueError, match="^Not a manual application: ready_to_apply$"):
+        web_export.main([str(paste_env), f"--mark-applied={PASTE_URL}"])
+
+
+def _run_cli(app_dir: Path, stdin: str, *args: str) -> subprocess.CompletedProcess:
+    env = {**os.environ, "APPLYPILOT_DIR": str(app_dir), "PYTHONPATH": str(Path(web_export.__file__).parents[1])}
+    return subprocess.run([sys.executable, "-m", "applypilot.web_export", str(app_dir / "web_data"), *args],
+                          input=stdin, capture_output=True, text=True, env=env, cwd=app_dir, timeout=120)
+
+
+def _last_line(text: str) -> str:
+    return [line for line in text.splitlines() if line.strip()][-1]
+
+
+@pytest.fixture
+def cli_app_dir(paste_env, conn, tmp_path):
+    """The paste_env job under an APPLYPILOT_DIR of its own, for a real `python -m` run."""
+    shutil.copy(MASTER, tmp_path / "master_resume.tex")
+    return tmp_path
+
+
+def test_cli_paste_refusal_exits_1_with_the_reason_as_the_last_stderr_line(cli_app_dir, conn):
+    conn.execute("UPDATE jobs SET apply_status = 'in_progress'")
+    conn.commit()
+
+    done = _run_cli(cli_app_dir, json.dumps(_paste_payload()), "--paste")
+
+    assert (done.returncode, _last_line(done.stderr)) == (1, f"Apply in progress: {PASTE_URL}")
+
+
+def test_cli_paste_with_an_unknown_key_exits_1_with_a_value_error(cli_app_dir):
+    done = _run_cli(cli_app_dir, json.dumps(_paste_payload(extra=1)), "--paste")
+
+    assert done.returncode == 1
+    assert _last_line(done.stderr).startswith("ValueError: paste must have exactly the keys")
+
+
+def test_cli_mark_applied_of_an_unknown_job_exits_1_with_a_lookup_error(cli_app_dir):
+    done = _run_cli(cli_app_dir, "", "--mark-applied=pasted://0000")
+
+    assert (done.returncode, _last_line(done.stderr)) == (1, "LookupError: no job with url 'pasted://0000'")

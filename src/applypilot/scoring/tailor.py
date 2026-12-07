@@ -291,6 +291,7 @@ def _tailor_result(
         "status": outcome.status,
         "attempts": outcome.llm_calls,
         "links": outcome.links,
+        "issues": outcome.issues,
         "staged": staged,
     }
 

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_connection, get_stats
+from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
     TAILORED_SOURCE,
     JobView,
@@ -316,6 +317,9 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument("out_dir", type=Path, nargs="?", default=None)
     parser.add_argument("--skill-job", metavar="URL", help="write the master-resume skill page for one job")
     parser.add_argument("--retailor", metavar="URL", help="re-tailor one job from the current master, then refresh")
+    parser.add_argument("--paste", action="store_true",
+                        help="tailor the job given as JSON on stdin, refresh, then print the result as the last line")
+    parser.add_argument("--mark-applied", metavar="URL", help="record a manual application as submitted")
     args = parser.parse_args(argv)
     config.load_env()
     out_dir = args.out_dir or default_dir()
@@ -327,6 +331,17 @@ def main(argv: list[str] | None = None) -> None:
         if not retailored["approved"]:
             print(f"Re-tailoring kept the previous resume: {retailored}", file=sys.stderr)
             sys.exit(KEPT_PREVIOUS_EXIT)
+    elif args.paste:
+        job = parse_pasted_job(json.load(sys.stdin))
+        try:
+            result = tailor_pasted_job(job)
+        except NotTailored as e:
+            sys.exit(str(e))
+        refresh(out_dir)
+        print(json.dumps(result))
+    elif args.mark_applied:
+        mark_manual_applied(args.mark_applied)
+        write_snapshot(out_dir)
     else:
         refresh(out_dir)
 
