@@ -319,25 +319,31 @@ def _remove_stale_pages(directory: Path, current: set[str], suffix: str = JSON_S
             stale.unlink(missing_ok=True)
 
 
-def _write_skill_pages(out_dir: Path, client=None) -> None:
+def _write_skill_pages(out_dir: Path, client=None) -> tuple[frozenset[str], frozenset[str]]:
+    """Write each tailored job's documents, then its page, then the skill index; returns the page stems and document names."""
     jobs_dir = out_dir / SKILL_JOBS_DIR
     jobs_dir.mkdir(parents=True, exist_ok=True)
     docs_dir = out_dir / DOCUMENTS_DIR
     docs_dir.mkdir(exist_ok=True)
     views, pending = skill_views(client)
     master_at = master_changed_at(config.MASTER_RESUME_PATH)
-    current = set()
+    stems = set()
     documents = set()
     for view in views:
-        name = view.stem + JSON_SUFFIX
-        _write_json(jobs_dir / name, skill_job(view, master_at))
-        current.add(name)
+        # Documents first: a page on disk is linked, and its PDF links must work.
         for source in filter(None, _document_paths(view.job)):
             _publish(source, docs_dir)
             documents.add(source.name)
-    _remove_stale_pages(jobs_dir, current)
-    _remove_stale_pages(docs_dir, documents, PDF_SUFFIX)
+        _write_json(jobs_dir / (view.stem + JSON_SUFFIX), skill_job(view, master_at))
+        stems.add(view.stem)
     _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending, client))
+    return frozenset(stems), frozenset(documents)
+
+
+def _remove_stale_snapshot_files(out_dir: Path, stems: Set[str], documents: Set[str]) -> None:
+    """Delete pages and documents the snapshot no longer lists; run only once no index links them."""
+    _remove_stale_pages(out_dir / SKILL_JOBS_DIR, {stem + JSON_SUFFIX for stem in stems})
+    _remove_stale_pages(out_dir / DOCUMENTS_DIR, documents, PDF_SUFFIX)
 
 
 def tailored_skill_pages(out_dir: Path) -> frozenset[str]:
@@ -348,28 +354,28 @@ def tailored_skill_pages(out_dir: Path) -> frozenset[str]:
     )
 
 
-def _write_pipeline(out_dir: Path) -> frozenset[str]:
-    """Write the job list linking the skill pages on disk now; returns their stems."""
+def _write_pipeline(out_dir: Path, skill_pages: Set[str]) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
-    pages = tailored_skill_pages(out_dir)
-    _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot(pages))
-    return pages
+    _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot(skill_pages))
 
 
 def write_snapshot(out_dir: Path, client=None) -> None:
     with snapshot_lock(out_dir):
-        _write_skill_pages(out_dir, client)
-        _write_pipeline(out_dir)
+        stems, documents = _write_skill_pages(out_dir, client)
+        _write_pipeline(out_dir, stems)
+        _remove_stale_snapshot_files(out_dir, stems, documents)
 
 
 def refresh(out_dir: Path, client=None) -> None:
     """Rewrite the snapshot, job list first: extracting and judging skills for new tailored jobs can take minutes."""
     with snapshot_lock(out_dir):
-        linked = _write_pipeline(out_dir)
+        linked = tailored_skill_pages(out_dir)
+        _write_pipeline(out_dir, linked)
         extract_pending_skills(client)
-        _write_skill_pages(out_dir, client)
-        if tailored_skill_pages(out_dir) != linked:
-            _write_pipeline(out_dir)
+        stems, documents = _write_skill_pages(out_dir, client)
+        if stems != linked:
+            _write_pipeline(out_dir, stems)
+        _remove_stale_snapshot_files(out_dir, stems, documents)
 
 
 def write_skill_preview(out_dir: Path, url: str, client=None) -> Path:

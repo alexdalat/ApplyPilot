@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from applypilot import config, llm, web_export
+from applypilot import config, llm, skill_dashboard, web_export
 from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
 from applypilot.skill_dashboard import PREVIEW_PREFIX, preview_dir, preview_stem
@@ -410,6 +410,54 @@ def test_refresh_with_nothing_new_links_the_pages_already_on_disk_before_the_ski
     assert _stems_in(out / web_export.PIPELINE_FILE) == {
         "Software Engineer": cached.stem, "Backend Engineer": uncached.stem,
     }
+
+
+class CanonDown(FakeClient):
+    """Extracts and judges skills, then fails the gap-grouping call that comes after every page is written."""
+
+    def ask(self, prompt: str, **kwargs) -> str:
+        if prompt.startswith(CANON_PROMPT_START):
+            raise ConnectionError("LLM unreachable")
+        return super().ask(prompt, **kwargs)
+
+
+CANON_PROMPT_START = next(start for start, reply in REPLY_BY_PROMPT_START.items() if reply is CANON_REPLY)
+
+
+def _missing_pages(out: Path) -> set[str]:
+    """Tailored skill pages the job list or the skill index links that are not on disk."""
+    linked = {job["skillStem"] for job in _read(out / web_export.PIPELINE_FILE)["jobs"]}
+    linked |= {job["stem"] for job in _read(out / web_export.SKILL_INDEX_FILE)["jobs"]}
+    tailored = {stem for stem in linked if stem and not stem.startswith(PREVIEW_PREFIX)}
+    return {stem for stem in tailored if not (out / "skills" / f"{stem}.json").exists()}
+
+
+def test_a_refresh_failing_after_the_pages_leaves_no_link_to_a_page_it_removed(conn, tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    cached, _ = tailored_jobs
+    web_export.refresh(out, FakeClient())
+    conn.execute("UPDATE jobs SET tailored_resume_path = NULL WHERE tailored_resume_path = ?", (str(cached),))
+    conn.commit()
+    skill_dashboard.canon_path().unlink()
+
+    with pytest.raises(ConnectionError):
+        web_export.refresh(out, CanonDown())
+
+    assert _missing_pages(out) == set()
+
+
+def test_a_skill_page_is_written_only_once_its_documents_are_published(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    _, uncached = tailored_jobs
+    config.tailored_document(uncached, "pdf").unlink()
+
+    with pytest.raises(FileNotFoundError):
+        web_export.refresh(out, FakeClient())
+
+    pages = [_read(page) for page in (out / "skills").glob("*.json")]
+    documents = {pdf.name for pdf in (out / "documents").glob("*.pdf")}
+    assert {name for page in pages for name in (page["resumePdf"], page["coverLetterPdf"]) if name} <= documents
+    assert uncached.stem not in {page["stem"] for page in pages}
 
 
 def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, tmp_path):
