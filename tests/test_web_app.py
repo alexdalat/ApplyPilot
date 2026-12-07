@@ -1,14 +1,26 @@
-"""Launcher for the web dashboard: Tailscale binding, port choice, and when to install or rebuild."""
+"""Launcher for the web dashboard: Tailscale binding, port choice, when to install, rebuild or refresh first."""
 
+import json
 import os
+import shutil
 import socket
 import stat
+from pathlib import Path
 
 import pytest
 
-from applypilot import web_app
+from applypilot import web_app, web_export
 
 LOOPBACK = "127.0.0.1"
+MASTER = Path(__file__).parent / "fixtures" / "master_resume_sample.tex"
+SOURCES_AT = 100
+PREVIOUS_SNAPSHOT = {"jobs": [], "from": "the previous launch"}
+# Stands in for `next start`: records the snapshot and the refresh flag it was started with, then exits.
+FAKE_NEXT = """#!/bin/sh
+read -r snapshot < "$APPLYPILOT_WEB_DATA/pipeline.json"
+echo "$snapshot" > "$APPLYPILOT_WEB_DATA/../snapshot_at_start.json"
+echo "$APPLYPILOT_REFRESH_ON_START" > "$APPLYPILOT_WEB_DATA/../refresh_on_start.txt"
+"""
 
 
 @pytest.fixture
@@ -95,3 +107,109 @@ def test_install_is_fresh_after_installing_the_lockfile(tmp_path):
     _touch(tmp_path / "pnpm-lock.yaml", 100)
     _touch(tmp_path / "node_modules" / ".modules.yaml", 200)
     assert not web_app.install_is_stale(tmp_path)
+
+
+def _snapshot(data_dir, mtime: float) -> None:
+    for name in web_app.SNAPSHOT_FILES:
+        _touch(data_dir / name, mtime)
+
+
+def test_snapshot_is_stale_without_one(tmp_path):
+    assert web_app.snapshot_is_stale(tmp_path / "web_data", tmp_path / "web")
+
+
+def test_snapshot_is_stale_when_a_first_refresh_wrote_only_the_job_list(tmp_path):
+    _touch(tmp_path / "web_data" / web_export.PIPELINE_FILE, 200)
+    assert web_app.snapshot_is_stale(tmp_path / "web_data", tmp_path / "web")
+
+
+def test_snapshot_is_stale_when_the_web_code_changed_after_it(tmp_path):
+    _snapshot(tmp_path / "web_data", 100)
+    _touch(tmp_path / "web" / "components" / "JobCardView.tsx", 200)
+    assert web_app.snapshot_is_stale(tmp_path / "web_data", tmp_path / "web")
+
+
+def test_snapshot_is_stale_when_one_of_its_files_predates_the_web_code(tmp_path):
+    _touch(tmp_path / "web_data" / web_export.PIPELINE_FILE, 300)
+    _touch(tmp_path / "web_data" / web_export.SKILL_INDEX_FILE, 100)
+    _touch(tmp_path / "web" / "lib" / "types.ts", 200)
+    assert web_app.snapshot_is_stale(tmp_path / "web_data", tmp_path / "web")
+
+
+def test_snapshot_is_current_when_newer_than_the_web_code(tmp_path):
+    _touch(tmp_path / "web" / "app" / "page.tsx", 100)
+    _snapshot(tmp_path / "web_data", 200)
+    assert not web_app.snapshot_is_stale(tmp_path / "web_data", tmp_path / "web")
+
+
+@pytest.fixture
+def dashboard(tmp_db, tmp_path, monkeypatch):
+    """An installed, built web dir with a stand-in `next`, and an APPLYPILOT_DIR the export can run against."""
+    tmp_db()
+    shutil.copy(MASTER, tmp_path / "master_resume.tex")
+    web = tmp_path / "web"
+    _touch(web / "app" / "page.tsx", SOURCES_AT)
+    _touch(web / "pnpm-lock.yaml", SOURCES_AT)
+    _touch(web / "node_modules" / ".modules.yaml", SOURCES_AT + 1)
+    _touch(web / ".next" / "BUILD_ID", SOURCES_AT + 1)
+    fake_next = web / web_app.NEXT_BIN
+    fake_next.parent.mkdir(parents=True, exist_ok=True)
+    fake_next.write_text(FAKE_NEXT)
+    fake_next.chmod(fake_next.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setattr(web_app, "WEB_DIR", web)
+    monkeypatch.setattr(web_app, "tailscale_ip", lambda: LOOPBACK)
+    monkeypatch.setenv("APPLYPILOT_DIR", str(tmp_path))
+    monkeypatch.setenv("PYTHONPATH", str(Path(web_export.__file__).parents[1]))
+    monkeypatch.chdir(tmp_path)
+    return tmp_path
+
+
+def _write_previous_snapshot(app_dir, mtime: float | None = None) -> None:
+    data_dir = app_dir / web_export.WEB_DATA_DIR_NAME
+    data_dir.mkdir()
+    for name in web_app.SNAPSHOT_FILES:
+        (data_dir / name).write_text(json.dumps(PREVIOUS_SNAPSHOT))
+        if mtime is not None:
+            os.utime(data_dir / name, (mtime, mtime))
+
+
+def _started_with(app_dir) -> tuple[dict, str]:
+    snapshot = json.loads((app_dir / "snapshot_at_start.json").read_text())
+    return snapshot, (app_dir / "refresh_on_start.txt").read_text().strip()
+
+
+def test_serve_starts_the_app_on_the_previous_snapshot_and_leaves_the_refresh_to_it(dashboard):
+    _write_previous_snapshot(dashboard)
+
+    web_app.serve(0)
+
+    assert _started_with(dashboard) == (PREVIOUS_SNAPSHOT, "1")
+    assert json.loads((dashboard / "web_data" / web_export.PIPELINE_FILE).read_text()) == PREVIOUS_SNAPSHOT
+
+
+def test_serve_refreshes_before_starting_the_app_without_a_snapshot(dashboard):
+    web_app.serve(0)
+
+    snapshot, refresh_on_start = _started_with(dashboard)
+    assert snapshot["jobs"] == []
+    assert "generatedAt" in snapshot
+    assert refresh_on_start == "0"
+
+
+def test_serve_refreshes_first_when_the_web_code_changed_since_the_snapshot(dashboard):
+    _write_previous_snapshot(dashboard, mtime=SOURCES_AT - 1)
+
+    web_app.serve(0)
+
+    snapshot, refresh_on_start = _started_with(dashboard)
+    assert "generatedAt" in snapshot
+    assert refresh_on_start == "0"
+
+
+def test_serve_does_not_start_the_app_when_the_refresh_fails(dashboard):
+    (dashboard / "master_resume.tex").unlink()
+
+    with pytest.raises(web_app.RefreshFailed):
+        web_app.serve(0)
+
+    assert not (dashboard / "snapshot_at_start.json").exists()

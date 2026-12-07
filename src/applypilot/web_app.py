@@ -19,14 +19,21 @@ WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 PREFERRED_PORT = 3110
 BUILD_ID = Path(".next") / "BUILD_ID"
 SOURCE_DIRS = ("app", "components", "lib")
-SOURCE_FILES = ("next.config.ts", "package.json", "pnpm-lock.yaml", "tsconfig.json")
+SOURCE_FILES = ("instrumentation.ts", "next.config.ts", "package.json", "pnpm-lock.yaml", "tsconfig.json")
 INSTALL_MARKER = Path("node_modules") / ".modules.yaml"
 LOCKFILE = "pnpm-lock.yaml"
 NEXT_BIN = Path("node_modules") / ".bin" / "next"
 SHUTDOWN_TIMEOUT_S = 10
+SNAPSHOT_FILES = (web_export.PIPELINE_FILE, web_export.SKILL_INDEX_FILE)
+# Read by web/instrumentation.ts.
+REFRESH_ON_START_ENV = "APPLYPILOT_REFRESH_ON_START"
 
 
 class TailscaleUnavailable(RuntimeError):
+    pass
+
+
+class RefreshFailed(RuntimeError):
     pass
 
 
@@ -60,13 +67,23 @@ def _newest_mtime(paths) -> float:
     return max((p.stat().st_mtime for p in paths if p.is_file()), default=0.0)
 
 
-def build_is_stale(web_dir: Path) -> bool:
-    build_id = web_dir / BUILD_ID
-    if not build_id.exists():
-        return True
+def _newest_source(web_dir: Path) -> float:
     sources = [f for d in SOURCE_DIRS for f in (web_dir / d).rglob("*")]
     sources += [web_dir / name for name in SOURCE_FILES]
-    return _newest_mtime(sources) > build_id.stat().st_mtime
+    return _newest_mtime(sources)
+
+
+def build_is_stale(web_dir: Path) -> bool:
+    build_id = web_dir / BUILD_ID
+    return not build_id.exists() or _newest_source(web_dir) > build_id.stat().st_mtime
+
+
+def snapshot_is_stale(data_dir: Path, web_dir: Path) -> bool:
+    """True with no complete snapshot, or one written before the web code that reads it last changed."""
+    files = [data_dir / name for name in SNAPSHOT_FILES]
+    if not all(f.exists() for f in files):
+        return True
+    return _newest_source(web_dir) > min(f.stat().st_mtime for f in files)
 
 
 def install_is_stale(web_dir: Path) -> bool:
@@ -81,14 +98,24 @@ def _pnpm(*args: str) -> None:
 def serve(min_score: int) -> None:
     host = tailscale_ip()
     data_dir = web_export.default_dir()
-    console.print("[dim]Refreshing dashboard data...[/dim]")
-    web_export.refresh(data_dir)
-
-    if install_is_stale(WEB_DIR):
-        _pnpm("install", "--frozen-lockfile")
-    if build_is_stale(WEB_DIR):
-        console.print("[dim]Building the web app...[/dim]")
-        _pnpm("build")
+    # A snapshot the current web code can read is served at once; the app refreshes it after it starts.
+    refresh_first = snapshot_is_stale(data_dir, WEB_DIR)
+    export = None
+    if refresh_first:
+        console.print("[dim]Refreshing dashboard data...[/dim]")
+        export = subprocess.Popen([sys.executable, "-m", web_export.__name__, str(data_dir)])
+    try:
+        if install_is_stale(WEB_DIR):
+            _pnpm("install", "--frozen-lockfile")
+        if build_is_stale(WEB_DIR):
+            console.print("[dim]Building the web app...[/dim]")
+            _pnpm("build")
+    except BaseException:
+        if export:
+            export.terminate()
+        raise
+    if export and export.wait():
+        raise RefreshFailed("The dashboard data could not be refreshed; the error is above.")
 
     port = free_port(host)
     env = {
@@ -96,6 +123,7 @@ def serve(min_score: int) -> None:
         "APPLYPILOT_WEB_DATA": str(data_dir),
         "APPLYPILOT_PYTHON": sys.executable,
         "APPLYPILOT_MIN_SCORE": str(min_score),
+        REFRESH_ON_START_ENV: "0" if refresh_first else "1",
     }
     console.print(f"[green]Dashboard at http://{host}:{port}[/green]  [dim](Ctrl+C to stop)[/dim]")
     server = subprocess.Popen([str(WEB_DIR / NEXT_BIN), "start", "-H", host, "-p", str(port)], cwd=WEB_DIR, env=env)
