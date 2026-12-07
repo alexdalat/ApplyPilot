@@ -24,7 +24,7 @@ from applypilot import config
 from applypilot.config import CONFIG_DIR
 from applypilot.database import get_connection, init_db, write_with_retry
 from applypilot.discovery.location_match import matches_any
-from applypilot.posted_dates import iso_posted_at
+from applypilot.posted_dates import storable_posted_at
 
 log = logging.getLogger(__name__)
 
@@ -419,7 +419,7 @@ def store_results(conn: sqlite3.Connection, jobs: list[dict], employers: dict) -
                     "detail_scraped_at, detail_error) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (url, job.get("title"), None, short_desc, job.get("location"),
-                     site, strategy, now, iso_posted_at(job.get("posted_at")), full_description, url,
+                     site, strategy, now, storable_posted_at(job.get("posted_at"), site), full_description, url,
                      detail_scraped_at, detail_error),
                 )
                 counts["new"] += 1

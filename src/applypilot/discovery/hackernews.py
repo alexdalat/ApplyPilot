@@ -28,7 +28,7 @@ from applypilot import config
 from applypilot.database import init_db, write_with_retry
 from applypilot.discovery.location_match import matches_any
 from applypilot.employer import HN_SITE_PREFIX, HN_UNKNOWN_EMPLOYER
-from applypilot.posted_dates import iso_posted_at
+from applypilot.posted_dates import storable_posted_at
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -225,7 +225,7 @@ def _store_hn_job(
                 "discovered_at, posted_at, full_description, detail_scraped_at, state) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (url, title, salary, description, location,
-                 f"{HN_SITE_PREFIX}{company}", "hackernews", now, iso_posted_at(posted_at), description, now, initial_state),
+                 f"{HN_SITE_PREFIX}{company}", "hackernews", now, storable_posted_at(posted_at, "hackernews"), description, now, initial_state),
             )
             conn.execute(
                 "INSERT INTO job_state_transitions "

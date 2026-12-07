@@ -29,7 +29,7 @@ import yaml
 from applypilot.config import CONFIG_DIR
 from applypilot.database import get_connection, init_db, write_with_retry
 from applypilot.discovery.url_normalize import canonicalize_application_url
-from applypilot.posted_dates import iso_posted_at
+from applypilot.posted_dates import storable_posted_at
 
 log = logging.getLogger(__name__)
 
@@ -121,7 +121,7 @@ def insert_normalized_jobs(
                     "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                     (url, job.get("title"), None, job.get("description"),
                      job.get("location"), site, strategy, now,
-                     iso_posted_at(job.get("posted_at")), full_description,
+                     storable_posted_at(job.get("posted_at"), strategy), full_description,
                      application_url, detail_scraped_at, initial_state),
                 )
                 conn.execute(

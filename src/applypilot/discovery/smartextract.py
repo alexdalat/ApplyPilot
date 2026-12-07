@@ -34,7 +34,7 @@ from applypilot.config import CONFIG_DIR
 from applypilot.database import _resolve_url, init_db, get_stats, write_with_retry
 from applypilot.discovery.location_match import matches_any
 from applypilot.llm import get_client
-from applypilot.posted_dates import iso_posted_at
+from applypilot.posted_dates import storable_posted_at
 
 log = logging.getLogger(__name__)
 
@@ -807,7 +807,7 @@ def execute_json_ld(intel: dict, plan: dict) -> list[dict]:
         # and css_selectors strategies have no reliable date field, so jobs
         # from those paths keep posted_at = NULL.
         date_posted = entry.get("datePosted")
-        job["posted_at"] = iso_posted_at(date_posted) if isinstance(date_posted, str) else None
+        job["posted_at"] = storable_posted_at(date_posted, "smartextract") if isinstance(date_posted, str) else None
         jobs.append(job)
     return jobs
 

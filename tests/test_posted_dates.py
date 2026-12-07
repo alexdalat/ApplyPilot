@@ -133,3 +133,93 @@ def test_opening_the_database_announces_an_old_amazon_job_on_its_posting_day(tmp
 
     announced = conn.execute(f"SELECT {database._ANNOUNCED_DAY} FROM jobs WHERE url = ?", (row["url"],)).fetchone()[0]
     assert announced == "2026-05-07"
+
+
+UNREADABLE = "Posted 3 days ago"
+
+
+def _urls_and_dates(conn) -> dict[str, str | None]:
+    return {r["url"]: r["posted_at"] for r in conn.execute("SELECT url, posted_at FROM jobs")}
+
+
+def test_amazon_stores_a_job_with_an_unreadable_date_undated_and_keeps_the_batch(tmp_db, caplog):
+    conn = tmp_db()
+    bad, good = "https://www.amazon.jobs/en/jobs/1", "https://www.amazon.jobs/en/jobs/2"
+
+    amazon._insert_jobs(conn, [{"url": bad, "title": "SDE", "posted_date": UNREADABLE},
+                               {"url": good, "title": "SDE", "posted_date": "May  7, 2026"}])
+
+    assert _urls_and_dates(conn) == {bad: None, good: "2026-05-07"}
+    assert UNREADABLE in caplog.text
+
+
+def test_ats_crawl_stores_a_job_with_an_unreadable_date_undated_and_keeps_the_batch(tmp_db, caplog):
+    conn = tmp_db()
+    bad, good = "https://job-boards.greenhouse.io/acme/jobs/1", "https://job-boards.greenhouse.io/acme/jobs/2"
+
+    ats_common.insert_normalized_jobs(conn, [{"url": bad, "title": "SWE", "posted_at": UNREADABLE},
+                                             {"url": good, "title": "SWE", "posted_at": "2026-08-07"}],
+                                      "Acme", "greenhouse_api")
+
+    assert _urls_and_dates(conn) == {bad: None, good: "2026-08-07"}
+    assert UNREADABLE in caplog.text
+
+
+def test_workday_stores_a_job_with_an_unreadable_date_undated_and_keeps_the_batch(tmp_db, caplog):
+    conn = tmp_db()
+    bad, good = "https://corp.wd1.myworkdayjobs.com/jobs/1", "https://corp.wd1.myworkdayjobs.com/jobs/2"
+
+    workday.store_results(conn, [
+        {"title": "SWE", "apply_url": bad, "posted_at": UNREADABLE, "employer_name": "Corp"},
+        {"title": "SWE", "apply_url": good, "posted_at": "2026-05-12", "employer_name": "Corp"},
+    ], {})
+
+    assert _urls_and_dates(conn) == {bad: None, good: "2026-05-12"}
+    assert UNREADABLE in caplog.text
+
+
+def test_hacker_news_stores_a_job_with_an_unreadable_date_undated(tmp_db, caplog):
+    conn = tmp_db()
+    url = "https://example.com/hn-job"
+
+    stored = hackernews._store_hn_job(conn, {"url": url, "title": "SWE", "company": "Lago", "description": "x" * 300},
+                                      "Ask HN: Who is Hiring?", posted_at=UNREADABLE)
+
+    assert stored
+    assert _urls_and_dates(conn) == {url: None}
+    assert UNREADABLE in caplog.text
+
+
+@pytest.mark.parametrize("raw", [UNREADABLE, pd.NaT, 1715000000], ids=["text", "nat", "epoch-int"])
+def test_jobspy_stores_a_job_with_an_unreadable_date_undated_and_keeps_the_batch(tmp_db, raw):
+    conn = tmp_db()
+    bad, good = "https://www.indeed.com/viewjob?jk=1", "https://www.indeed.com/viewjob?jk=2"
+    df = pd.concat([_jobspy_row(bad, raw), _jobspy_row(good, date(2026, 8, 7))], ignore_index=True)
+
+    store_jobspy_results(conn, df, "q")
+
+    assert _urls_and_dates(conn) == {bad: None, good: "2026-08-07"}
+
+
+def test_smart_extract_keeps_every_json_ld_job_when_one_date_is_unreadable(caplog):
+    intel = {"json_ld": [
+        {"@type": "JobPosting", "title": "A", "url": "https://x.example/1", "datePosted": UNREADABLE},
+        {"@type": "JobPosting", "title": "B", "url": "https://x.example/2", "datePosted": "2026-06-01"},
+    ]}
+    plan = {"extraction": {"title": "title", "url": "url", "salary": None, "description": None, "location": None}}
+
+    jobs = smartextract.execute_json_ld(intel, plan)
+
+    assert [(j["title"], j["posted_at"]) for j in jobs] == [("A", None), ("B", "2026-06-01")]
+    assert UNREADABLE in caplog.text
+
+
+@pytest.mark.parametrize("raw", ["   ", "\n"])
+def test_a_blank_posting_date_is_no_date(raw):
+    assert iso_posted_at(raw) is None
+
+
+@pytest.mark.parametrize("raw", [1715000000, 3.5, {"date": "2026-08-07"}])
+def test_a_posting_date_of_an_unexpected_type_is_unreadable(raw):
+    with pytest.raises(ValueError, match="unreadable posting date"):
+        iso_posted_at(raw)

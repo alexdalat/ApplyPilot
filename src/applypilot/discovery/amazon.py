@@ -22,7 +22,7 @@ from html.parser import HTMLParser
 
 
 from applypilot.database import get_connection, init_db, write_with_retry
-from applypilot.posted_dates import iso_posted_at
+from applypilot.posted_dates import storable_posted_at
 
 log = logging.getLogger(__name__)
 
@@ -205,7 +205,7 @@ def _insert_jobs(conn: sqlite3.Connection, jobs: list[dict]) -> tuple[int, int]:
                 continue
             full_description = job.get("full_description")
             detail_scraped_at = now if full_description else None
-            posted_at = iso_posted_at(job.get("posted_date"))
+            posted_at = storable_posted_at(job.get("posted_date"), "amazon")
             initial_state = "enriched" if full_description else "discovered"
             try:
                 conn.execute(

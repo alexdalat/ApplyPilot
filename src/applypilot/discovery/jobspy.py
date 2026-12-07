@@ -52,7 +52,7 @@ except Exception:
 from applypilot import config
 from applypilot.database import get_connection, init_db, write_with_retry
 from applypilot.discovery.location_match import matches_any
-from applypilot.posted_dates import iso_posted_at
+from applypilot.posted_dates import storable_posted_at
 
 log = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ def _location_ok(location: str | None, accept: list[str], reject: list[str]) -> 
 
 # -- DB storage (JobSpy DataFrame -> SQLite) ---------------------------------
 
-_MISSING_CELL_TEXT = ("nan", "None", "")
+_MISSING_CELL_TEXT = ("nan", "NaT", "None", "")
 
 
 def _cell(row, key: str) -> str | None:
@@ -217,7 +217,7 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
 
             # Capture posting date if available
             date_posted = row.get("date_posted")
-            posted_at = None if str(date_posted) in _MISSING_CELL_TEXT else iso_posted_at(date_posted)
+            posted_at = None if str(date_posted) in _MISSING_CELL_TEXT else storable_posted_at(date_posted, source_label)
 
             initial_state = "enriched" if full_description else "discovered"
 
