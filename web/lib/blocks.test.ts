@@ -3,12 +3,7 @@ import fixture from "./__fixtures__/skill_job.json";
 import { groupBlocks } from "./blocks";
 import type { SkillJob } from "./types";
 
-// The fixture predates the download names; they do not affect these tests.
-const job = {
-  ...fixture,
-  resumeDownloadName: "Jane_Doe-Grist.pdf",
-  coverLetterDownloadName: null,
-} as SkillJob;
+const job = fixture as SkillJob;
 
 describe("groupBlocks", () => {
   it("keeps every block, in order", () => {
