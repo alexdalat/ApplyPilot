@@ -165,7 +165,10 @@ describe("documentResponse", () => {
     'a".pdf',
     "../Jane_Doe-Acme.pdf",
     "Jane_Doe-Acme.html",
-  ])("is a 404 for the download name %s", async (download) => {
+    "a/b.pdf",
+    "a\nb.pdf",
+    "..pdf",
+  ])("is a 404 for the download name %j", async (download) => {
     const response = await documentResponse("Jane_Doe_x.pdf", download);
     expect(response.status).toBe(404);
     expect(response.headers.get("Content-Disposition")).toBeNull();
