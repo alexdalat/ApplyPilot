@@ -149,12 +149,17 @@ def _reusable(row: dict | None, job: PastedJob) -> bool:
     return current and _collapsed(row["full_description"] or "") == _collapsed(job.description)
 
 
-def _mark_manual(conn, url: str, company: str) -> None:
+def _mark_manual(conn, url: str, job: PastedJob) -> None:
+    # Re-checked under the lock apply acquires with, so apply cannot take the job between the check and the write.
+    conn.execute("BEGIN IMMEDIATE")
+    row = dict(conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone())
+    if taken := _taken_listing(conn, url, job, row):
+        raise NotTailored(f"Apply took this job meanwhile: {taken['url']}")
     # An empty company is filled so email tracking has an employer to match.
     conn.execute(
         "UPDATE jobs SET apply_status = ?, apply_error = NULL, apply_category = NULL, agent_id = NULL, "
         "company = COALESCE(NULLIF(company, ''), ?) WHERE url = ?",
-        (MANUAL_APPLY_STATUS, company, url),
+        (MANUAL_APPLY_STATUS, job.company, url),
     )
     transition_state(conn, url, MANUAL_STATE, reason=PASTE_REASON, force=True)
 
@@ -252,7 +257,7 @@ def tailor_pasted_job(job: PastedJob) -> dict:
     conn.commit()  # end the read transaction before the LLM phase
 
     if _reusable(row, job):
-        write_with_retry(conn, _mark_manual, conn, url, job.company)
+        write_with_retry(conn, _mark_manual, conn, url, job)
     else:
         _tailor(conn, url, row, job, master, profile)
 

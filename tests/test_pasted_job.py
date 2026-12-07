@@ -431,6 +431,28 @@ def test_reusing_a_pipeline_resume_takes_the_job_out_of_auto_apply(env, tailored
         "manual_only", "manual", None, None)
 
 
+def test_a_reuse_apply_takes_between_the_check_and_the_write_leaves_the_job_with_apply(
+        env, tailored_row, monkeypatch, tmp_path):
+    job = tailored_row("reuse-raced")
+    real_master_changed_at = tailor.master_changed_at
+
+    def acquire_then_read(path):
+        # The master's mtime is read after the first check; apply acquiring here is the race.
+        apply_conn = sqlite3.connect(tmp_path / "applypilot.db")
+        apply_conn.execute("UPDATE jobs SET apply_status='in_progress', agent_id='worker-0' WHERE url=?", (job["url"],))
+        apply_conn.commit()
+        apply_conn.close()
+        return real_master_changed_at(path)
+
+    monkeypatch.setattr(tailor, "master_changed_at", acquire_then_read)
+
+    with pytest.raises(NotTailored, match=f"^Apply took this job meanwhile: {job['url']}$"):
+        pasted_job.tailor_pasted_job(_paste(link=job["url"]))
+
+    row = _row(env, job["url"])
+    assert (row["state"], row["apply_status"], row["agent_id"]) == ("ready_to_apply", "in_progress", "worker-0")
+
+
 @needs_tex
 def test_a_resubmit_after_the_master_changed_retailors_and_clears_the_letter(env, tailored_row, monkeypatch):
     job = tailored_row("stale", tailored_at=BEFORE_MASTER, cover_letter_path="/old/letter_CL.pdf",
