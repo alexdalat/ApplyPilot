@@ -118,6 +118,12 @@ def test_weworkremotely_description_has_no_html_markup_or_entities(scrape):
     assert "- Build integrations and REST APIs between the new platform and legacy systems" in desc
 
 
+def test_a_scraped_page_reports_the_employer_its_json_ld_names(scrape):
+    result = scrape(WWR_JOB_URL, {WWR_JOB_URL: (HTTP_OK, _html("weworkremotely_job.html"), {})})
+
+    assert result["company"] == "Oddball"
+
+
 def test_startup_jobs_description_comes_from_json_ld(scrape):
     result = scrape(STARTUP_JOBS_URL, {STARTUP_JOBS_URL: (HTTP_OK, _html("startup_jobs_job.html"), {})})
 

@@ -177,6 +177,7 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
                 continue
 
             title = _cell(row, "title")
+            company = _cell(row, "company")
             location_str = _cell(row, "location")
 
             # Build salary string from min/max
@@ -230,10 +231,10 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
 
             try:
                 conn.execute(
-                    "INSERT INTO jobs (url, title, salary, description, location, site, strategy, discovered_at, "
-                    "full_description, application_url, detail_scraped_at, posted_at, state) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                    (url, title, salary, description, location_str, site_label, strategy, now,
+                    "INSERT INTO jobs (url, title, company, salary, description, location, site, strategy, "
+                    "discovered_at, full_description, application_url, detail_scraped_at, posted_at, state) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    (url, title, company, salary, description, location_str, site_label, strategy, now,
                      full_description, apply_url, detail_scraped_at, posted_at, initial_state),
                 )
                 conn.execute(
@@ -245,6 +246,12 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
                 counts["new"] += 1
             except sqlite3.IntegrityError:
                 counts["existing"] += 1
+                if company:
+                    # Rows stored before employers were captured get named when a search finds them again.
+                    conn.execute(
+                        "UPDATE jobs SET company = ? WHERE url = ? AND COALESCE(company, '') = ''",
+                        (company, url),
+                    )
 
     write_with_retry(conn, _do_inserts)
     return counts["new"], counts["existing"]

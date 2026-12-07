@@ -27,6 +27,7 @@ from bs4 import BeautifulSoup
 from patchright.sync_api import sync_playwright
 
 from applypilot.database import commit_with_retry, init_db, live_posting_clause, transition_state
+from applypilot.employer import is_job_board
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -277,28 +278,44 @@ def _not_site_root(url: str | None) -> str | None:
     return url
 
 
+def _find_job_posting(data):
+    if isinstance(data, dict):
+        if data.get("@type") == "JobPosting":
+            return data
+        if "@graph" in data and isinstance(data["@graph"], list):
+            for item in data["@graph"]:
+                result = _find_job_posting(item)
+                if result:
+                    return result
+    elif isinstance(data, list):
+        for item in data:
+            result = _find_job_posting(item)
+            if result:
+                return result
+    return None
+
+
+def json_ld_employer(intel: dict) -> str | None:
+    """``hiringOrganization.name`` of the page's JSON-LD JobPosting; None when absent or a job board's own name."""
+    for ld in intel.get("json_ld", []):
+        posting = _find_job_posting(ld)
+        if not posting:
+            continue
+        organization = posting.get("hiringOrganization")
+        name = organization.get("name") if isinstance(organization, dict) else organization
+        if isinstance(name, str):
+            name = html.unescape(name).strip()
+            if name and not is_job_board(name):
+                return name
+    return None
+
+
 def extract_from_json_ld(intel: dict) -> dict | None:
     """Extract description and apply URL from JSON-LD JobPosting.
     Returns {"full_description": str, "application_url": str|None} or None."""
 
-    def find_job_posting(data):
-        if isinstance(data, dict):
-            if data.get("@type") == "JobPosting":
-                return data
-            if "@graph" in data and isinstance(data["@graph"], list):
-                for item in data["@graph"]:
-                    result = find_job_posting(item)
-                    if result:
-                        return result
-        elif isinstance(data, list):
-            for item in data:
-                result = find_job_posting(item)
-                if result:
-                    return result
-        return None
-
     for ld in intel.get("json_ld", []):
-        posting = find_job_posting(ld)
+        posting = _find_job_posting(ld)
         if not posting:
             continue
 
@@ -698,6 +715,7 @@ def _mark_enrich_result(
     category: str | None = None,
     next_retry_at: str | None = None,
     now: str | None = None,
+    company: str | None = None,
 ) -> None:
     """Persist one enrichment result and emit a state transition.
 
@@ -733,10 +751,12 @@ def _mark_enrich_result(
         conn.execute(
             # A page with no apply link keeps the URL discovery stored for the job.
             "UPDATE jobs SET full_description = ?, application_url = COALESCE(?, application_url), "
+            # The page's employer names a row only when discovery stored none.
+            "company = COALESCE(NULLIF(company, ''), ?), "
             "detail_scraped_at = ?, detail_error = NULL, "
             "detail_error_category = NULL, enrich_attempts = 0, "
             "enrich_next_retry_at = NULL WHERE url = ?",
-            (full_description, canonical, now, url),
+            (full_description, canonical, company, now, url),
         )
         transition_state(
             conn, url, "enriched",
@@ -809,6 +829,7 @@ def scrape_detail_page(page, url: str) -> dict:
         "status": "error",
         "tier_used": None,
         "error": None,
+        "company": None,
     }
     t0 = time.time()
 
@@ -848,6 +869,7 @@ def scrape_detail_page(page, url: str) -> dict:
     _learn_greenhouse_slug_from_iframe(page, url)
 
     intel = collect_detail_intelligence(page)
+    result["company"] = json_ld_employer(intel)
 
     # Tier 1: JSON-LD
     json_ld_result = extract_from_json_ld(intel)
@@ -941,6 +963,7 @@ def _scrape_jobs(
                 tier=tier,
                 retry_count=0,
                 now=now,
+                company=result.get("company"),
             )
         else:
             stats["error"] += 1
