@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { retailorJob } from "@/app/actions";
+import { NO_REPLY } from "@/lib/refresh";
 
 export function RetailorButton({ url }: { url: string }) {
   const [pending, startTransition] = useTransition();
@@ -14,7 +15,7 @@ export function RetailorButton({ url }: { url: string }) {
         onClick={() =>
           startTransition(async () => {
             setKept(null);
-            const reason = await retailorJob(url);
+            const reason = await retailorJob(url).catch(() => NO_REPLY);
             startTransition(() => setKept(reason));
           })
         }
@@ -24,7 +25,7 @@ export function RetailorButton({ url }: { url: string }) {
       </button>
       {kept && (
         <span title={kept} className="outdated">
-          Kept previous resume
+          {kept === NO_REPLY ? NO_REPLY : "Kept previous resume"}
         </span>
       )}
     </>

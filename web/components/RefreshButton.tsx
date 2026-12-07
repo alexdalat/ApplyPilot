@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { refreshData } from "@/app/actions";
+import { NO_REPLY } from "@/lib/refresh";
 
 export function RefreshButton() {
   const [pending, startTransition] = useTransition();
@@ -19,7 +20,7 @@ export function RefreshButton() {
         onClick={() =>
           startTransition(async () => {
             setFailed(null);
-            const reason = await refreshData();
+            const reason = await refreshData().catch(() => NO_REPLY);
             startTransition(() => setFailed(reason));
           })
         }
