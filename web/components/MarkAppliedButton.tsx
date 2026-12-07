@@ -2,6 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { markApplied } from "@/app/actions";
+import { NO_REPLY } from "@/lib/refresh";
 
 export function MarkAppliedButton({ url }: { url: string }) {
   const [pending, startTransition] = useTransition();
@@ -14,7 +15,7 @@ export function MarkAppliedButton({ url }: { url: string }) {
         onClick={() =>
           startTransition(async () => {
             setFailed(null);
-            const reason = await markApplied(url);
+            const reason = await markApplied(url).catch(() => NO_REPLY);
             startTransition(() => setFailed(reason));
           })
         }

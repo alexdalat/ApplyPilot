@@ -1,4 +1,6 @@
 const TIMED_OUT = "Export timed out";
+// The action call itself failed: the network dropped, or the server threw before returning a reason.
+export const NO_REPLY = "No reply from the server";
 
 /** One line saying why the host-side export failed; rethrows a value that is not an error. */
 export function refreshFailure(error: unknown): string {

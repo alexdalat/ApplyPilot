@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { type FormEvent, useRef, useState, useTransition } from "react";
 import { tailorPastedJob } from "@/app/actions";
 import type { PasteOutcome } from "@/lib/paste";
+import { NO_REPLY } from "@/lib/refresh";
 
 const PILL =
   "rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
@@ -24,7 +25,9 @@ export function PasteJob() {
     const data = new FormData(form);
     startTransition(async () => {
       setOutcome(null);
-      const result = await tailorPastedJob(data);
+      const result = await tailorPastedJob(data).catch(
+        (): PasteOutcome => ({ error: NO_REPLY }),
+      );
       startTransition(() => {
         if ("stem" in result && result.coverError === null) {
           form.reset();
