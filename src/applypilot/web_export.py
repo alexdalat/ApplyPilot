@@ -11,11 +11,11 @@ import sys
 from collections.abc import Iterator, Set
 from contextlib import contextmanager
 from dataclasses import asdict
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 from applypilot import config
-from applypilot.database import _ANNOUNCED_DAY, get_connection, live_posting_clause
+from applypilot.database import get_connection, live_posting_clause
 from applypilot.employer import document_stem, employer_name
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
@@ -147,11 +147,31 @@ def _posted_at(value: str | None) -> str | None:
     return posted.astimezone(UTC).isoformat()
 
 
-def _announced_on(row) -> str:
-    """UTC day the job was announced, by the same rule that orders the stage queues (database._ANNOUNCED_AT)."""
-    if row["announced_on"] is None:
-        raise ValueError(f"job has no readable posting or discovery time: {row['url']}")
-    return row["announced_on"]
+def _local_day(value: str) -> date:
+    """Host-local calendar day of an ISO timestamp; a bare ISO date is that day as written."""
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        pass
+    moment = datetime.fromisoformat(value)
+    if moment.tzinfo is None:
+        raise ValueError(f"timestamp has no timezone: {value!r}")
+    return moment.astimezone().date()
+
+
+def _announced_on(posted_at: str | None, discovered_at: str | None) -> str:
+    """Host-local day the job was announced: the earlier of its posting and discovery days.
+
+    The stage queues order by the UTC day (database._ANNOUNCED_DAY); this one is for display,
+    so it is the calendar day the owner sees on the dashboard host.
+    """
+    if not discovered_at:
+        raise ValueError("job has no discovery time")
+    days = [_local_day(discovered_at)]
+    posted = _posted_at(posted_at)
+    if posted:
+        days.append(_local_day(posted))
+    return min(days).isoformat()
 
 
 def _job_card(row, skill_pages: Set[str]) -> dict:
@@ -176,7 +196,7 @@ def _job_card(row, skill_pages: Set[str]) -> dict:
         "coverLetter": _cover_letter_text(row["cover_letter_path"]),
         "postedAt": _posted_at(row["posted_at"]),
         "discoveredAt": row["discovered_at"],
-        "announcedOn": _announced_on(row),
+        "announcedOn": _announced_on(row["posted_at"], row["discovered_at"]),
     }
 
 
@@ -191,7 +211,7 @@ def pipeline_snapshot(skill_pages: Set[str] = frozenset()) -> dict:
     """
     live, params = live_posting_clause()
     rows = get_connection().execute(f"""
-        SELECT {_PIPELINE_COLUMNS}, {_ANNOUNCED_DAY} AS announced_on FROM jobs WHERE {live}
+        SELECT {_PIPELINE_COLUMNS} FROM jobs WHERE {live}
         ORDER BY fit_score DESC NULLS LAST, discovered_at DESC
     """, params).fetchall()
     return {

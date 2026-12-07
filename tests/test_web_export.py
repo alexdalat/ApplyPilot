@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -204,6 +205,19 @@ def test_pipeline_card_normalizes_each_scraper_posted_at_format(conn, seed_job, 
     assert _card(web_export.pipeline_snapshot(), "Posted")["postedAt"] == expected
 
 
+DASHBOARD_HOST_TZ = "America/New_York"
+
+
+@pytest.fixture
+def host_tz(monkeypatch):
+    """The dashboard host's local timezone, which decides the calendar day a job was announced on."""
+    monkeypatch.setenv("TZ", DASHBOARD_HOST_TZ)
+    time.tzset()
+    yield
+    monkeypatch.undo()
+    time.tzset()
+
+
 @pytest.mark.parametrize(
     ("posted_at", "discovered_at", "announced"),
     [
@@ -211,19 +225,27 @@ def test_pipeline_card_normalizes_each_scraper_posted_at_format(conn, seed_job, 
         (None, "2026-08-07T10:00:00+00:00", "2026-08-07"),
         ("2026-09-01", "2026-08-07T10:00:00+00:00", "2026-08-07"),
         ("1994-03-02", "2026-08-07T10:00:00+00:00", "1994-03-02"),
-        # Days are UTC, as in the stage queues: 21:00 in New York on the 29th is the 30th.
-        ("2026-06-29T21:00:00-04:00", "2026-08-07T10:00:00+00:00", "2026-06-30"),
-        (None, "2026-08-07T01:30:00+00:00", "2026-08-07"),
+        # 21:00 in New York on the 29th is the 30th in UTC; the host sees the 29th.
+        ("2026-06-29T21:00:00-04:00", "2026-08-07T10:00:00+00:00", "2026-06-29"),
+        # Found at 21:30 New York time on the 6th, already the 7th in UTC.
+        (None, "2026-08-07T01:30:00+00:00", "2026-08-06"),
+        (None, "2026-08-07T04:30:00+00:00", "2026-08-07"),
+        # A bare posting date is the day as written, even when discovery's local day is earlier.
+        ("2026-08-07", "2026-08-07T02:00:00+00:00", "2026-08-06"),
+        ("2026-08-06", "2026-08-07T12:00:00+00:00", "2026-08-06"),
     ],
-    ids=["posted-first", "no-posted", "posted-after-found", "junk-1994", "offset-crosses-utc-midnight", "utc-day"],
+    ids=["posted-first", "no-posted", "posted-after-found", "junk-1994", "posted-offset-local-day",
+         "found-before-local-midnight", "found-after-local-midnight", "found-local-evening-before-posted-day",
+         "bare-posted-day"],
 )
-def test_pipeline_card_carries_the_day_the_job_was_announced(conn, seed_job, posted_at, discovered_at, announced):
+def test_pipeline_card_carries_the_local_day_the_job_was_announced(
+        conn, seed_job, host_tz, posted_at, discovered_at, announced):
     seed_job(conn, title="Dated", posted_at=posted_at, discovered_at=discovered_at, **APPLIED, **PLAIN)
 
     assert _card(web_export.pipeline_snapshot(), "Dated")["announcedOn"] == announced
 
 
-def test_a_named_month_posting_is_announced_on_its_day_once_stored_dates_are_normalized(conn, seed_job):
+def test_a_named_month_posting_is_announced_on_its_day_once_stored_dates_are_normalized(conn, seed_job, host_tz):
     seed_job(conn, title="Amazon", posted_at="May  7, 2026", discovered_at="2026-08-07T10:00:00+00:00",
              **APPLIED, **PLAIN)
 
@@ -232,10 +254,17 @@ def test_a_named_month_posting_is_announced_on_its_day_once_stored_dates_are_nor
     assert _card(web_export.pipeline_snapshot(), "Amazon")["announcedOn"] == "2026-05-07"
 
 
-def test_pipeline_snapshot_raises_for_a_job_with_no_readable_time(conn, seed_job):
+def test_pipeline_snapshot_raises_for_an_unreadable_discovery_time(conn, seed_job):
     seed_job(conn, posted_at=None, discovered_at="sometime", **APPLIED, **PLAIN)
 
-    with pytest.raises(ValueError, match="no readable posting or discovery time"):
+    with pytest.raises(ValueError, match="sometime"):
+        web_export.pipeline_snapshot()
+
+
+def test_pipeline_snapshot_raises_for_a_discovery_time_with_no_timezone(conn, seed_job):
+    seed_job(conn, posted_at=None, discovered_at="2026-08-07T10:00:00", **APPLIED, **PLAIN)
+
+    with pytest.raises(ValueError, match="no timezone"):
         web_export.pipeline_snapshot()
 
 
