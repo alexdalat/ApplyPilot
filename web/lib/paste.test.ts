@@ -79,6 +79,18 @@ describe("pastedJob", () => {
     });
   });
 
+  it("turns the CRLF line breaks a textarea submits into LF", () => {
+    const job = pastedJob(
+      form({
+        title: "T",
+        company: "C",
+        link: "",
+        description: "Build models.\r\n\r\n- Python\r\n- SQL",
+      }),
+    );
+    expect(job.description).toBe("Build models.\n\n- Python\n- SQL");
+  });
+
   it("reads an unchecked box as false", () => {
     const job = pastedJob(
       form({ title: "T", company: "C", link: "", description: "D" }),

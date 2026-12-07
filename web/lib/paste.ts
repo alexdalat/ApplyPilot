@@ -9,6 +9,8 @@ export const PASTE_TIMEOUT_MS = 30 * 60_000;
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 const WEB_URL = /^https?:\/\//;
 const TEXT_FIELDS = ["title", "company", "link", "description"] as const;
+// A submitted textarea's line breaks are CRLF (HTML form-data encoding); the pipeline stores LF text.
+const CRLF = /\r\n?/g;
 
 /** The stdin payload of `web_export --paste`; `link` is "" when there is none. */
 export interface PastedJob {
@@ -34,7 +36,7 @@ export function pastedJob(form: FormData): PastedJob {
     const value = form.get(name);
     if (typeof value !== "string")
       throw new Error(`form field ${name} is missing`);
-    return value.trim();
+    return value.replace(CRLF, "\n").trim();
   };
   return {
     title: text("title"),
