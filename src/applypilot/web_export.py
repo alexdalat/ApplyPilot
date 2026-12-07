@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import errno
 import json
 import os
 import secrets
 import sys
-from collections.abc import Set
+from collections.abc import Iterator, Set
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,6 +43,8 @@ DOCUMENTS_DIR = "documents"
 JSON_SUFFIX = ".json"
 PDF_SUFFIX = ".pdf"
 TEMP_SUFFIX = ".tmp"
+# A dot-file: the web app reads only the snapshot files, and the stale-page sweeps look only in the page dirs.
+LOCK_FILE = ".export.lock"
 
 PREVIEW_CHARS = 280
 KEYWORDS_CHARS = 120
@@ -266,6 +270,43 @@ def extract_pending_skills(client=None) -> int:
     return len(pending)
 
 
+if sys.platform == "win32":
+    import msvcrt
+
+    def _lock(fd: int) -> None:
+        while True:
+            try:
+                msvcrt.locking(fd, msvcrt.LK_LOCK, 1)
+                return
+            except OSError as error:
+                # LK_LOCK gives up after about ten seconds; a refresh can hold the lock for minutes.
+                if error.errno != errno.EDEADLOCK:
+                    raise
+
+    def _unlock(fd: int) -> None:
+        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+else:
+    import fcntl
+
+    def _lock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+
+    def _unlock(fd: int) -> None:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+
+
+@contextmanager
+def snapshot_lock(out_dir: Path) -> Iterator[None]:
+    """Hold the one-writer lock on the snapshot in `out_dir`: a sweep must not delete what another export wrote."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with open(out_dir / LOCK_FILE, "wb") as handle:
+        _lock(handle.fileno())
+        try:
+            yield
+        finally:
+            _unlock(handle.fileno())
+
+
 def _write_json(path: Path, data: dict) -> None:
     write_text_atomic(path, json.dumps(data, separators=(",", ":")))
 
@@ -316,17 +357,19 @@ def _write_pipeline(out_dir: Path) -> frozenset[str]:
 
 
 def write_snapshot(out_dir: Path, client=None) -> None:
-    _write_skill_pages(out_dir, client)
-    _write_pipeline(out_dir)
+    with snapshot_lock(out_dir):
+        _write_skill_pages(out_dir, client)
+        _write_pipeline(out_dir)
 
 
 def refresh(out_dir: Path, client=None) -> None:
     """Rewrite the snapshot, job list first: extracting and judging skills for new tailored jobs can take minutes."""
-    linked = _write_pipeline(out_dir)
-    extract_pending_skills(client)
-    _write_skill_pages(out_dir, client)
-    if tailored_skill_pages(out_dir) != linked:
-        _write_pipeline(out_dir)
+    with snapshot_lock(out_dir):
+        linked = _write_pipeline(out_dir)
+        extract_pending_skills(client)
+        _write_skill_pages(out_dir, client)
+        if tailored_skill_pages(out_dir) != linked:
+            _write_pipeline(out_dir)
 
 
 def write_skill_preview(out_dir: Path, url: str, client=None) -> Path:

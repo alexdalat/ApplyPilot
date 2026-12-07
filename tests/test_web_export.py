@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -420,6 +421,53 @@ def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, 
     web_export.write_snapshot(out, FakeClient())
 
     assert sorted(p.name for p in (out / "skills").iterdir()) == [f"{STEM}.json"]
+
+
+LOCK_WAIT_S = 0.5
+EXPORT_TIMEOUT_S = 30
+
+
+class Background:
+    """Runs `target` in a thread and keeps what it returned or raised."""
+
+    def __init__(self, target):
+        self.result = self.error = None
+        self._thread = threading.Thread(target=self._run, args=(target,))
+        self._thread.start()
+
+    def _run(self, target):
+        try:
+            self.result = target()
+        except BaseException as error:
+            self.error = error
+
+    def finished_within(self, seconds: float) -> bool:
+        self._thread.join(seconds)
+        return not self._thread.is_alive()
+
+
+@pytest.mark.parametrize("export", [web_export.refresh, web_export.write_snapshot])
+def test_an_export_writes_nothing_while_another_holds_the_snapshot_lock(tailored_jobs, tmp_path, export):
+    out = tmp_path / "web_data"
+
+    with web_export.snapshot_lock(out):
+        run = Background(lambda: export(out, FakeClient()))
+        assert not run.finished_within(LOCK_WAIT_S)
+        assert [p.name for p in out.iterdir() if not p.name.startswith(".")] == []
+
+    assert run.finished_within(EXPORT_TIMEOUT_S)
+    assert run.error is None
+    assert _stems_in(out / web_export.PIPELINE_FILE)["Software Engineer"] == STEM
+    assert (out / web_export.SKILL_INDEX_FILE).exists()
+
+
+def test_a_skill_preview_does_not_wait_for_the_snapshot_lock(untailored, tmp_path):
+    with web_export.snapshot_lock(tmp_path / "web_data"):
+        run = Background(lambda: _preview(tmp_path, FakeClient()))
+        assert run.finished_within(EXPORT_TIMEOUT_S)
+
+    assert run.error is None
+    assert run.result["stem"] == preview_stem(PREVIEW_URL)
 
 
 PREVIEW_URL = "https://example.com/job/untailored"
