@@ -122,11 +122,14 @@ def _serve_lock(rebuild: bool):
 
 def serve(min_score: int) -> None:
     host = tailscale_ip()
-    with _serve_lock(rebuild=install_is_stale(WEB_DIR) or build_is_stale(WEB_DIR)) as lock:
-        _serve(host, min_score, lock)
+    # Decided once: a source edit after the lock is taken must not start a build under a shared lock.
+    install = install_is_stale(WEB_DIR)
+    build = build_is_stale(WEB_DIR)
+    with _serve_lock(rebuild=install or build) as lock:
+        _serve(host, min_score, lock, install, build)
 
 
-def _serve(host: str, min_score: int, lock) -> None:
+def _serve(host: str, min_score: int, lock, install: bool, build: bool) -> None:
     data_dir = web_export.default_dir()
     # A snapshot the current web code can read is served at once; the app refreshes it after it starts.
     refresh_first = snapshot_is_stale(data_dir, WEB_DIR)
@@ -135,12 +138,16 @@ def _serve(host: str, min_score: int, lock) -> None:
         console.print("[dim]Refreshing dashboard data...[/dim]")
         export = subprocess.Popen([sys.executable, "-m", web_export.__name__, str(data_dir)])
     try:
-        if install_is_stale(WEB_DIR):
+        if install:
             _pnpm("install", "--frozen-lockfile")
-        if build_is_stale(WEB_DIR):
+        if build:
             console.print("[dim]Building the web app...[/dim]")
+            # Stamped with the build's start, read off the filesystem clock, so a source edited mid-build stays stale.
+            os.utime(lock.fileno())
+            started = os.stat(lock.fileno()).st_mtime_ns
             _pnpm("build")
             (WEB_DIR / BUILD_MARKER).touch()
+            os.utime(WEB_DIR / BUILD_MARKER, ns=(started, started))
         if export and export.wait():
             raise RefreshFailed("The dashboard data could not be refreshed; the error is above.")
     except BaseException:

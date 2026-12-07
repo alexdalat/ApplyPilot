@@ -325,3 +325,33 @@ def test_serve_starts_beside_a_running_dashboard_when_the_build_is_current(runni
     web_app.serve(0)
 
     assert _started_with(running_dashboard) == (PREVIOUS_SNAPSHOT, "1")
+
+
+def test_serve_never_builds_under_a_running_dashboard_when_sources_change_after_it_takes_the_lock(
+    running_dashboard, monkeypatch
+):
+    _write_previous_snapshot(running_dashboard)
+    built = running_dashboard / "built"
+    _script(running_dashboard / "bin" / "pnpm", f'#!/bin/sh\ntouch "{built}"\n')
+    monkeypatch.setenv("PATH", f"{running_dashboard / 'bin'}{os.pathsep}{os.environ['PATH']}")
+    snapshot_is_stale = web_app.snapshot_is_stale
+
+    # Stands in for a source edit (a git pull) landing just after serve() chose a shared lock.
+    def edit_sources_then_check(data_dir, web_dir):
+        _touch(web_dir / "app" / "page.tsx", SOURCES_AT + 2)
+        return snapshot_is_stale(data_dir, web_dir)
+
+    monkeypatch.setattr(web_app, "snapshot_is_stale", edit_sources_then_check)
+
+    web_app.serve(0)
+
+    assert not built.exists()
+
+
+def test_serve_leaves_the_build_stale_when_a_source_changes_during_it(dashboard, monkeypatch):
+    _write_previous_snapshot(dashboard)
+    _stale_build_with_pnpm(dashboard, monkeypatch, f'#!/bin/sh\ntouch "{web_app.WEB_DIR / "app" / "page.tsx"}"\n')
+
+    web_app.serve(0)
+
+    assert web_app.build_is_stale(web_app.WEB_DIR)
