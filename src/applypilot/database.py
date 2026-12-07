@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 from applypilot.config import DB_PATH
+from applypilot.posted_dates import iso_posted_at
 
 _log = logging.getLogger(__name__)
 
@@ -276,6 +277,8 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
 
     # Backfill `state` for any jobs still at the default (added 2026-04-24).
     backfill_states(conn)
+
+    normalize_posted_dates(conn)
 
     return conn
 
@@ -580,6 +583,31 @@ def state_history(conn: sqlite3.Connection, job_url: str) -> list[dict]:
             {"from_state": r[0], "to_state": r[1], "at": r[2],
              "reason": r[3], "metadata": r[4]}
             for r in rows]
+
+
+def normalize_posted_dates(conn: sqlite3.Connection) -> tuple[int, list[str]]:
+    """Rewrite stored posted_at values SQLite's datetime() cannot read as ISO 8601.
+
+    Returns how many were rewritten and the values no rule reads, which stay as they are.
+    """
+    rows = conn.execute(
+        "SELECT url, posted_at FROM jobs WHERE posted_at != '' AND datetime(posted_at) IS NULL"
+    ).fetchall()
+    rewrites, unreadable = [], []
+    for url, posted_at in rows:
+        try:
+            rewrites.append((iso_posted_at(posted_at), url))
+        except ValueError:
+            unreadable.append(posted_at)
+    if rewrites:
+        def _rewrite() -> None:
+            conn.executemany("UPDATE jobs SET posted_at = ? WHERE url = ?", rewrites)
+
+        write_with_retry(conn, _rewrite)
+    if unreadable:
+        _log.warning("%d posted_at value(s) match no date format and were left as stored, e.g. %r",
+                     len(unreadable), unreadable[:3])
+    return len(rewrites), unreadable
 
 
 def backfill_states(conn: sqlite3.Connection | None = None) -> dict[str, int]:

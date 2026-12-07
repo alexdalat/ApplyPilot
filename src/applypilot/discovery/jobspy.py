@@ -52,6 +52,7 @@ except Exception:
 from applypilot import config
 from applypilot.database import get_connection, init_db, write_with_retry
 from applypilot.discovery.location_match import matches_any
+from applypilot.posted_dates import iso_posted_at
 
 log = logging.getLogger(__name__)
 
@@ -215,17 +216,8 @@ def store_jobspy_results(conn: sqlite3.Connection, df, source_label: str) -> tup
             apply_url = _cell(row, "job_url_direct")
 
             # Capture posting date if available
-            date_posted_raw = row.get("date_posted")
-            posted_at = None
-            if date_posted_raw and str(date_posted_raw) not in ("nan", "None", ""):
-                try:
-                    dp = date_posted_raw
-                    if hasattr(dp, "isoformat"):
-                        posted_at = dp.isoformat()
-                    else:
-                        posted_at = str(dp)
-                except Exception:
-                    posted_at = None
+            date_posted = row.get("date_posted")
+            posted_at = None if str(date_posted) in _MISSING_CELL_TEXT else iso_posted_at(date_posted)
 
             initial_state = "enriched" if full_description else "discovered"
 
