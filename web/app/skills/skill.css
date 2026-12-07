@@ -46,6 +46,7 @@
   }
   .top {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 24px;
     padding: 14px 24px;
@@ -57,7 +58,8 @@
     white-space: nowrap;
   }
   .ttl {
-    flex: 1;
+    /* Below this width the KPIs move to their own line instead of covering the actions. */
+    flex: 1 1 320px;
     min-width: 0;
   }
   h1 {
@@ -70,8 +72,9 @@
   }
   .meta {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
+    gap: 4px 14px;
     color: var(--muted);
     font-size: 13px;
   }
