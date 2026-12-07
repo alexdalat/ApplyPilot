@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+import secrets
 import sys
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -32,7 +34,10 @@ WEB_DATA_DIR_NAME = "web_data"
 PIPELINE_FILE = "pipeline.json"
 SKILL_INDEX_FILE = "skills.json"
 SKILL_JOBS_DIR = "skills"
+DOCUMENTS_DIR = "documents"
 JSON_SUFFIX = ".json"
+PDF_SUFFIX = ".pdf"
+TEMP_SUFFIX = ".tmp"
 
 PREVIEW_CHARS = 280
 KEYWORDS_CHARS = 120
@@ -90,6 +95,30 @@ def _cover_letter_text(path: str | None) -> str | None:
     if not path or path.endswith(LEGACY_COVER_SUFFIX):
         return None
     return Path(path).with_suffix(".txt").read_text(encoding="utf-8")
+
+
+def _document_paths(job: dict) -> tuple[Path, Path | None]:
+    """Resume PDF of a tailored job, and its cover-letter PDF when the letter is one."""
+    letter = job["cover_letter_path"]
+    return (
+        config.tailored_document(job["tailored_resume_path"], "pdf"),
+        Path(letter) if letter and letter.endswith(PDF_SUFFIX) else None,
+    )
+
+
+def _publish(source: Path, docs_dir: Path) -> None:
+    """Hard-link `source` into `docs_dir` under its own name; a missing source raises."""
+    dest = docs_dir / source.name
+    if dest.exists() and os.path.samefile(source, dest):
+        return
+    # Linked under a temporary name and renamed, so a reader never sees the name missing.
+    tmp = docs_dir / f".{source.name}.{secrets.token_hex(8)}{TEMP_SUFFIX}"
+    os.link(source, tmp)
+    try:
+        os.replace(tmp, dest)
+    except BaseException:
+        tmp.unlink()
+        raise
 
 
 def _posted_at(value: str | None) -> str | None:
@@ -180,6 +209,7 @@ def _tailoring(view: JobView, master_at: str) -> dict | None:
 def skill_job(view: JobView, master_at: str) -> dict:
     """Highlighted JD and resume blocks for one job."""
     classes = skill_classes(view.match)
+    resume_pdf, letter_pdf = _document_paths(view.job) if view.resume_source == TAILORED_SOURCE else (None, None)
     return {
         **_job_header(view),
         "resumeSource": view.resume_source,
@@ -187,6 +217,8 @@ def skill_job(view: JobView, master_at: str) -> dict:
         "coverLetter": (
             _cover_letter_text(view.job["cover_letter_path"]) if view.resume_source == TAILORED_SOURCE else None
         ),
+        "resumePdf": resume_pdf.name if resume_pdf else None,
+        "coverLetterPdf": letter_pdf.name if letter_pdf else None,
         "skills": [
             {
                 "name": result.skill.name,
@@ -233,25 +265,32 @@ def _write_json(path: Path, data: dict) -> None:
     write_text_atomic(path, json.dumps(data, separators=(",", ":")))
 
 
-def _remove_stale_pages(jobs_dir: Path, current: set[str]) -> None:
+def _remove_stale_pages(directory: Path, current: set[str], suffix: str = JSON_SUFFIX) -> None:
     # Preview pages go too: the page rebuilds them from their sidecars, re-judging if the master changed.
-    for stale in jobs_dir.glob(f"*{JSON_SUFFIX}"):
+    for stale in directory.glob(f"*{suffix}"):
         if stale.name not in current:
-            # A concurrent export may have swept the same page first.
+            # A concurrent export may have swept the same file first.
             stale.unlink(missing_ok=True)
 
 
 def write_snapshot(out_dir: Path, client=None) -> None:
     jobs_dir = out_dir / SKILL_JOBS_DIR
     jobs_dir.mkdir(parents=True, exist_ok=True)
+    docs_dir = out_dir / DOCUMENTS_DIR
+    docs_dir.mkdir(exist_ok=True)
     views, pending = skill_views(client)
     master_at = master_changed_at(config.MASTER_RESUME_PATH)
     current = set()
+    documents = set()
     for view in views:
         name = view.stem + JSON_SUFFIX
         _write_json(jobs_dir / name, skill_job(view, master_at))
         current.add(name)
+        for source in filter(None, _document_paths(view.job)):
+            _publish(source, docs_dir)
+            documents.add(source.name)
     _remove_stale_pages(jobs_dir, current)
+    _remove_stale_pages(docs_dir, documents, PDF_SUFFIX)
     _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending, client))
     _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot())
 

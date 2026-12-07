@@ -59,7 +59,14 @@ def conn(tmp_db, monkeypatch, tmp_path):
     shutil.copy(MASTER, master)
     os.utime(master, (MASTER_MTIME, MASTER_MTIME))
     monkeypatch.setattr(config, "MASTER_RESUME_PATH", master)
+    monkeypatch.setattr(config, "RESUME_PDF_DIR", tmp_path / "resumes")
     return tmp_db()
+
+
+def _pdf(path: Path, label: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"%PDF-1.4 " + label.encode())
+    return path
 
 
 def _copy_trio(directory: Path, stem: str, with_skills: bool) -> Path:
@@ -67,6 +74,7 @@ def _copy_trio(directory: Path, stem: str, with_skills: bool) -> Path:
     for path in TRIO.glob(f"{STEM}*"):
         shutil.copy(path, directory / path.name.replace(STEM, stem))
     tailored = directory / f"{stem}.txt"
+    _pdf(config.tailored_document(tailored, "pdf"), f"resume {stem}")
     if with_skills:
         skills = skills_to_json(parse_skills(extract_json(LLM_REPLY)))
         sibling(tailored, SKILLS_SUFFIX).write_text(json.dumps(skills), encoding="utf-8")
@@ -79,7 +87,7 @@ def tailored_jobs(conn, seed_job, tmp_path):
     uncached = _copy_trio(tmp_path / "tr", "Jane_Doe_Backend_Engineer_0badf00d", with_skills=False)
     seed_job(conn, url_suffix="cached", title="Software Engineer", company="Grist",
              tailored_resume_path=str(cached), tailored_at=AFTER_MASTER, fit_score=9, state="ready_to_apply",
-             cover_letter_path=str(cached.parent / f"{STEM}_CL.pdf"))
+             cover_letter_path=str(_pdf(cached.parent / f"{STEM}_CL.pdf", "letter")))
     seed_job(conn, url_suffix="uncached", title="Backend Engineer", company="Plover",
              tailored_resume_path=str(uncached), tailored_at=AFTER_MASTER, fit_score=8, state="tailored",
              cover_letter_path=None)
@@ -432,3 +440,75 @@ def test_cli_skill_job_writes_the_preview_page(untailored, tmp_path, monkeypatch
 
     page = tmp_path / "web_data" / "skills" / f"{preview_stem(PREVIEW_URL)}.json"
     assert _read(page)["resumeSource"] == "master"
+
+
+DOCUMENTS = "documents"
+
+
+def test_write_snapshot_publishes_the_resume_and_letter_pdfs_named_on_the_page(tailored_jobs, tmp_path):
+    cached, _ = tailored_jobs
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    page = _read(out / "skills" / f"{STEM}.json")
+    assert (page["resumePdf"], page["coverLetterPdf"]) == (f"{STEM}.pdf", f"{STEM}_CL.pdf")
+    resume_source = config.tailored_document(cached, "pdf")
+    assert (out / DOCUMENTS / page["resumePdf"]).read_bytes() == resume_source.read_bytes()
+    assert (out / DOCUMENTS / page["coverLetterPdf"]).samefile(cached.parent / f"{STEM}_CL.pdf")
+
+
+def test_published_documents_are_links_to_the_sources(tailored_jobs, tmp_path):
+    cached, _ = tailored_jobs
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    assert (out / DOCUMENTS / f"{STEM}.pdf").samefile(config.tailored_document(cached, "pdf"))
+
+
+def test_a_replaced_resume_pdf_is_published_again(tailored_jobs, tmp_path):
+    cached, _ = tailored_jobs
+    out = tmp_path / "web_data"
+    web_export.write_snapshot(out, FakeClient())
+    source = config.tailored_document(cached, "pdf")
+    newer = _pdf(source.with_name("newer.pdf"), "re-tailored")
+    os.replace(newer, source)
+
+    web_export.write_snapshot(out, FakeClient())
+
+    assert (out / DOCUMENTS / f"{STEM}.pdf").read_bytes() == b"%PDF-1.4 re-tailored"
+
+
+def test_a_job_with_a_docx_letter_publishes_only_its_resume(tailored_jobs, conn, tmp_path):
+    conn.execute("UPDATE jobs SET cover_letter_path = ? WHERE tailored_resume_path = ?",
+                 (str(tmp_path / f"{STEM}_CL.docx"), str(tailored_jobs[0])))
+    conn.commit()
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    assert _read(out / "skills" / f"{STEM}.json")["coverLetterPdf"] is None
+    assert sorted(p.name for p in (out / DOCUMENTS).iterdir()) == [f"{STEM}.pdf"]
+
+
+def test_write_snapshot_removes_documents_no_page_offers(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    _pdf(out / DOCUMENTS / "Gone_Job_deadbeef.pdf", "gone")
+
+    web_export.write_snapshot(out, FakeClient())
+
+    assert sorted(p.name for p in (out / DOCUMENTS).iterdir()) == [f"{STEM}.pdf", f"{STEM}_CL.pdf"]
+
+
+def test_write_snapshot_raises_when_a_tailored_resume_has_no_pdf(tailored_jobs, tmp_path):
+    config.tailored_document(tailored_jobs[0], "pdf").unlink()
+
+    with pytest.raises(FileNotFoundError):
+        web_export.write_snapshot(tmp_path / "web_data", FakeClient())
+
+
+def test_skill_preview_offers_no_documents(untailored, tmp_path):
+    data = _preview(tmp_path, FakeClient())
+
+    assert (data["resumePdf"], data["coverLetterPdf"]) == (None, None)
