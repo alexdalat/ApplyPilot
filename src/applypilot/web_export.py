@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from applypilot import config
-from applypilot.database import get_connection, live_posting_clause
+from applypilot.database import _ANNOUNCED_DAY, get_connection, live_posting_clause
 from applypilot.employer import document_stem, employer_name
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
@@ -147,6 +147,13 @@ def _posted_at(value: str | None) -> str | None:
     return posted.astimezone(UTC).isoformat()
 
 
+def _announced_on(row) -> str:
+    """UTC day the job was announced, by the same rule that orders the stage queues (database._ANNOUNCED_AT)."""
+    if row["announced_on"] is None:
+        raise ValueError(f"job has no readable posting or discovery time: {row['url']}")
+    return row["announced_on"]
+
+
 def _job_card(row, skill_pages: Set[str]) -> dict:
     stage, tab = _classify_job(row)
     reasoning = (row["score_reasoning"] or "").split("\n")
@@ -169,6 +176,7 @@ def _job_card(row, skill_pages: Set[str]) -> dict:
         "coverLetter": _cover_letter_text(row["cover_letter_path"]),
         "postedAt": _posted_at(row["posted_at"]),
         "discoveredAt": row["discovered_at"],
+        "announcedOn": _announced_on(row),
     }
 
 
@@ -183,7 +191,7 @@ def pipeline_snapshot(skill_pages: Set[str] = frozenset()) -> dict:
     """
     live, params = live_posting_clause()
     rows = get_connection().execute(f"""
-        SELECT {_PIPELINE_COLUMNS} FROM jobs WHERE {live}
+        SELECT {_PIPELINE_COLUMNS}, {_ANNOUNCED_DAY} AS announced_on FROM jobs WHERE {live}
         ORDER BY fit_score DESC NULLS LAST, discovered_at DESC
     """, params).fetchall()
     return {

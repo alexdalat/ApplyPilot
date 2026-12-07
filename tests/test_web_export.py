@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from applypilot import config, llm, skill_dashboard, web_export
+from applypilot import config, database, llm, skill_dashboard, web_export
 from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
 from applypilot.skill_dashboard import PREVIEW_PREFIX, preview_dir, preview_stem
@@ -202,6 +202,41 @@ def test_pipeline_card_normalizes_each_scraper_posted_at_format(conn, seed_job, 
     seed_job(conn, title="Posted", posted_at=raw, **APPLIED, **PLAIN)
 
     assert _card(web_export.pipeline_snapshot(), "Posted")["postedAt"] == expected
+
+
+@pytest.mark.parametrize(
+    ("posted_at", "discovered_at", "announced"),
+    [
+        ("2026-08-01", "2026-08-07T10:00:00+00:00", "2026-08-01"),
+        (None, "2026-08-07T10:00:00+00:00", "2026-08-07"),
+        ("2026-09-01", "2026-08-07T10:00:00+00:00", "2026-08-07"),
+        ("1994-03-02", "2026-08-07T10:00:00+00:00", "1994-03-02"),
+        # Days are UTC, as in the stage queues: 21:00 in New York on the 29th is the 30th.
+        ("2026-06-29T21:00:00-04:00", "2026-08-07T10:00:00+00:00", "2026-06-30"),
+        (None, "2026-08-07T01:30:00+00:00", "2026-08-07"),
+    ],
+    ids=["posted-first", "no-posted", "posted-after-found", "junk-1994", "offset-crosses-utc-midnight", "utc-day"],
+)
+def test_pipeline_card_carries_the_day_the_job_was_announced(conn, seed_job, posted_at, discovered_at, announced):
+    seed_job(conn, title="Dated", posted_at=posted_at, discovered_at=discovered_at, **APPLIED, **PLAIN)
+
+    assert _card(web_export.pipeline_snapshot(), "Dated")["announcedOn"] == announced
+
+
+def test_a_named_month_posting_is_announced_on_its_day_once_stored_dates_are_normalized(conn, seed_job):
+    seed_job(conn, title="Amazon", posted_at="May  7, 2026", discovered_at="2026-08-07T10:00:00+00:00",
+             **APPLIED, **PLAIN)
+
+    database.normalize_posted_dates(conn)
+
+    assert _card(web_export.pipeline_snapshot(), "Amazon")["announcedOn"] == "2026-05-07"
+
+
+def test_pipeline_snapshot_raises_for_a_job_with_no_readable_time(conn, seed_job):
+    seed_job(conn, posted_at=None, discovered_at="sometime", **APPLIED, **PLAIN)
+
+    with pytest.raises(ValueError, match="no readable posting or discovery time"):
+        web_export.pipeline_snapshot()
 
 
 def test_pipeline_card_without_posted_at_carries_discovered_at(conn, seed_job):
