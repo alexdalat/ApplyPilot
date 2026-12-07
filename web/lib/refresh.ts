@@ -22,3 +22,26 @@ export function refreshFailure(error: unknown): string {
   }
   return error.message;
 }
+
+// One dropped request during a minutes-long export is noise; this many in a row means the server is gone.
+export const MAX_MISSED_POLLS = 5;
+
+/** Whether a status reply means the page is out of date: the job list moved past what it shows, or a run it saw in flight has ended (skill files land after the last job-list write). */
+export function needsRerender(
+  status: RefreshStatus,
+  shownSnapshotAt: number,
+  sawRunning: boolean,
+): boolean {
+  return (
+    status.snapshotAt !== shownSnapshotAt || (sawRunning && !status.running)
+  );
+}
+
+/** Consecutive status polls that got no reply, counting this one. */
+export function missedPolls(previous: number, replied: boolean): number {
+  return replied ? 0 : previous + 1;
+}
+
+export function pollingGivesUp(missed: number): boolean {
+  return missed >= MAX_MISSED_POLLS;
+}

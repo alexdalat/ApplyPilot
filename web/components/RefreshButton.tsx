@@ -1,15 +1,20 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { requestRefresh } from "@/app/actions";
 import {
+  missedPolls,
   NO_REPLY,
+  needsRerender,
+  pollingGivesUp,
   REFRESH_STATUS_PATH,
   type RefreshStatus,
 } from "@/lib/refresh";
 
 const POLL_MS = 2000;
+const BUTTON =
+  "rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
 
 async function fetchStatus(): Promise<RefreshStatus> {
   const reply = await fetch(REFRESH_STATUS_PATH, { cache: "no-store" });
@@ -17,45 +22,66 @@ async function fetchStatus(): Promise<RefreshStatus> {
   return reply.json();
 }
 
-export function RefreshButton() {
+/** Stands in while the server reads which snapshot the page was rendered from. */
+export function PendingRefreshButton() {
+  return (
+    <button type="button" disabled className={BUTTON}>
+      Refresh
+    </button>
+  );
+}
+
+export function RefreshButton({ renderedAt }: { renderedAt: number }) {
   const router = useRouter();
-  // The first poll finds a refresh the server started on its own at launch.
-  const [polling, setPolling] = useState(true);
   const [running, setRunning] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
-  const snapshotAt = useRef<number | null>(null);
+  const shownAt = useRef(renderedAt);
+  // Bumped to start a new polling loop; an older loop's replies are dropped.
+  const loop = useRef(0);
 
   useEffect(() => {
-    if (!polling) return;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    const poll = async () => {
-      const status = await fetchStatus().catch(() => null);
-      if (stopped) return;
-      if (status === null) {
-        setRunning(false);
-        setFailed(NO_REPLY);
-        setPolling(false);
-        return;
-      }
-      // The export writes the job list early and again at its end; each one is shown as it lands.
-      if (
-        snapshotAt.current !== null &&
-        status.snapshotAt !== snapshotAt.current
-      )
-        router.refresh();
-      snapshotAt.current = status.snapshotAt;
-      setRunning(status.running);
-      setFailed(status.failed);
-      if (status.running) timer = setTimeout(poll, POLL_MS);
-      else setPolling(false);
-    };
-    poll();
+    shownAt.current = renderedAt;
+  }, [renderedAt]);
+
+  const follow = useCallback(
+    (sawRunningAtStart: boolean) => {
+      const id = ++loop.current;
+      let sawRunning = sawRunningAtStart;
+      let missed = 0;
+      const poll = async () => {
+        const status = await fetchStatus().catch(() => null);
+        if (id !== loop.current) return;
+        missed = missedPolls(missed, status !== null);
+        if (status === null) {
+          if (!pollingGivesUp(missed)) {
+            setTimeout(poll, POLL_MS);
+            return;
+          }
+          setRunning(false);
+          setFailed(NO_REPLY);
+          return;
+        }
+        if (needsRerender(status, shownAt.current, sawRunning)) {
+          shownAt.current = status.snapshotAt;
+          router.refresh();
+        }
+        sawRunning = status.running;
+        setRunning(status.running);
+        setFailed(status.failed);
+        if (status.running) setTimeout(poll, POLL_MS);
+      };
+      poll();
+    },
+    [router],
+  );
+
+  useEffect(() => {
+    // The first poll finds a refresh the server started on its own at launch.
+    follow(false);
     return () => {
-      stopped = true;
-      clearTimeout(timer);
+      loop.current++;
     };
-  }, [polling, router]);
+  }, [follow]);
 
   return (
     <div className="flex items-center gap-3">
@@ -68,19 +94,20 @@ export function RefreshButton() {
         type="button"
         disabled={running}
         onClick={async () => {
+          loop.current++;
           setRunning(true);
           setFailed(null);
           const sent = await requestRefresh().then(
             () => true,
             () => false,
           );
-          if (sent) setPolling(true);
+          if (sent) follow(true);
           else {
             setRunning(false);
             setFailed(NO_REPLY);
           }
         }}
-        className="rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60"
+        className={BUTTON}
       >
         {running ? "Refreshing…" : "Refresh"}
       </button>

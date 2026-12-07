@@ -1,13 +1,24 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import { Suspense } from "react";
 import { NavLinks, PlainNavLinks } from "@/components/NavLink";
 import { PasteJob } from "@/components/PasteJob";
-import { RefreshButton } from "@/components/RefreshButton";
+import {
+  PendingRefreshButton,
+  RefreshButton,
+} from "@/components/RefreshButton";
+import { snapshotWrittenAt } from "@/lib/snapshot";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "ApplyPilot",
 };
+
+async function Refresh() {
+  // Read per request: the button compares its first status poll with the snapshot this render used.
+  await connection();
+  return <RefreshButton renderedAt={await snapshotWrittenAt()} />;
+}
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
@@ -24,7 +35,9 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <PasteJob />
-            <RefreshButton />
+            <Suspense fallback={<PendingRefreshButton />}>
+              <Refresh />
+            </Suspense>
           </div>
         </header>
         <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
