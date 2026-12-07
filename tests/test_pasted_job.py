@@ -16,6 +16,7 @@ from applypilot.pasted_job import NotTailored, PastedJob, link_candidates, parse
 from applypilot.scoring import cover_letter as cl
 from applypilot.scoring import pdf, tailor
 from applypilot.scoring.master_resume import load_master
+from applypilot.skill_match import SKILLS_SUFFIX, sibling, skills_current, skills_to_json
 from test_cover_batch_failures import LETTER
 from test_master_tailor import FIXTURE, FakeLLM, entry_json, needs_tex, reply
 
@@ -409,6 +410,33 @@ def test_a_resubmit_with_a_new_description_retailors_for_that_text(env, tailored
     row = _row(env, job["url"])
     assert (row["full_description"], row["title"]) == (edited, "Machine Learning Engineer")
     assert row["tailored_at"] > AFTER_MASTER
+
+
+@needs_tex
+def test_a_new_description_drops_the_job_skills_extracted_from_the_old_one(env, monkeypatch):
+    _use_llm(monkeypatch, _approving_llm())
+    first = pasted_job.tailor_pasted_job(_paste(link=LEVER_URL))
+    txt = Path(_row(env, first["url"])["tailored_resume_path"])
+    sibling(txt, SKILLS_SUFFIX).write_text(json.dumps(skills_to_json([])), encoding="utf-8")
+    _use_llm(monkeypatch, _approving_llm())
+
+    pasted_job.tailor_pasted_job(_paste(link=LEVER_URL, description=DESCRIPTION + " Also ship the data pipeline."))
+
+    assert not skills_current(txt)
+
+
+@needs_tex
+def test_a_retailor_for_the_same_description_keeps_the_extracted_job_skills(env, monkeypatch):
+    _use_llm(monkeypatch, _approving_llm())
+    first = pasted_job.tailor_pasted_job(_paste(link=LEVER_URL))
+    txt = Path(_row(env, first["url"])["tailored_resume_path"])
+    sibling(txt, SKILLS_SUFFIX).write_text(json.dumps(skills_to_json([])), encoding="utf-8")
+    os.utime(config.MASTER_RESUME_PATH, (datetime.now(UTC).timestamp() + 60,) * 2)
+    _use_llm(monkeypatch, _approving_llm())
+
+    pasted_job.tailor_pasted_job(_paste(link=LEVER_URL))
+
+    assert skills_current(txt)
 
 
 # ── cover letter ─────────────────────────────────────────────────────────

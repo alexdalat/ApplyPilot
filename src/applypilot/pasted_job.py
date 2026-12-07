@@ -16,6 +16,7 @@ from applypilot.discovery.url_normalize import canonicalize_application_url
 from applypilot.scoring import tailor
 from applypilot.scoring.master_resume import load_master
 from applypilot.scoring.master_tailor import STATUS_APPROVED
+from applypilot.skill_match import SKILLS_SUFFIX, sibling
 
 # Not manual://, which tracking owns for its email stubs.
 PASTED_SCHEME = "pasted://"
@@ -181,6 +182,10 @@ def _save_tailored(conn, url: str, before: dict | None, job: PastedJob, result: 
         )
     for tmp, final in result["staged"]:
         os.replace(tmp, final)
+    if not row or row["tailored_resume_path"] != result["path"] or (
+            _collapsed(row["full_description"] or "") != _collapsed(job.description)):
+        # The JD skills beside this resume came from another description; the export re-extracts them.
+        sibling(Path(result["path"]), SKILLS_SUFFIX).unlink(missing_ok=True)
     tailor._mark_tailor_result(conn, url, STATUS_APPROVED, result["path"], links=result["links"],
                                attempts=result["attempts"], now=now)
     transition_state(conn, url, MANUAL_STATE, reason=PASTE_REASON, force=True)
