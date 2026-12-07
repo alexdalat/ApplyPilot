@@ -1,4 +1,5 @@
-import { readFile, stat } from "node:fs/promises";
+import { constants } from "node:fs";
+import { open, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { PipelineSnapshot, SkillIndex, SkillJob } from "./types";
 
@@ -7,6 +8,8 @@ const SKILL_INDEX_FILE = "skills.json";
 const SKILL_JOBS_DIR = "skills";
 const DOCUMENTS_DIR = "documents";
 const PDF_SUFFIX = ".pdf";
+// The export publishes hard links, so a symlink here was put there by something else.
+const NOT_PUBLISHED = new Set(["ENOENT", "ELOOP"]);
 // Tailored-resume stems: letters, digits, underscores, dots and dashes, never a path.
 const STEM = /^[A-Za-z0-9][\w.-]*$/;
 
@@ -73,10 +76,17 @@ export function isDocumentName(name: string): boolean {
 /** A PDF the export published under `documents/`, or null when `name` is not one. */
 export async function readDocument(name: string): Promise<Buffer | null> {
   if (!isDocumentName(name)) return null;
+  const file = path.join(dataDir(), DOCUMENTS_DIR, name);
   try {
-    return await readFile(path.join(dataDir(), DOCUMENTS_DIR, name));
+    const handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
+    try {
+      return await handle.readFile();
+    } finally {
+      await handle.close();
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    if (NOT_PUBLISHED.has((error as NodeJS.ErrnoException).code ?? ""))
+      return null;
     throw error;
   }
 }

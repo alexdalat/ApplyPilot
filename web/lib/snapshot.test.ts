@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -105,6 +105,16 @@ describe("readDocument", () => {
     await mkdir(path.join(dir, "documents"));
     await writeFile(path.join(dir, "secret.pdf"), "%PDF-1.7");
     expect(await readDocument("../secret.pdf")).toBeNull();
+  });
+
+  it("does not follow a symlink in the documents directory", async () => {
+    await mkdir(path.join(dir, "documents"));
+    await writeFile(path.join(dir, "secret.json"), '{"key":1}');
+    await symlink(
+      path.join(dir, "secret.json"),
+      path.join(dir, "documents", "Jane_Doe_x.pdf"),
+    );
+    expect(await readDocument("Jane_Doe_x.pdf")).toBeNull();
   });
 });
 
