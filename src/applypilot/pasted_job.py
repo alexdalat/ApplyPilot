@@ -25,6 +25,8 @@ PASTED_STRATEGY = "pasted"
 PASTE_REASON = "dashboard paste"
 PASTE_FIELDS = ("title", "company", "link", "description", "coverLetter")
 REQUIRED_TEXT_FIELDS = ("title", "company", "description")
+# Their whitespace collapses to single spaces: the title names the resume files, which the web serves by name.
+ONE_LINE_FIELDS = ("title", "company")
 URL_HASH_CHARS = 16
 WEB_SCHEMES = ("http://", "https://")
 MANUAL_STATE = "manual_only"
@@ -60,7 +62,7 @@ def parse_pasted_job(data: dict) -> PastedJob:
     for field in ("title", "company", "link", "description"):
         if not isinstance(data[field], str):
             raise ValueError(f"{field} must be a string")
-        text[field] = data[field].strip()
+        text[field] = _collapsed(data[field]) if field in ONE_LINE_FIELDS else data[field].strip()
     for field in REQUIRED_TEXT_FIELDS:
         if not text[field]:
             raise ValueError(f"{field} is empty")

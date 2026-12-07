@@ -126,6 +126,13 @@ def test_parse_pasted_job_strips_the_text_fields():
     assert parse_pasted_job(_payload()) == _paste(cover_letter=True)
 
 
+def test_parse_pasted_job_puts_the_title_and_company_on_one_line():
+    # A tab or line break would end up in the resume's file name, which the web app refuses to serve.
+    job = parse_pasted_job(_payload(title="Machine\tLearning\n Engineer", company="North\x1fwind\r\nLabs"))
+
+    assert (job.title, job.company) == ("Machine Learning Engineer", "North wind Labs")
+
+
 @pytest.mark.parametrize(
     ("overrides", "field"),
     [
