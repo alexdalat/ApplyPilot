@@ -157,8 +157,8 @@ _MISSING_CELL_TEXT = ("nan", "NaT", "None", "")
 
 
 def _cell(row, key: str) -> str | None:
-    """A DataFrame cell as text; None when jobspy left it empty (NaN or None, depending on version)."""
-    text = str(row.get(key, ""))
+    """A DataFrame cell as stripped text; None when jobspy left it blank (NaN or None, depending on version)."""
+    text = str(row.get(key, "")).strip()
     return None if text in _MISSING_CELL_TEXT else text
 
 

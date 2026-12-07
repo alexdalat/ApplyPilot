@@ -112,3 +112,21 @@ def test_enrichment_keeps_the_employer_discovery_stored(tmp_db, seed_job):
     _enrich(conn, row["url"], "Oddball")
 
     assert _company(conn, row["url"]) == "Oddball Inc"
+
+
+@pytest.mark.parametrize("blank", ["   ", float("nan"), "nan"])
+def test_jobspy_stores_no_employer_for_a_blank_company(tmp_db, blank):
+    conn = tmp_db()
+
+    store_jobspy_results(conn, _listing(blank), "q")
+
+    assert _company(conn, LISTING_URL) is None
+
+
+def test_jobspy_names_a_listing_found_again_after_a_blank_company(tmp_db):
+    conn = tmp_db()
+    store_jobspy_results(conn, _listing("  "), "q")
+
+    store_jobspy_results(conn, _listing("Eccalon"), "q")
+
+    assert _company(conn, LISTING_URL) == "Eccalon"
