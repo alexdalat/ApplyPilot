@@ -126,6 +126,12 @@ describe("filterPipeline", () => {
     });
   });
 
+  it("counts the selected stage as zero when the other filters leave none of it", () => {
+    const view = run(JOBS, { stage: "cover_ready", query: "grist" });
+    expect(view.jobs).toEqual([]);
+    expect(view.stageCounts).toEqual({ scored_high: 1, cover_ready: 0 });
+  });
+
   it("searches title, company, site, location and keywords case-insensitively", () => {
     expect(titles(run(JOBS, { query: "grist" }).jobs)).toEqual([
       "Backend Engineer",

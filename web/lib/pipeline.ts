@@ -76,7 +76,9 @@ export function filterPipeline(
     Tab,
     number
   >;
-  const stageCounts: Record<string, number> = {};
+  // The selected stage keeps its chip at 0, so the filter that emptied the list stays visible.
+  const stageCounts: Record<string, number> =
+    filters.stage === null ? {} : { [filters.stage]: 0 };
   const dayCounts: Record<string, number> = {};
   const needle = filters.query.toLocaleLowerCase();
   const selected: JobCard[] = [];
