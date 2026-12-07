@@ -55,7 +55,7 @@ function readFilters(
   }
 }
 
-const TOUCH = "inline-flex min-h-10 items-center";
+const TOUCH = "inline-flex min-h-10 items-center gap-1";
 
 function chipClass(on: boolean): string {
   return `${TOUCH} rounded-full border px-3 text-[12.5px] ${on ? "border-accent bg-soft text-ink" : "border-transparent bg-soft text-muted hover:text-ink"}`;

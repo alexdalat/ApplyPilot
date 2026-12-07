@@ -66,7 +66,7 @@ export function JobCardView({
             href={job.url}
             target="_blank"
             rel="noopener"
-            className="font-medium leading-snug text-ink hover:underline"
+            className="flex min-h-10 items-center font-medium leading-snug text-ink hover:underline sm:block sm:min-h-0"
           >
             {job.title}
           </a>
