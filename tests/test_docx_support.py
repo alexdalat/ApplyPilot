@@ -6,11 +6,9 @@ Covers:
 - convert_to_pdf with invalid doc_format raises ValueError
 - batch_convert respects doc_format parameter
 - render_docx produces a DOCX with expected sections
-- build_prompt uses correct file extensions for docx format
 """
 
 import sys
-import shutil
 from pathlib import Path
 from unittest.mock import patch
 
@@ -224,64 +222,6 @@ class TestBatchConvertDocx:
         import pytest
         with pytest.raises(ValueError, match="Invalid doc_format"):
             batch_convert(doc_format="rtf")
-
-
-class TestBuildPromptDocx:
-    """Tests for build_prompt doc_format parameter and file resolution logic."""
-
-    def test_docx_file_resolution(self, tmp_path):
-        """With doc_format='docx', build_prompt resolves .docx files and copies with correct extension."""
-        resume_txt = tmp_path / "resume.txt"
-        resume_txt.write_text(SAMPLE_RESUME, encoding="utf-8")
-        resume_docx = tmp_path / "resume.docx"
-        resume_docx.write_text("fake docx content", encoding="utf-8")
-
-        dest_dir = tmp_path / "workers" / "current"
-        dest_dir.mkdir(parents=True, exist_ok=True)
-
-        # Simulate the file resolution logic from build_prompt
-        doc_ext = ".docx"
-        src_doc = Path(str(resume_txt)).with_suffix(doc_ext).resolve()
-        assert src_doc.exists(), "Source .docx should exist"
-
-        name_slug = "John_Doe"
-        upload_doc = dest_dir / f"{name_slug}_Resume{doc_ext}"
-        shutil.copy(str(src_doc), str(upload_doc))
-
-        assert upload_doc.exists()
-        assert upload_doc.suffix == ".docx"
-        assert upload_doc.name == "John_Doe_Resume.docx"
-
-    def test_pdf_file_resolution(self, tmp_path):
-        """With doc_format='pdf', build_prompt resolves .pdf files."""
-        resume_txt = tmp_path / "resume.txt"
-        resume_txt.write_text(SAMPLE_RESUME, encoding="utf-8")
-        resume_pdf = tmp_path / "resume.pdf"
-        resume_pdf.write_text("fake pdf content", encoding="utf-8")
-
-        doc_ext = ".pdf"
-        src_doc = Path(str(resume_txt)).with_suffix(doc_ext).resolve()
-        assert src_doc.exists(), "Source .pdf should exist"
-
-    def test_prompt_format_strings(self):
-        """Verify format string interpolation produces correct labels."""
-        # Simulate the f-string logic used in the prompt template
-        for fmt, expected_label in [("pdf", "PDF"), ("docx", "DOCX")]:
-            doc_format = fmt
-            resume_line = f"Resume {doc_format.upper()} (upload this): /path/to/file.{doc_format}"
-            cl_line = f"Cover Letter {doc_format.upper()} (upload if asked): /path/to/file.{doc_format}"
-
-            assert expected_label in resume_line
-            assert f".{fmt}" in resume_line
-            assert expected_label in cl_line
-
-    def test_build_prompt_signature_has_doc_format(self):
-        """build_prompt accepts doc_format parameter with 'pdf' default."""
-        import inspect
-        from applypilot.apply.prompt import build_prompt
-        sig = inspect.signature(build_prompt)
-        assert "doc_format" in sig.parameters
-        assert sig.parameters["doc_format"].default == "pdf"
 
 
 class TestValidDocFormats:

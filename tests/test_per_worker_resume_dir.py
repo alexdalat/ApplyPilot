@@ -224,3 +224,21 @@ class TestUploadNames:
 
         assert _uploads(apply_worker_dir / "worker-0") == ["Test_User_Resume.pdf"]
         assert str(apply_worker_dir / "worker-0" / "Test_User_Resume.pdf") in prompt
+
+    def test_docx_mode_uploads_the_docx_documents_the_prompt_names(self, tmp_path, monkeypatch):
+        apply_worker_dir = _setup_paths(tmp_path, monkeypatch)
+        _mock_db_calls(monkeypatch)
+        from applypilot.apply.prompt import build_prompt
+        letter = _cover_letter(tmp_path)
+        letter.with_suffix(".docx").write_bytes(b"fake-letter-docx")
+        job = {**_build_job(_make_resume(tmp_path, "docx")), "cover_letter_path": str(letter)}
+
+        prompt = build_prompt(job, tailored_resume="x", worker_id=0, doc_format="docx")
+
+        worker_dir = apply_worker_dir / "worker-0"
+        resume, letter_upload = worker_dir / "Test_User-Acme_Corp.docx", worker_dir / "Test_User-Acme_Corp-Cover_Letter.docx"
+        assert sorted(p.name for p in worker_dir.iterdir()) == [letter_upload.name, resume.name]
+        assert resume.read_bytes() == b"fake-doc-content"
+        assert letter_upload.read_bytes() == b"fake-letter-docx"
+        assert f"Resume DOCX (upload this): {resume}" in prompt
+        assert f"Cover Letter DOCX (upload if asked): {letter_upload}" in prompt
