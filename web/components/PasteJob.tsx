@@ -8,7 +8,7 @@ import type { PasteOutcome } from "@/lib/paste";
 import { NO_REPLY } from "@/lib/refresh";
 
 const PILL =
-  "whitespace-nowrap rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
+  "inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
 const FIELD =
   "rounded-md border border-line bg-panel px-3 py-1.5 text-[13px] text-ink";
 const LABEL = "flex flex-col gap-1 text-[12.5px] text-muted";

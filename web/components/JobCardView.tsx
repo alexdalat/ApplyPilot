@@ -38,48 +38,46 @@ export function JobCardView({
       className="flex flex-col gap-1.5 rounded-[10px] border border-line border-l-[3px] bg-panel p-3.5"
       style={{ borderLeftColor: stage.bg }}
     >
-      <div className="flex items-start gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {job.score !== null && (
           <span
-            className="mt-0.5 shrink-0 rounded-full px-2 text-[12px] font-bold text-white"
+            className="rounded-full px-2 text-[12px] font-bold text-white"
             style={{ background: scoreColor(job.score) }}
           >
             {job.score}
           </span>
         )}
+        {age && <span className="text-[12px] text-muted">{age}</span>}
         <span
-          className="mt-0.5 shrink-0 rounded px-1.5 text-[11px] font-semibold"
+          className="rounded px-1.5 text-[11px] font-semibold"
           style={{ background: stage.bg, color: stage.fg }}
         >
           {stage.label}
         </span>
-        <div className="flex min-w-0 flex-col">
-          {job.company && (
-            <span className="text-[15px] font-bold leading-snug text-ink">
-              {job.company}
-            </span>
-          )}
-          {isWebUrl(job.url) ? (
-            <a
-              href={job.url}
-              target="_blank"
-              rel="noopener"
-              className="font-medium leading-snug text-ink hover:underline"
-            >
-              {job.title}
-            </a>
-          ) : (
-            <span className="font-medium leading-snug text-ink">
-              {job.title}
-            </span>
-          )}
-        </div>
+      </div>
+      <div className="flex min-w-0 flex-col">
+        {job.company && (
+          <span className="text-[15px] font-bold leading-snug text-ink">
+            {job.company}
+          </span>
+        )}
+        {isWebUrl(job.url) ? (
+          <a
+            href={job.url}
+            target="_blank"
+            rel="noopener"
+            className="font-medium leading-snug text-ink hover:underline"
+          >
+            {job.title}
+          </a>
+        ) : (
+          <span className="font-medium leading-snug text-ink">{job.title}</span>
+        )}
       </div>
       <div className="flex flex-wrap gap-1.5">
         {source && <Tag>{source}</Tag>}
         {job.location && <Tag>{job.location}</Tag>}
         {job.salary && <Tag>{job.salary}</Tag>}
-        {age && <Tag>{age}</Tag>}
       </div>
       {job.keywords && <p className="text-[12.5px] text-ink">{job.keywords}</p>}
       {job.reasoning && (
@@ -88,14 +86,24 @@ export function JobCardView({
       {job.preview && (
         <p className="line-clamp-3 text-[12.5px] text-muted">{job.preview}</p>
       )}
-      <div className="mt-auto flex gap-3 pt-1 text-[12.5px] font-medium">
+      <div className="mt-auto flex flex-wrap gap-x-4 text-[12.5px] font-medium">
         {job.applicationUrl && (
-          <a href={job.applicationUrl} target="_blank" rel="noopener">
+          <a
+            href={job.applicationUrl}
+            target="_blank"
+            rel="noopener"
+            className="inline-flex min-h-10 items-center"
+          >
             Apply ↗
           </a>
         )}
         {job.skillStem && (
-          <Link href={`/skills/${job.skillStem}`}>Skill match →</Link>
+          <Link
+            href={`/skills/${job.skillStem}`}
+            className="inline-flex min-h-10 items-center"
+          >
+            Skill match →
+          </Link>
         )}
         {job.coverLetter && (
           <CoverLetter

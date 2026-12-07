@@ -20,7 +20,7 @@ export function CoverLetter({
       <button
         type="button"
         onClick={() => dialog.current?.showModal()}
-        className="font-medium text-accent hover:underline"
+        className="inline-flex min-h-10 items-center font-medium text-accent hover:underline"
       >
         Cover letter
       </button>

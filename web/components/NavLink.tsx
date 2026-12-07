@@ -18,7 +18,7 @@ function Links({ pathname }: { pathname: string | null }) {
     <Link
       key={href}
       href={href}
-      className={`rounded-md px-2.5 py-1 text-[13px] font-medium ${isActive(href, pathname) ? "bg-soft text-ink" : "text-muted hover:text-ink"}`}
+      className={`inline-flex min-h-10 items-center rounded-md px-2.5 text-[13px] font-medium ${isActive(href, pathname) ? "bg-soft text-ink" : "text-muted hover:text-ink"}`}
     >
       {label}
     </Link>

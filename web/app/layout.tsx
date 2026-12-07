@@ -24,7 +24,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="en">
       <body className="flex flex-col">
-        <header className="flex flex-wrap items-center gap-3 border-b border-line bg-panel px-6 py-2">
+        <header className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-line bg-panel px-3 py-1 sm:px-6">
           <span className="mr-3 text-[14px] font-bold tracking-tight">
             ApplyPilot
           </span>
@@ -33,7 +33,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <NavLinks />
             </Suspense>
           </nav>
-          <div className="ml-auto flex items-center gap-2">
+          <div className="ml-auto flex min-w-0 items-center gap-2">
             <PasteJob />
             <Suspense fallback={<PendingRefreshButton />}>
               <Refresh />
