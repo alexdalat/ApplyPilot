@@ -23,6 +23,7 @@ function job(title: string, overrides: Partial<JobCard>): JobCard {
     coverLetter: null,
     postedAt: null,
     discoveredAt: null,
+    announcedOn: "2026-12-01",
     ...overrides,
   };
 }
@@ -35,8 +36,9 @@ const JOBS: JobCard[] = [
     stage: "scored_high",
     company: "Plover",
     location: "Seattle, WA",
+    keywords: "Kafka, Spark",
   }),
-  job("Fresh listing", { score: null, stage: "enriched" }),
+  job("Fresh listing", { score: null, stage: "enriched", site: "greenhouse" }),
   job("Weak fit", { score: 4, stage: "scored", tab: "archive" }),
   job("Offer", {
     score: 6,
@@ -46,10 +48,18 @@ const JOBS: JobCard[] = [
   }),
 ];
 
-const filters = (changes: Partial<PipelineFilters>) => ({
+const TODAY = "2026-12-07";
+// Snapshot order unless a test asks for newest first.
+const filters = (changes: Partial<PipelineFilters>): PipelineFilters => ({
   ...defaultFilters(0),
+  sort: "fit",
   ...changes,
 });
+const run = (
+  jobs: JobCard[],
+  changes: Partial<PipelineFilters>,
+  pageSize?: number,
+) => filterPipeline(jobs, filters(changes), TODAY, pageSize);
 const titles = (jobs: JobCard[]) => jobs.map((j) => j.title);
 
 describe("passesMinScore", () => {
@@ -75,7 +85,7 @@ describe("passesMinScore", () => {
 
 describe("filterPipeline", () => {
   it("lists the selected tab in snapshot order", () => {
-    const view = filterPipeline(JOBS, filters({}));
+    const view = run(JOBS, {});
     expect(titles(view.jobs)).toEqual([
       "Backend Engineer",
       "Ready to apply",
@@ -91,7 +101,7 @@ describe("filterPipeline", () => {
   });
 
   it("counts what the min score hides and leaves it out of the tab counts", () => {
-    const view = filterPipeline(JOBS, filters({ minScore: 8 }));
+    const view = run(JOBS, { minScore: 8 });
     expect(titles(view.jobs)).toEqual([
       "Backend Engineer",
       "Ready to apply",
@@ -107,7 +117,7 @@ describe("filterPipeline", () => {
   });
 
   it("counts stages within the tab before the stage filter applies", () => {
-    const view = filterPipeline(JOBS, filters({ stage: "cover_ready" }));
+    const view = run(JOBS, { stage: "cover_ready" });
     expect(titles(view.jobs)).toEqual(["Ready to apply"]);
     expect(view.stageCounts).toEqual({
       scored_high: 2,
@@ -116,26 +126,143 @@ describe("filterPipeline", () => {
     });
   });
 
-  it("searches title, company and location case-insensitively", () => {
-    expect(
-      titles(filterPipeline(JOBS, filters({ query: "grist" })).jobs),
-    ).toEqual(["Backend Engineer"]);
-    expect(
-      titles(filterPipeline(JOBS, filters({ query: "SEATTLE" })).jobs),
-    ).toEqual(["Data Engineer"]);
-    expect(filterPipeline(JOBS, filters({ query: "nowhere" })).matching).toBe(
-      0,
-    );
+  it("searches title, company, site, location and keywords case-insensitively", () => {
+    expect(titles(run(JOBS, { query: "grist" }).jobs)).toEqual([
+      "Backend Engineer",
+    ]);
+    expect(titles(run(JOBS, { query: "SEATTLE" }).jobs)).toEqual([
+      "Data Engineer",
+    ]);
+    expect(titles(run(JOBS, { query: "GreenHouse" }).jobs)).toEqual([
+      "Fresh listing",
+    ]);
+    expect(titles(run(JOBS, { query: "kafka" }).jobs)).toEqual([
+      "Data Engineer",
+    ]);
+    expect(run(JOBS, { query: "nowhere" }).matching).toBe(0);
+  });
+
+  it("counts only search matches on every tab and stage", () => {
+    const jobs = [
+      job("Rust developer", { score: 9, stage: "scored_high" }),
+      job("Go developer", { score: 9, stage: "scored_high" }),
+      job("Rust intern", { score: 3, stage: "scored", tab: "archive" }),
+      job("Rust lead", {
+        score: 2,
+        stage: "track_offer",
+        tab: "tracking",
+        alwaysShown: true,
+      }),
+      job("Platform engineer", {
+        score: 8,
+        stage: "manual_only",
+        keywords: "Rust, Tokio",
+      }),
+    ];
+    const view = run(jobs, { query: "rust" });
+    expect(view.tabCounts).toEqual({
+      active: 2,
+      archive: 1,
+      applied: 0,
+      tracking: 1,
+    });
+    expect(view.stageCounts).toEqual({ scored_high: 1, manual_only: 1 });
   });
 
   it("pages through the matches", () => {
-    const second = filterPipeline(JOBS, filters({ page: 2 }), 3);
+    const second = run(JOBS, { page: 2 }, 3);
     expect(titles(second.jobs)).toEqual(["Fresh listing"]);
     expect(second.matching).toBe(4);
     expect(second.pages).toBe(2);
   });
 
   it("reports one page when nothing matches", () => {
-    expect(filterPipeline([], filters({})).pages).toBe(1);
+    expect(run([], {}).pages).toBe(1);
+  });
+});
+
+describe("filterPipeline newest first", () => {
+  const newest = (
+    jobs: JobCard[],
+    changes: Partial<PipelineFilters> = {},
+    pageSize?: number,
+  ) => run(jobs, { sort: "newest", ...changes }, pageSize);
+
+  it("orders by announced day, then score with unscored last, then snapshot order", () => {
+    const jobs = [
+      job("Old strong", { announcedOn: "2026-12-01", score: 10 }),
+      job("New unscored", { announcedOn: "2026-12-07", score: null }),
+      job("New weak", { announcedOn: "2026-12-07", score: 5 }),
+      job("New strong A", { announcedOn: "2026-12-07", score: 9 }),
+      job("New strong B", { announcedOn: "2026-12-07", score: 9 }),
+      job("Middle", { announcedOn: "2026-12-05", score: 6 }),
+    ];
+    expect(titles(newest(jobs).jobs)).toEqual([
+      "New strong A",
+      "New strong B",
+      "New weak",
+      "New unscored",
+      "Middle",
+      "Old strong",
+    ]);
+  });
+
+  it("leaves the snapshot order alone under best fit", () => {
+    const jobs = [
+      job("Old", { announcedOn: "2026-11-01" }),
+      job("New", { announcedOn: "2026-12-07" }),
+    ];
+    expect(titles(run(jobs, { sort: "fit" }).jobs)).toEqual(["Old", "New"]);
+  });
+
+  it("counts each day's matches across every page", () => {
+    const jobs = [
+      job("A", { announcedOn: "2026-12-07" }),
+      job("B", { announcedOn: "2026-12-07" }),
+      job("C", { announcedOn: "2026-12-07" }),
+      job("D", { announcedOn: "2026-12-06" }),
+      job("E", { announcedOn: "2026-12-06", stage: "scored_high" }),
+    ];
+    const second = newest(jobs, { page: 2, stage: "enriched" }, 2);
+    expect(titles(second.jobs)).toEqual(["C", "D"]);
+    expect(second.dayCounts).toEqual({ "2026-12-07": 3, "2026-12-06": 1 });
+  });
+});
+
+describe("filterPipeline posted window", () => {
+  const jobs = [
+    job("Today", { announcedOn: "2026-12-07", score: 9 }),
+    job("Yesterday", { announcedOn: "2026-12-06", score: 9 }),
+    job("Two days ago", { announcedOn: "2026-12-05", score: 9 }),
+    job("Old applied", {
+      announcedOn: "2026-11-01",
+      score: 2,
+      stage: "track_offer",
+      tab: "tracking",
+      alwaysShown: true,
+    }),
+  ];
+
+  it("keeps only today for one day", () => {
+    expect(titles(run(jobs, { days: 1 }).jobs)).toEqual(["Today"]);
+  });
+
+  it("keeps today and yesterday for two days", () => {
+    expect(titles(run(jobs, { days: 2 }).jobs)).toEqual(["Today", "Yesterday"]);
+  });
+
+  it("applies to jobs the score gate always shows", () => {
+    const view = run(jobs, { days: 7, minScore: 8, tab: "tracking" });
+    expect(view.jobs).toEqual([]);
+    expect(view.tabCounts.tracking).toBe(0);
+  });
+
+  it("shapes the tab counts", () => {
+    expect(run(jobs, { days: 2 }).tabCounts).toEqual({
+      active: 2,
+      archive: 0,
+      applied: 0,
+      tracking: 0,
+    });
   });
 });

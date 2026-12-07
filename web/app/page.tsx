@@ -1,9 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Suspense } from "react";
+import { Fragment, Suspense } from "react";
 import { FilterBar } from "@/components/FilterBar";
 import { JobCardView } from "@/components/JobCardView";
 import { Loading } from "@/components/Loading";
+import { dayLabel, localDay } from "@/lib/days";
 import {
   defaultFilters,
   filtersHref,
@@ -28,6 +29,7 @@ const ACTIVE_STAGE_ORDER = [
   "blocked_technical",
   "enriched",
   "scored_high",
+  "manual_only",
   "tailored",
   "cover_ready",
 ];
@@ -43,9 +45,10 @@ export default function Page({ searchParams }: PageProps<"/">) {
 function readFilters(
   params: Awaited<PageProps<"/">["searchParams"]>,
   defaults: PipelineFilters,
+  stages: readonly string[],
 ): PipelineFilters {
   try {
-    return parseFilters(params, defaults);
+    return parseFilters(params, defaults, stages);
   } catch (error) {
     if (error instanceof InvalidFilter) notFound();
     throw error;
@@ -61,10 +64,11 @@ async function Overview({
 }: Pick<PageProps<"/">, "searchParams">) {
   const params = await searchParams;
   const defaults = defaultFilters(initialMinScore());
-  const filters = readFilters(params, defaults);
   const snapshot = await getPipeline();
-  const view = filterPipeline(snapshot.jobs, filters);
+  const filters = readFilters(params, defaults, Object.keys(snapshot.stages));
   const now = new Date();
+  const today = localDay(now);
+  const view = filterPipeline(snapshot.jobs, filters, today);
   const href = (changes: Partial<PipelineFilters>) =>
     filtersHref(filters, { page: 1, ...changes }, defaults);
   const funnelMax = Math.max(1, ...snapshot.funnel.map((step) => step.count));
@@ -127,7 +131,7 @@ async function Overview({
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Search params keep this segment's state, so remount to reset the uncontrolled inputs to the URL after back/forward. */}
         <FilterBar
-          key={`${filters.tab}|${filters.stage ?? ""}|${filters.minScore}|${filters.query}`}
+          key={`${filters.tab}|${filters.stage ?? ""}|${filters.minScore}|${filters.days ?? ""}|${filters.sort}|${filters.query}`}
           filters={filters}
         />
         <span className="text-[12.5px] text-muted tabular-nums">
@@ -156,16 +160,28 @@ async function Overview({
         ))}
       </div>
 
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-3">
-        {view.jobs.map((job) => (
-          <JobCardView
-            key={job.url}
-            job={job}
-            stage={snapshot.stages[job.stage]}
-            now={now}
-          />
-        ))}
-      </div>
+      {view.jobs.length > 0 && (
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(400px,1fr))] gap-3">
+          {view.jobs.map((job, i) => (
+            <Fragment key={job.url}>
+              {filters.sort === "newest" &&
+                job.announcedOn !== view.jobs[i - 1]?.announcedOn && (
+                  <h2 className="col-span-full mt-2 border-b border-line pb-1 text-[13px] font-semibold text-muted first:mt-0">
+                    {dayLabel(job.announcedOn, today)} ·{" "}
+                    <span className="tabular-nums">
+                      {view.dayCounts[job.announcedOn].toLocaleString()}
+                    </span>
+                  </h2>
+                )}
+              <JobCardView
+                job={job}
+                stage={snapshot.stages[job.stage]}
+                now={now}
+              />
+            </Fragment>
+          ))}
+        </div>
+      )}
 
       {view.pages > 1 && (
         <nav className="flex items-center justify-center gap-4 text-[13px]">

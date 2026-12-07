@@ -3,17 +3,21 @@ import {
   defaultFilters,
   filtersHref,
   InvalidFilter,
+  type PipelineFilters,
   parseFilters,
 } from "./filters";
 
 const defaults = defaultFilters(7);
+const STAGES = ["scored", "scored_high", "manual_only", "track_offer"];
 
 describe("parseFilters", () => {
   it("uses the defaults, including the launch min score, for an empty query", () => {
-    expect(parseFilters({}, defaults)).toEqual({
+    expect(parseFilters({}, defaults, STAGES)).toEqual({
       tab: "active",
       stage: null,
       minScore: 7,
+      days: null,
+      sort: "newest",
       query: "",
       page: 1,
     });
@@ -24,31 +28,47 @@ describe("parseFilters", () => {
       tab: "archive",
       stage: "scored",
       min: "0",
+      days: "14",
+      sort: "fit",
       q: "  grist ",
       page: "3",
     };
-    expect(parseFilters(params, defaults)).toEqual({
+    expect(parseFilters(params, defaults, STAGES)).toEqual({
       tab: "archive",
       stage: "scored",
       minScore: 0,
+      days: 14,
+      sort: "fit",
       query: "grist",
       page: 3,
     });
   });
 
-  it("treats an empty search box as no search", () => {
-    expect(parseFilters({ q: "" }, defaults).query).toBe("");
+  it("treats empty fields, as the filter form submits them, as the defaults", () => {
+    const parsed = parseFilters(
+      { q: "", days: "", sort: "" },
+      defaults,
+      STAGES,
+    );
+    expect(parsed.query).toBe("");
+    expect(parsed.days).toBeNull();
+    expect(parsed.sort).toBe("newest");
   });
 
   it.each([
     [{ tab: "everything" }],
+    [{ stage: "nonsense" }],
     [{ min: "-1" }],
     [{ min: "7.5" }],
+    [{ days: "3" }],
+    [{ days: "0" }],
+    [{ days: "week" }],
+    [{ sort: "score" }],
     [{ page: "0" }],
     [{ page: "two" }],
     [{ tab: ["active", "archive"] }],
   ])("rejects %j", (params) => {
-    expect(() => parseFilters(params, defaults)).toThrow(InvalidFilter);
+    expect(() => parseFilters(params, defaults, STAGES)).toThrow(InvalidFilter);
   });
 });
 
@@ -61,16 +81,24 @@ describe("filtersHref", () => {
     expect(filtersHref(defaults, { minScore: 0 }, defaults)).toBe("/?min=0");
   });
 
+  it("writes a posted window and the best-fit sort", () => {
+    expect(filtersHref(defaults, { days: 2, sort: "fit" }, defaults)).toBe(
+      "/?days=2&sort=fit",
+    );
+  });
+
   it("round-trips through parseFilters", () => {
-    const filters = {
+    const filters: PipelineFilters = {
       tab: "tracking",
       stage: "track_offer",
       minScore: 9,
+      days: 7,
+      sort: "fit",
       query: "data eng",
       page: 2,
-    } as const;
+    };
     const href = filtersHref(defaults, filters, defaults);
     const params = Object.fromEntries(new URLSearchParams(href.slice(2)));
-    expect(parseFilters(params, defaults)).toEqual(filters);
+    expect(parseFilters(params, defaults, STAGES)).toEqual(filters);
   });
 });

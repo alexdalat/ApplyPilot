@@ -37,6 +37,8 @@ export interface JobCard {
   coverLetter: string | null;
   postedAt: string | null;
   discoveredAt: string | null;
+  /** YYYY-MM-DD, host-local: the earlier of the posting and discovery dates. */
+  announcedOn: string;
 }
 
 export interface PipelineSnapshot {

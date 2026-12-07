@@ -1,8 +1,15 @@
+import { withinDays } from "./days";
 import type { PipelineFilters } from "./filters";
 import { type JobCard, TABS, type Tab } from "./types";
 
 export const PAGE_SIZE = 60;
-const SEARCH_FIELDS = ["title", "company", "site", "location"] as const;
+const SEARCH_FIELDS = [
+  "title",
+  "company",
+  "site",
+  "location",
+  "keywords",
+] as const;
 
 export interface PipelineView {
   tabCounts: Record<Tab, number>;
@@ -11,6 +18,8 @@ export interface PipelineView {
   matching: number;
   pages: number;
   jobs: JobCard[];
+  /** Matching jobs per `announcedOn` day, across every page. */
+  dayCounts: Record<string, number>;
 }
 
 /** Jobs past scoring stay listed whatever the minimum, so the Applied and Tracking tabs never go empty. */
@@ -28,10 +37,39 @@ function matchesQuery(job: JobCard, needle: string): boolean {
   );
 }
 
-/** Tab and stage counts reflect the score gate; the job list is one page of the selected tab, stage and search. */
+// The snapshot array is reused until its file changes, so its newest-first order is sorted once per snapshot.
+const newestOrders = new WeakMap<JobCard[], JobCard[]>();
+
+function laterFirst(a: string, b: string): number {
+  if (a === b) return 0;
+  return a < b ? 1 : -1;
+}
+
+/** Latest `announcedOn` first, then higher score (unscored last), then snapshot order. */
+export function newestFirst(jobs: JobCard[]): JobCard[] {
+  const cached = newestOrders.get(jobs);
+  if (cached) return cached;
+  const order = jobs
+    .map((job, index) => ({ job, index }))
+    .sort(
+      (a, b) =>
+        laterFirst(a.job.announcedOn, b.job.announcedOn) ||
+        (b.job.score ?? -1) - (a.job.score ?? -1) ||
+        a.index - b.index,
+    )
+    .map(({ job }) => job);
+  newestOrders.set(jobs, order);
+  return order;
+}
+
+/**
+ * Search, the posted window and the score gate shape every count; the stage filter narrows only the list.
+ * `today` is the host's local date.
+ */
 export function filterPipeline(
   jobs: JobCard[],
   filters: PipelineFilters,
+  today: string,
   pageSize = PAGE_SIZE,
 ): PipelineView {
   const tabCounts = Object.fromEntries(TABS.map((tab) => [tab, 0])) as Record<
@@ -39,10 +77,18 @@ export function filterPipeline(
     number
   >;
   const stageCounts: Record<string, number> = {};
+  const dayCounts: Record<string, number> = {};
   const needle = filters.query.toLocaleLowerCase();
   const selected: JobCard[] = [];
   let omitted = 0;
-  for (const job of jobs) {
+  const ordered = filters.sort === "newest" ? newestFirst(jobs) : jobs;
+  for (const job of ordered) {
+    if (needle && !matchesQuery(job, needle)) continue;
+    if (
+      filters.days !== null &&
+      !withinDays(job.announcedOn, filters.days, today)
+    )
+      continue;
     if (!passesMinScore(job, filters.minScore)) {
       omitted += 1;
       continue;
@@ -50,12 +96,9 @@ export function filterPipeline(
     tabCounts[job.tab] += 1;
     if (job.tab !== filters.tab) continue;
     stageCounts[job.stage] = (stageCounts[job.stage] ?? 0) + 1;
-    if (
-      (filters.stage === null || job.stage === filters.stage) &&
-      (!needle || matchesQuery(job, needle))
-    ) {
-      selected.push(job);
-    }
+    if (filters.stage !== null && job.stage !== filters.stage) continue;
+    selected.push(job);
+    dayCounts[job.announcedOn] = (dayCounts[job.announcedOn] ?? 0) + 1;
   }
   const start = (filters.page - 1) * pageSize;
   return {
@@ -65,5 +108,6 @@ export function filterPipeline(
     matching: selected.length,
     pages: Math.max(1, Math.ceil(selected.length / pageSize)),
     jobs: selected.slice(start, start + pageSize),
+    dayCounts,
   };
 }

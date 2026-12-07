@@ -50,6 +50,7 @@ function card(postedAt: string | null, discoveredAt: string | null): JobCard {
     coverLetter: null,
     postedAt,
     discoveredAt,
+    announcedOn: "2026-11-29",
   };
 }
 

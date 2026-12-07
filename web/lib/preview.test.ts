@@ -31,6 +31,7 @@ function card(url: string, skillStem: string | null): JobCard {
     coverLetter: null,
     postedAt: null,
     discoveredAt: null,
+    announcedOn: "2026-11-29",
   };
 }
 
