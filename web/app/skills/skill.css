@@ -81,7 +81,8 @@
   .meta .outdated {
     color: var(--gd);
   }
-  .meta > * + *::before {
+  /* A pill draws its own edge; the dot would sit inside it. */
+  .meta > * + *:not(button)::before {
     content: "·";
     margin-right: 14px;
     color: var(--line);
