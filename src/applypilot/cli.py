@@ -701,7 +701,7 @@ def dashboard(
         help="Initial minimum fit score for the job list. 0 (default) lists every job.",
     ),
 ) -> None:
-    """Refresh the dashboard data and serve the web dashboard on this machine's Tailscale IP."""
+    """Serve the web dashboard on this machine's Tailscale IP and refresh its data."""
     _bootstrap()
 
     from applypilot.web_app import DashboardBusy, RefreshFailed, TailscaleUnavailable, serve
