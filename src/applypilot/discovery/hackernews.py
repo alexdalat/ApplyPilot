@@ -27,6 +27,7 @@ import httpx
 from applypilot import config
 from applypilot.database import init_db, write_with_retry
 from applypilot.discovery.location_match import matches_any
+from applypilot.employer import HN_SITE_PREFIX, HN_UNKNOWN_EMPLOYER
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -200,7 +201,7 @@ def _store_hn_job(
         url = f"https://news.ycombinator.com/item?id={slug}"
 
     title = job.get("title") or "Unknown Role"
-    company = job.get("company") or "Unknown Company"
+    company = job.get("company") or HN_UNKNOWN_EMPLOYER
     location = job.get("location") or ("Remote" if job.get("remote") else None)
     salary = job.get("salary")
     description = job.get("description") or ""
@@ -223,7 +224,7 @@ def _store_hn_job(
                 "discovered_at, posted_at, full_description, detail_scraped_at, state) "
                 "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (url, title, salary, description, location,
-                 f"HN: {company}", "hackernews", now, posted_at, description, now, initial_state),
+                 f"{HN_SITE_PREFIX}{company}", "hackernews", now, posted_at, description, now, initial_state),
             )
             conn.execute(
                 "INSERT INTO job_state_transitions "

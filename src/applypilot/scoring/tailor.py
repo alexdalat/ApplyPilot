@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from applypilot.config import MASTER_RESUME_PATH, TAILORED_DIR, load_profile, tailored_document
+from applypilot.employer import DIRECT_EMPLOYER_STRATEGIES, ats_tenant
 from applypilot.database import (
     get_connection,
     get_jobs_by_stage,
@@ -44,16 +45,6 @@ CLI_OUTAGE_ERRORS = (ClaudeCliError, subprocess.TimeoutExpired)
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
 
-# Strategies where `site` column holds the actual employer (not an aggregator).
-# When a job has NULL/empty `company`, these strategies let us fall back to
-# `site` as the company-key for caps.
-DIRECT_EMPLOYER_STRATEGIES = frozenset({
-    "greenhouse_api", "workday_api", "lever_api", "ashby_api",
-    "amazon_jobs", "microsoft_careers", "apple_jobs", "google_careers",
-    "meta_careers", "twilio_greenhouse",
-})
-
-
 def resolve_company_key(job: dict) -> str | None:
     """Return a lowercase company key for cap logic, or None if exempt.
 
@@ -74,25 +65,9 @@ def resolve_company_key(job: dict) -> str | None:
 
     # 2) ATS-tenant extraction from application_url. Works regardless
     # of whether the discovery strategy was an aggregator or direct.
-    apply_url = (job.get("application_url") or "").lower()
-    if apply_url:
-        # Greenhouse: boards.greenhouse.io/{slug}/jobs/N or
-        #             job-boards.greenhouse.io/{slug}/jobs/N (eu/us)
-        m = re.search(r"(?:job-)?boards(?:\.eu)?\.greenhouse\.io/([a-z0-9-]+)/", apply_url)
-        if m:
-            return m.group(1)
-        # Lever: jobs.lever.co/{slug}/...
-        m = re.search(r"jobs\.lever\.co/([a-z0-9-]+)/", apply_url)
-        if m:
-            return m.group(1)
-        # Ashby: jobs.ashbyhq.com/{slug}/...
-        m = re.search(r"jobs\.ashbyhq\.com/([a-z0-9-]+)/", apply_url)
-        if m:
-            return m.group(1)
-        # Workday: {tenant}.wd*.myworkdayjobs.com/...
-        m = re.search(r"https?://([a-z0-9-]+)\.wd[0-9]+\.myworkdayjobs\.com/", apply_url)
-        if m:
-            return m.group(1)
+    tenant = ats_tenant(job.get("application_url"))
+    if tenant:
+        return tenant
 
     # 3) Direct-employer site fallback.
     strategy = (job.get("strategy") or "").lower()

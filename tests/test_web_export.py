@@ -150,6 +150,38 @@ def test_pipeline_snapshot_funnel_counts_stages(conn, seed_job):
     assert (funnel["Discovered"], funnel["Enriched"], funnel["Scored"]) == (2, 1, 1)
 
 
+def test_pipeline_card_names_a_direct_scraper_employer_by_its_site(conn, seed_job):
+    seed_job(conn, title="Direct", company=None, site="Anduril Industries", strategy="greenhouse_api", **PLAIN)
+
+    assert _card(web_export.pipeline_snapshot(), "Direct")["company"] == "Anduril Industries"
+
+
+def test_pipeline_card_of_a_board_listing_with_no_employer_signal_names_none(conn, seed_job):
+    seed_job(conn, title="Board", company=None, site="linkedin", strategy="jobspy",
+             application_url="https://www.linkedin.com/jobs/view/1", **PLAIN)
+
+    assert _card(web_export.pipeline_snapshot(), "Board")["company"] == ""
+
+
+def _unnamed_cached_job(conn) -> None:
+    """The cached tailored job as a LinkedIn listing with no stored company, applying through Eccalon's Lever board."""
+    conn.execute("UPDATE jobs SET company = NULL, site = 'linkedin', strategy = 'jobspy', application_url = ? "
+                 "WHERE title = 'Software Engineer'", ("https://jobs.lever.co/eccalon/abc",))
+    conn.commit()
+
+
+def test_skill_index_and_page_name_the_employer_and_never_the_job_board(tailored_jobs, conn, tmp_path):
+    _unnamed_cached_job(conn)
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    index_row = next(job for job in _read(out / web_export.SKILL_INDEX_FILE)["jobs"] if job["stem"] == STEM)
+    assert index_row["company"] == "Eccalon"
+    assert _read(out / "skills" / f"{STEM}.json")["company"] == "Eccalon"
+    assert _card(_read(out / web_export.PIPELINE_FILE), "Software Engineer")["company"] == "Eccalon"
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [

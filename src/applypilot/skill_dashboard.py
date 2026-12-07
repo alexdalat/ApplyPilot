@@ -18,7 +18,7 @@ from applypilot import config
 from applypilot.database import get_connection, live_posting_clause
 from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
-from applypilot.scoring.tailor import display_company
+from applypilot.employer import employer_name
 from applypilot.skill_match import (
     ABSENT,
     BULLET_PREFIX,
@@ -98,7 +98,7 @@ class JobView:
 
     @property
     def company(self) -> str:
-        return display_company(self.job) or self.job["site"]
+        return employer_name(self.job)
 
 
 def tailored_jobs() -> list[dict]:

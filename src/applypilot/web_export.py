@@ -16,6 +16,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_connection, live_posting_clause
+from applypilot.employer import employer_name
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
     PREVIEW_PREFIX,
@@ -67,7 +68,7 @@ LEGACY_COVER_SUFFIX = ".docx"
 POSTED_DATE_FORMATS = ("%Y-%m-%d", "%B %d, %Y")
 
 _PIPELINE_COLUMNS = f"""
-    url, title, salary, location, site, company, substr(full_description, 1, {PREVIEW_CHARS}) AS full_description,
+    url, title, salary, location, site, strategy, company, substr(full_description, 1, {PREVIEW_CHARS}) AS full_description,
     application_url, detail_error, fit_score, score_reasoning, tailored_resume_path, tailor_attempts,
     cover_letter_path, applied_at, apply_status, apply_error, discovered_at, posted_at, tracking_status,
     apply_category, eligibility, state
@@ -152,7 +153,7 @@ def _job_card(row, skill_pages: Set[str]) -> dict:
     return {
         "url": row["url"],
         "title": row["title"] or "Untitled",
-        "company": row["company"] or "",
+        "company": employer_name(dict(row)),
         "site": row["site"] or "",
         "location": row["location"] or "",
         "salary": row["salary"] or "",
