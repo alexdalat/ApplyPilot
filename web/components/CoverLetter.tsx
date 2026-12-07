@@ -37,8 +37,7 @@ export function CoverLetter({
           </button>
           {pdf && (
             <a
-              href={`/documents/${pdf}`}
-              download
+              href={pdf}
               className="rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink hover:border-accent"
             >
               PDF

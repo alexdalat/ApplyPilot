@@ -95,6 +95,29 @@ export async function readDocument(name: string): Promise<Buffer | null> {
   }
 }
 
+/** URL of a published document: the storage name picks the file, the last segment is the name a browser saves it under. */
+export function documentHref(name: string, download: string | null): string {
+  if (!isDocumentName(name) || download === null || !isDocumentName(download))
+    throw new Error(
+      `Bad document names in the snapshot: ${name} saved as ${download}`,
+    );
+  return `/${DOCUMENTS_DIR}/${name}/${download}`;
+}
+
+export async function documentResponse(
+  name: string,
+  download: string,
+): Promise<Response> {
+  const body = isDocumentName(download) ? await readDocument(name) : null;
+  if (body === null) return new Response(null, { status: 404 });
+  return new Response(new Uint8Array(body), {
+    headers: {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${download}"`,
+    },
+  });
+}
+
 export function initialMinScore(): number {
   const raw = process.env.APPLYPILOT_MIN_SCORE;
   if (raw === undefined || !/^\d+$/.test(raw))

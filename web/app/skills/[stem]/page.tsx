@@ -11,7 +11,7 @@ import { type BlockGroup, groupBlocks } from "@/lib/blocks";
 import { withEvidence } from "@/lib/evidence";
 import { isWebUrl } from "@/lib/paste";
 import { buildPreview, isPreviewStem } from "@/lib/preview";
-import { getSkillJob } from "@/lib/snapshot";
+import { documentHref, getSkillJob } from "@/lib/snapshot";
 import {
   type Block,
   type GapStatus,
@@ -213,7 +213,7 @@ async function JobView({
               </a>
             )}
             {job.resumePdf && (
-              <a href={`/documents/${job.resumePdf}`} download>
+              <a href={documentHref(job.resumePdf, job.resumeDownloadName)}>
                 Resume PDF
               </a>
             )}
@@ -221,7 +221,14 @@ async function JobView({
               <CoverLetter
                 title={job.title}
                 text={job.coverLetter}
-                pdf={job.coverLetterPdf ?? undefined}
+                pdf={
+                  job.coverLetterPdf
+                    ? documentHref(
+                        job.coverLetterPdf,
+                        job.coverLetterDownloadName,
+                      )
+                    : undefined
+                }
               />
             )}
             {job.tailoring?.retailorable && <RetailorButton url={job.url} />}

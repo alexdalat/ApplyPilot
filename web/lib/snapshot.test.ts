@@ -3,6 +3,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  documentHref,
+  documentResponse,
   getSkillJob,
   initialMinScore,
   isDocumentName,
@@ -115,6 +117,66 @@ describe("readDocument", () => {
       path.join(dir, "documents", "Jane_Doe_x.pdf"),
     );
     expect(await readDocument("Jane_Doe_x.pdf")).toBeNull();
+  });
+});
+
+describe("documentHref", () => {
+  it("names the stored file and ends with the name to save it under", () => {
+    expect(
+      documentHref("Jane_Doe_ML_Engineer_ab12cd34.pdf", "Jane_Doe-Acme.pdf"),
+    ).toBe("/documents/Jane_Doe_ML_Engineer_ab12cd34.pdf/Jane_Doe-Acme.pdf");
+  });
+
+  it("fails when a published file has no download name", () => {
+    expect(() => documentHref("Jane_Doe_x.pdf", null)).toThrow(
+      /Jane_Doe_x\.pdf/,
+    );
+  });
+
+  it.each([
+    ["../x.pdf", "Jane_Doe-Acme.pdf"],
+    ["Jane_Doe_x.pdf", "../Jane_Doe-Acme.pdf"],
+    ["Jane_Doe_x.pdf", 'a".pdf'],
+    ["Jane_Doe_x.pdf", "Jane_Doe-Acme.txt"],
+  ])("rejects %s saved as %s", (name, download) => {
+    expect(() => documentHref(name, download)).toThrow();
+  });
+});
+
+describe("documentResponse", () => {
+  beforeEach(async () => {
+    await mkdir(path.join(dir, "documents"));
+    await writeFile(path.join(dir, "documents", "Jane_Doe_x.pdf"), "%PDF-1.7");
+  });
+
+  it("serves the stored file as an attachment under the download name", async () => {
+    const response = await documentResponse(
+      "Jane_Doe_x.pdf",
+      "Jane_Doe-Acme.pdf",
+    );
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Content-Disposition")).toBe(
+      'attachment; filename="Jane_Doe-Acme.pdf"',
+    );
+    expect(await response.text()).toBe("%PDF-1.7");
+  });
+
+  it.each([
+    'a".pdf',
+    "../Jane_Doe-Acme.pdf",
+    "Jane_Doe-Acme.html",
+  ])("is a 404 for the download name %s", async (download) => {
+    const response = await documentResponse("Jane_Doe_x.pdf", download);
+    expect(response.status).toBe(404);
+    expect(response.headers.get("Content-Disposition")).toBeNull();
+  });
+
+  it("is a 404 for a file that was not published", async () => {
+    const response = await documentResponse(
+      "Jane_Doe_y.pdf",
+      "Jane_Doe-Acme.pdf",
+    );
+    expect(response.status).toBe(404);
   });
 });
 

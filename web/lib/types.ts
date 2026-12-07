@@ -110,6 +110,8 @@ export interface SkillJob extends SkillJobHeader {
   coverLetter: string | null;
   resumePdf: string | null;
   coverLetterPdf: string | null;
+  resumeDownloadName: string | null;
+  coverLetterDownloadName: string | null;
   skills: SkillResult[];
   jd: Block[];
   resume: Block[];
