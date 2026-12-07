@@ -48,7 +48,7 @@ STAGE_META = {
     "archived_expired":     ("Expired",           "#6b7280", "#e5e7eb"),
     "archived_platform":    ("Platform Blocked",  "#ef4444", "#fecaca"),
     "archived_no_url":      ("No URL",            "#6b7280", "#e5e7eb"),
-    "manual_only":          ("Manual Only",       "#64748b", "#e2e8f0"),
+    "manual_only":          ("No apply link",     "#64748b", "#e2e8f0"),
     "archived":             ("Archived",          "#6b7280", "#e5e7eb"),
     # Legacy stages (kept for backward compat until all rows have apply_category)
     "apply_failed":  ("Apply Failed",  "#ef4444", "#fecaca"),
@@ -114,6 +114,16 @@ _APPLY_ERROR_LABELS = {
 }
 
 
+def _good_fit_to_apply_by_hand(row) -> bool:
+    """A manual application worth the owner's time: a fit at the configured min score, eligible, not retired, not sent."""
+    return (
+        (row["fit_score"] or 0) >= DEFAULTS["min_score"]
+        and not row["applied_at"]
+        and _safe_get(row, "eligibility") != "non_us_only"
+        and _safe_get(row, "state") not in _RETIRED_STATE_STAGES
+    )
+
+
 def _classify_job(row) -> tuple[str, str]:
     """Classify a job into its pipeline stage and tab.
 
@@ -153,7 +163,7 @@ def _classify_job(row) -> tuple[str, str]:
         if category in _BLOCKED_CATEGORIES:
             return category, "active"
         if category == "manual_only":
-            return "manual_only", "archive"
+            return "manual_only", "active" if _good_fit_to_apply_by_hand(row) else "archive"
 
     # Eligibility gate: non-US-only roles are terminal-archived by the
     # scorer — never show them as actionable, regardless of fit_score.
@@ -178,7 +188,7 @@ def _classify_job(row) -> tuple[str, str]:
         if row["fit_score"] >= DEFAULTS["min_score"]:
             # Tailoring skips a job with no application URL; applying to it is manual (decision #20).
             if not row["application_url"]:
-                return "manual_only", "archive"
+                return "manual_only", "active"
             return "scored_high", "active"
         return "scored", "archive"
     if row["detail_error"]:

@@ -39,10 +39,19 @@ def test_job_scored_at_min_score_is_to_tailor(conn, seed_job):
     assert _stage_tab("At") == ("scored_high", "active")
 
 
-def test_high_scoring_job_without_an_application_url_is_manual_only(conn, seed_job):
-    seed_job(conn, title="Easy Apply", fit_score=9, state="scored", application_url=None, **UNTAILORED)
+def test_job_at_min_score_without_an_application_url_is_active_with_no_apply_link(conn, seed_job):
+    seed_job(conn, title="Easy Apply", fit_score=config.DEFAULTS["min_score"], state="scored",
+             application_url=None, **UNTAILORED)
 
-    assert _stage_tab("Easy Apply") == ("manual_only", "archive")
+    assert _stage_tab("Easy Apply") == ("manual_only", "active")
+    assert web_export.pipeline_snapshot()["stages"]["manual_only"]["label"] == "No apply link"
+
+
+def test_job_below_min_score_without_an_application_url_stays_archived(conn, seed_job):
+    seed_job(conn, title="Weak", fit_score=config.DEFAULTS["min_score"] - 1, state="scored",
+             application_url=None, **UNTAILORED)
+
+    assert _stage_tab("Weak")[1] == "archive"
 
 
 def test_archived_high_scoring_job_is_on_the_archive_tab(conn, seed_job):
@@ -107,7 +116,27 @@ def test_manual_application_with_a_resume_is_on_the_active_tab(conn, seed_job, o
     assert (card["stage"], card["tab"], card["alwaysShown"]) == ("apply_manually", "active", True)
 
 
-def test_manual_application_without_a_resume_stays_archived(conn, seed_job):
-    seed_job(conn, title="No resume", fit_score=9, state="manual_only", apply_category="manual_only", **UNTAILORED)
+def test_manual_only_job_at_min_score_without_a_resume_is_active(conn, seed_job):
+    seed_job(conn, title="No resume", fit_score=config.DEFAULTS["min_score"], state="manual_only",
+             apply_category="manual_only", **UNTAILORED)
+
+    assert _stage_tab("No resume") == ("manual_only", "active")
+
+
+def test_manual_only_job_below_min_score_stays_archived(conn, seed_job):
+    seed_job(conn, title="No resume", fit_score=config.DEFAULTS["min_score"] - 1, state="manual_only",
+             apply_category="manual_only", **UNTAILORED)
 
     assert _stage_tab("No resume") == ("manual_only", "archive")
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{"eligibility": "non_us_only"}, {"state": "archived"}, {"applied_at": "2026-11-01T00:00:00+00:00"}],
+    ids=["non-us", "archived", "applied-elsewhere"],
+)
+def test_manual_only_good_fit_that_is_not_actionable_stays_out_of_active(conn, seed_job, overrides):
+    seed_job(conn, title="No resume", fit_score=9, **{"state": "manual_only", **overrides},
+             apply_category="manual_only", apply_status="manual", **UNTAILORED)
+
+    assert _stage_tab("No resume")[1] != "active"
