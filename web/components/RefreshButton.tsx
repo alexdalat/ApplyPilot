@@ -16,7 +16,7 @@ const POLL_MS = 2000;
 // A request lost on a flaky phone link can hang for minutes; count it as a missed poll instead.
 const POLL_TIMEOUT_MS = 10_000;
 const BUTTON =
-  "rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
+  "inline-flex min-h-10 items-center whitespace-nowrap rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
 
 async function fetchStatus(): Promise<RefreshStatus> {
   const reply = await fetch(REFRESH_STATUS_PATH, {
@@ -96,10 +96,10 @@ export function RefreshButton({ rendered }: { rendered: RefreshStatus }) {
   }, [follow, stop]);
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex min-w-0 items-center gap-3">
       {failed && (
-        <span title={failed} className="text-[12.5px] text-gd">
-          Refresh failed
+        <span className="min-w-0 text-[12.5px] text-gd wrap-anywhere">
+          Refresh failed: {failed}
         </span>
       )}
       <button
