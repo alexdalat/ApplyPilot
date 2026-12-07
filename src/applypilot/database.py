@@ -1557,12 +1557,21 @@ def delete_account(domain: str,
 SCORE_DRIVEN_STATES = frozenset({"discovered", "enriched", "enrich_failed", "score_failed", "scored", "low_score"})
 
 
+# UTC day a job was announced: the earlier of a readable posted_at and discovered_at
+# (a job cannot be announced after we found it, so a future posted_at cannot jump the
+# queue); either one alone when the other is missing or unreadable.
+_ANNOUNCED_DAY = (
+    "date(COALESCE(MIN(datetime(posted_at), datetime(discovered_at)), "
+    "datetime(posted_at), datetime(discovered_at)))"
+)
+
+
 def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
                       stage: str = "discovered",
                       min_score: int | None = None,
                       max_age_days: int | None = None,
                       limit: int = 100) -> list[dict]:
-    """Fetch jobs filtered by pipeline stage.
+    """Fetch jobs filtered by pipeline stage, newest announcement day first, then highest fit_score.
 
     Args:
         conn: Database connection. Uses get_connection() if None.
@@ -1591,7 +1600,8 @@ def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
             ) AS _site_rank
             FROM jobs WHERE {where}
         )
-        ORDER BY fit_score DESC NULLS LAST, _site_rank ASC, discovered_at DESC
+        ORDER BY {_ANNOUNCED_DAY} DESC NULLS LAST, fit_score DESC NULLS LAST,
+                 _site_rank ASC, discovered_at DESC
     """
     if limit > 0:
         query += " LIMIT ?"

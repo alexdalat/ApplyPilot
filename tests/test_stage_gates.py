@@ -365,3 +365,63 @@ def test_rescore_non_us_archives_a_job_still_in_scoring(tmp_db, seed_job):
     _rescore(conn, url, 2, NON_US)
 
     assert current_state(conn, url) == "archived"
+
+
+TODAY = datetime.now(timezone.utc)
+MONTH_AGO = TODAY - timedelta(days=30)
+TEN_DAYS_AGO = TODAY - timedelta(days=10)
+UNREADABLE_DATE = "March 3, 2026"
+
+
+def _first_to_tailor(conn) -> str:
+    return get_jobs_by_stage(conn, "pending_tailor", min_score=MIN_SCORE, max_age_days=0, limit=1)[0]["url"]
+
+
+def test_pending_tailor_takes_a_job_posted_today_before_a_better_one_posted_a_month_ago(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "old-ten", "scored", fit_score=10,
+                posted_at=MONTH_AGO.isoformat(), discovered_at=TODAY.isoformat())
+    fresh = _untailored(conn, seed_job, "fresh-eight", "scored", fit_score=8,
+                        posted_at=TODAY.isoformat(), discovered_at=TODAY.isoformat())
+
+    assert _first_to_tailor(conn) == fresh
+
+
+def test_pending_tailor_takes_the_higher_score_first_within_one_posting_day(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "late-eight", "scored", fit_score=8,
+                posted_at="2026-12-04T22:00:00+00:00", discovered_at="2026-12-05T01:00:00+00:00")
+    early = _untailored(conn, seed_job, "early-ten", "scored", fit_score=10,
+                        posted_at="2026-12-04T01:00:00+00:00", discovered_at="2026-12-05T01:00:00+00:00")
+
+    assert _first_to_tailor(conn) == early
+
+
+def test_pending_tailor_places_a_job_without_posted_at_by_its_discovery(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "old-ten", "scored", fit_score=10,
+                posted_at=MONTH_AGO.isoformat(), discovered_at=TODAY.isoformat())
+    undated = _untailored(conn, seed_job, "undated-eight", "scored", fit_score=8,
+                          posted_at=None, discovered_at=TODAY.isoformat())
+
+    assert _first_to_tailor(conn) == undated
+
+
+def test_pending_tailor_places_a_job_with_an_unreadable_posted_at_by_its_discovery(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "old-ten", "scored", fit_score=10,
+                posted_at=MONTH_AGO.isoformat(), discovered_at=TODAY.isoformat())
+    unreadable = _untailored(conn, seed_job, "unreadable-eight", "scored", fit_score=8,
+                             posted_at=UNREADABLE_DATE, discovered_at=TODAY.isoformat())
+
+    assert _first_to_tailor(conn) == unreadable
+
+
+def test_pending_tailor_ignores_a_posted_at_later_than_discovery(tmp_db, seed_job):
+    conn = tmp_db()
+    _untailored(conn, seed_job, "future-ten", "scored", fit_score=10,
+                posted_at=TODAY.isoformat(), discovered_at=TEN_DAYS_AGO.isoformat())
+    found_today = _untailored(conn, seed_job, "today-eight", "scored", fit_score=8,
+                              posted_at=None, discovered_at=TODAY.isoformat())
+
+    assert _first_to_tailor(conn) == found_today
