@@ -12,7 +12,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 
 from applypilot.config import MASTER_RESUME_PATH, load_profile
-from applypilot.database import get_connection, get_jobs_by_stage, write_with_retry
+from applypilot.database import SCORE_DRIVEN_STATES, get_connection, get_jobs_by_stage, write_with_retry
 from applypilot.llm import get_client
 from applypilot.scoring.master_resume import load_master, to_plain_text
 
@@ -291,9 +291,6 @@ def score_job(resume_text: str, job: dict, profile: dict | None = None) -> dict:
 
 
 MAX_SCORE_RETRIES = 5
-# States a score decides. A rescore also visits jobs past these (tailored, applied, archived);
-# later stages own their state, so a refused transition there is expected and left alone.
-SCORE_DRIVEN_STATES = frozenset({"discovered", "enriched", "enrich_failed", "score_failed", "scored", "low_score"})
 # A scraper API can store the description at discovery, so a scorable job may never have
 # passed through the enrich stage. Scoring records that missing step first.
 UNENRICHED_STATES = frozenset({"discovered", "enrich_failed"})
@@ -333,7 +330,10 @@ def _flush_score_batch(conn, batch: list[dict], now: str) -> None:
             # Eligibility-driven state transition. Non-US roles go straight to
             # `archived` (terminal) so tailor/cover/apply never pick them up,
             # bypassing the scored→tailored→ready_to_apply chain entirely.
+            # A job past scoring (tailored, applied, a manual application) keeps its state.
             if eligibility == "non_us_only":
+                if current_state(conn, r["url"]) not in SCORE_DRIVEN_STATES:
+                    continue
                 transition_state(conn, r["url"], "archived",
                                  reason="non_us_only employer/role",
                                  metadata={"score": r["score"],

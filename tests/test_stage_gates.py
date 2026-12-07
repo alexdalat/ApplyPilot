@@ -331,3 +331,37 @@ def test_cover_cap_without_an_age_filter_counts_letters_older_than_the_default_w
     cl.run_cover_letters(max_age_days=0)
 
     assert _committed(url, "cover_attempts")["cover_attempts"] == 0
+
+
+def _unscored(conn, seed_job, suffix: str, state: str, **overrides) -> str:
+    return _untailored(conn, seed_job, suffix, state, fit_score=None, eligibility=None, **overrides)
+
+
+def test_pending_score_skips_a_job_past_the_score_driven_states(tmp_db, seed_job):
+    conn = tmp_db()
+    enriched = _unscored(conn, seed_job, "to-score", "enriched")
+    _unscored(conn, seed_job, "by-hand", "manual_only", tailored_resume_path="/resumes/by-hand.txt")
+
+    selected = {j["url"] for j in get_jobs_by_stage(conn, "pending_score", max_age_days=0)}
+
+    assert selected == {enriched}
+
+
+@pytest.mark.parametrize("state", ["manual_only", "applied"])
+def test_rescore_non_us_leaves_a_job_past_scoring_in_its_state(tmp_db, seed_job, state):
+    conn = tmp_db()
+    url = _unscored(conn, seed_job, f"past-{state}", state, tailored_resume_path="/resumes/past.txt")
+
+    _rescore(conn, url, 2, NON_US)
+
+    assert current_state(conn, url) == state
+    assert conn.execute("SELECT fit_score, eligibility FROM jobs WHERE url = ?", (url,)).fetchone()[:] == (2, NON_US)
+
+
+def test_rescore_non_us_archives_a_job_still_in_scoring(tmp_db, seed_job):
+    conn = tmp_db()
+    url = _unscored(conn, seed_job, "abroad-new", "enriched")
+
+    _rescore(conn, url, 2, NON_US)
+
+    assert current_state(conn, url) == "archived"

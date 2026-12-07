@@ -1552,6 +1552,11 @@ def delete_account(domain: str,
     return cursor.rowcount
 
 
+# States a score decides. A rescore also visits jobs past these (tailored, applied, archived);
+# later stages own their state, so a refused transition there is expected and left alone.
+SCORE_DRIVEN_STATES = frozenset({"discovered", "enriched", "enrich_failed", "score_failed", "scored", "low_score"})
+
+
 def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
                       stage: str = "discovered",
                       min_score: int | None = None,
@@ -1633,7 +1638,7 @@ def _stage_where(stage: str, min_score: int | None,
             "  (fit_score IS NULL AND score_error IS NULL) "
             "  OR (score_error IS NOT NULL AND score_attempts < 5 "
             "      AND (score_next_retry_at IS NULL OR datetime(score_next_retry_at) <= datetime('now')))"
-            ")"
+            f") AND state IN ({', '.join(repr(s) for s in sorted(SCORE_DRIVEN_STATES))})"
         ),
         "scored": "fit_score IS NOT NULL",
         # 2026-04-30: gate every paid stage on eligibility.
