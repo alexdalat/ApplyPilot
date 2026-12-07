@@ -326,6 +326,20 @@ def test_a_job_applied_to_or_being_applied_to_is_refused_untouched(env, tailored
     assert llm.prompts == []
 
 
+def test_a_posting_applied_to_through_another_listing_is_refused_untouched(env, tailored_row, monkeypatch):
+    listing = tailored_row("a-listing", tailored_at=BEFORE_MASTER)
+    applied = tailored_row("z-applied", applied_at=AFTER_MASTER, apply_status="applied", state="applied")
+    before = _row(env, listing["url"])
+    llm = _approving_llm()
+    _use_llm(monkeypatch, llm)
+
+    with pytest.raises(NotTailored, match=f"^Already applied: {applied['url']}$"):
+        pasted_job.tailor_pasted_job(_paste(link=LEVER_URL))
+
+    assert _row(env, listing["url"]) == before
+    assert llm.prompts == []
+
+
 class ObservingLLM:
     """Delegates to a FakeLLM and runs `on_call` before each reply, i.e. during the LLM phase."""
 
@@ -358,6 +372,30 @@ def test_a_job_apply_takes_during_the_llm_phase_keeps_its_row_and_files(env, tai
     assert {k: after[k] for k in ("state", "tailored_at", "tailored_resume_path")} == {
         k: before_row[k] for k in ("state", "tailored_at", "tailored_resume_path")}
     assert _files() == before_files
+
+
+@needs_tex
+def test_a_posting_apply_takes_through_another_listing_during_the_llm_phase_writes_nothing(
+        env, seed_job, monkeypatch, tmp_path):
+    listing = seed_job(env, url=LINKEDIN_URL, application_url=LEVER_URL, apply_status=None, state="scored",
+                       tailored_resume_path=None, cover_letter_path=None)
+    twin = seed_job(env, url_suffix="twin", application_url=LEVER_URL, apply_status=None, state="ready_to_apply")
+
+    def acquire():
+        apply_conn = sqlite3.connect(tmp_path / "applypilot.db")
+        apply_conn.execute("UPDATE jobs SET apply_status='in_progress', agent_id='worker-0' WHERE url=?", (twin["url"],))
+        apply_conn.commit()
+        apply_conn.close()
+
+    _use_llm(monkeypatch, ObservingLLM(_approving_llm(), acquire))
+
+    before = _row(env, listing["url"])
+
+    with pytest.raises(NotTailored, match=f"^Apply took this job meanwhile: {twin['url']}$"):
+        pasted_job.tailor_pasted_job(_paste(link=LINKEDIN_URL))
+
+    assert _row(env, listing["url"]) == before
+    assert _files() == {}
 
 
 def test_a_resubmit_with_a_current_resume_and_the_same_description_reuses_it(env, tailored_row, monkeypatch):

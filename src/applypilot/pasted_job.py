@@ -126,6 +126,17 @@ def blocked_reason(row: dict) -> str | None:
     return None
 
 
+def _taken_listing(conn, url: str, job: PastedJob, row: dict | None) -> dict | None:
+    """The row, or another listing of the same posting, that was applied to or that apply holds."""
+    keys = list(dict.fromkeys([url, *_candidates(job), *([row["application_url"]] if row and row["application_url"] else [])]))
+    marks = ",".join("?" * len(keys))
+    rows = conn.execute(
+        f"SELECT * FROM jobs WHERE url IN ({marks}) OR application_url IN ({marks}) ORDER BY url != ?, url",
+        (*keys, *keys, url),
+    ).fetchall()
+    return next((dict(r) for r in rows if blocked_reason(dict(r))), None)
+
+
 def _reusable(row: dict | None, job: PastedJob) -> bool:
     """The row's master-era resume is current and was tailored for this same text."""
     if not row or not (row["tailored_resume_path"] or "").endswith(RESUME_SUFFIX) or not row["tailored_at"]:
@@ -154,11 +165,13 @@ def _save_tailored(conn, url: str, before: dict | None, job: PastedJob, result: 
     # Apply takes its lock with BEGIN IMMEDIATE, so it sees either the previous files and row, or the new ones.
     conn.execute("BEGIN IMMEDIATE")
     row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
+    row = dict(row) if row else None
+    if taken := _taken_listing(conn, url, job, row):
+        raise NotTailored(f"Apply took this job meanwhile: {taken['url']}")
     if row:
-        row = dict(row)
         apply_moved = (row["apply_status"] != (before or {}).get("apply_status")
                        and row["apply_status"] not in REUSABLE_APPLY_STATUSES)
-        if blocked_reason(row) or apply_moved:
+        if apply_moved:
             raise NotTailored(f"Apply took this job meanwhile: {url}")
         conn.execute(
             "UPDATE jobs SET title = ?, company = ?, full_description = ?, "
@@ -230,8 +243,8 @@ def tailor_pasted_job(job: PastedJob) -> dict:
     conn = get_connection()
     row = find_job(conn, job)
     url = row["url"] if row else _candidates(job)[0]
-    if row and (reason := blocked_reason(row)):
-        raise NotTailored(reason)
+    if taken := _taken_listing(conn, url, job, row):
+        raise NotTailored(blocked_reason(taken))
     conn.commit()  # end the read transaction before the LLM phase
 
     if _reusable(row, job):
