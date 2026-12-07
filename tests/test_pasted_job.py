@@ -133,6 +133,7 @@ def test_parse_pasted_job_strips_the_text_fields():
         ({"company": ""}, "company"),
         ({"description": "\n\n"}, "description"),
         ({"link": "linkedin.com/jobs/view/1"}, "link"),
+        ({"link": "https:///jobs/1"}, "link"),
         ({"coverLetter": "yes"}, "coverLetter"),
         ({"title": 7}, "title"),
     ],

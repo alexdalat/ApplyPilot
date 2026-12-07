@@ -66,6 +66,8 @@ def parse_pasted_job(data: dict) -> PastedJob:
             raise ValueError(f"{field} is empty")
     if text["link"] and not text["link"].startswith(WEB_SCHEMES):
         raise ValueError("link must start with http:// or https://")
+    if text["link"] and not urlsplit(text["link"]).hostname:
+        raise ValueError("link has no host")
     if not isinstance(data["coverLetter"], bool):
         raise ValueError("coverLetter must be true or false")
     return PastedJob(text["title"], text["company"], text["link"], text["description"], data["coverLetter"])
