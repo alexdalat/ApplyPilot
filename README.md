@@ -216,6 +216,10 @@ applypilot track --dry-run              # fetch and classify without writing to 
 
 Requires Gmail OAuth setup. Run `.venv/bin/python scripts/gmail_oauth.py` once to authorize access and save credentials locally.
 
+### Dashboard
+
+`applypilot dashboard` serves the web dashboard on this machine's Tailscale IP. The job list starts at the configured minimum score (8); pass `--min-score 0` or pick Any to see every job. **Posted** limits the list to jobs announced today, in the last 2 days, week, 2 weeks or month, and **Sort** switches between Newest (grouped under day headings) and Best fit. Search matches title, company, source, location and keywords, and the tab and stage counts count only matching jobs. Each job is labelled with its employer; good fits with no apply link are listed on the Active tab under **No apply link**. Postings announced more than 30 days ago that you never applied to are hidden from the dashboard and skipped by every stage; their rows stay in the database, and applied jobs stay however old. Resume and cover letter PDFs download as `First_Last-Company.pdf` and `First_Last-Company-Cover_Letter.pdf` (`First_Last_Resume.pdf` when the employer is unknown), and auto-apply uploads them under the same names.
+
 ### Hand applications (dashboard)
 
 For a job you apply to yourself (LinkedIn Easy Apply, a referral, any posting), open `applypilot dashboard` and press **Tailor job**. Enter the title, company, an optional link and the job description; the resume is tailored from the master the same way as in the pipeline, with a cover letter unless you untick the box. The job page offers the resume and letter PDFs and a **Mark applied** button, and the job is listed under **Apply manually** until then. Auto-apply, scoring and enrichment never touch a pasted job. A link that matches a job already in the database (any LinkedIn URL form included) reuses that row.
@@ -323,7 +327,7 @@ applypilot run --limit 50                # limit jobs per stage
 applypilot run --dry-run                 # preview without executing
 applypilot retailor [--url URL]          # re-tailor jobs tailored before the master resume changed
 applypilot status                        # pipeline funnel stats
-applypilot dashboard [--min-score 7]     # serve the web dashboard on the Tailscale IP, refreshing its data in the background
+applypilot dashboard [--min-score N]     # serve the web dashboard on the Tailscale IP, refreshing its data in the background (list starts at score 8)
 ```
 
 ### Apply
