@@ -91,3 +91,23 @@ def test_scored_stage_label_names_the_configured_threshold(conn):
     stages = web_export.pipeline_snapshot()["stages"]
 
     assert stages["scored"]["label"] == f"Scored <{config.DEFAULTS['min_score']}"
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [{}, {"apply_category": "manual_only"}, {"eligibility": "non_us_only"}],
+    ids=["plain", "manual-category", "non-us"],
+)
+def test_manual_application_with_a_resume_is_on_the_active_tab(conn, seed_job, overrides):
+    seed_job(conn, title="By hand", fit_score=None, state="manual_only", apply_status="manual",
+             application_url=None, tailored_resume_path="/resumes/by-hand.txt", cover_letter_path=None, **overrides)
+
+    card = _card("By hand")
+
+    assert (card["stage"], card["tab"], card["alwaysShown"]) == ("apply_manually", "active", True)
+
+
+def test_manual_application_without_a_resume_stays_archived(conn, seed_job):
+    seed_job(conn, title="No resume", fit_score=9, state="manual_only", apply_category="manual_only", **UNTAILORED)
+
+    assert _stage_tab("No resume") == ("manual_only", "archive")

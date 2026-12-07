@@ -38,6 +38,7 @@ STAGE_META = {
     "tailored":      ("Tailored",      "#14b8a6", "#ccfbf1"),
     "cover_ready":   ("Cover Ready",   "#06b6d4", "#cffafe"),
     "needs_human":   ("Needs Human",   "#7c3aed", "#ede9fe"),
+    "apply_manually": ("Apply manually", "#0ea5e9", "#e0f2fe"),
     "applied":       ("Applied",       "#10b981", "#d1fae5"),
     # Apply category stages
     "blocked_auth":         ("Auth Barrier",      "#f59e0b", "#fef3c7"),
@@ -86,7 +87,7 @@ DEFAULT_MIN_SCORE = 0
 _ALWAYS_RENDER_STAGES = {
     "needs_human", "applied", "tailored", "cover_ready",
     "blocked_auth", "blocked_technical", "apply_failed", "apply_retry",
-    "tailor_failed", "manual_only",
+    "tailor_failed", "manual_only", "apply_manually",
 } | {s for s in STAGE_META if s.startswith("track_")}
 
 # Apply error human-readable descriptions
@@ -140,6 +141,10 @@ def _classify_job(row) -> tuple[str, str]:
                 return stage, "tracking"
             return "applied", "tracking"
         return "applied", "applied"
+
+    # A hand application with its resume ready is actionable, whatever its category or eligibility says.
+    if _safe_get(row, "state") == "manual_only" and row["tailored_resume_path"]:
+        return "apply_manually", "active"
 
     # Use category-based classification for apply outcomes
     if category:
