@@ -5,9 +5,7 @@ postings. All personal data (name, skills, achievements) comes from the user's
 profile at runtime. No hardcoded personal information.
 """
 
-import hashlib
 import logging
-import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
@@ -200,20 +198,11 @@ def _tailored_resume_text(job: dict) -> str:
 
 def _cover_one_job(job: dict, resume_text: str, profile: dict, doc_format: str = "pdf") -> dict:
     """Generate cover letter for a single job. Safe to call from multiple threads."""
-    from applypilot.scoring.tailor import _name_parts, _extract_keywords
+    from applypilot.scoring.tailor import _extract_keywords, _file_prefix
     letter, validation = generate_cover_letter(resume_text, job, profile)
 
-    # Filename: FirstName_LastName_JobTitle_hash_CL.{ext} (Jobscan §3).
-    first, last = _name_parts(profile)
-    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled")[:50].strip().replace(" ", "_")
-    url_hash = hashlib.md5(job["url"].encode()).hexdigest()[:8]
-    if first and last:
-        prefix = f"{first}_{last}_{safe_title}_{url_hash}"
-    elif first:
-        prefix = f"{first}_{safe_title}_{url_hash}"
-    else:
-        safe_site = re.sub(r"[^\w\s-]", "", job["site"])[:20].strip().replace(" ", "_")
-        prefix = f"{safe_site}_{safe_title}_{url_hash}"
+    # Filename: the resume's prefix plus _CL (Jobscan §3).
+    prefix = _file_prefix(job, profile)
 
     if not validation["passed"]:
         # Don't ship a letter that failed validation. Keep the rejected draft

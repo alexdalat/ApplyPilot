@@ -88,3 +88,20 @@ def test_cover_one_job_renders_the_letter_layout_to_pdf(monkeypatch, tmp_path):
 
     assert result["pdf_path"].endswith("_CL.pdf")
     assert _parse(rendered[0]).paragraphs == [GREETING, *PARAGRAPHS, SIGN_OFF]
+
+
+def test_cover_letter_of_an_accented_title_shares_the_resume_file_prefix(monkeypatch, tmp_path):
+    from applypilot.scoring.tailor import _file_prefix
+
+    monkeypatch.setattr(pdf, "render_pdf", lambda html, output_path, metadata=None: open(output_path, "wb").close())
+    monkeypatch.setattr(cl, "COVER_LETTER_DIR", tmp_path)
+    monkeypatch.setattr(
+        cl, "generate_cover_letter",
+        lambda *a, **kw: (LETTER, {"passed": True, "errors": [], "warnings": []}),
+    )
+    job = {**JOB, "title": "Développeur Backend"}
+
+    result = cl._cover_one_job(job, "RESUME", PROFILE)
+
+    assert result["pdf_path"] == str(tmp_path / f"{_file_prefix(job, PROFILE)}_CL.pdf")
+    assert result["pdf_path"].isascii()

@@ -441,3 +441,10 @@ def test_only_the_portfolio_url_goes_on_the_resume():
     profile = {"personal": {"portfolio_url": PORTFOLIO, "website_url": BLOG, "linkedin_url": "https://linkedin.com/in/x"}}
     assert tailor._profile_links(profile) == [PORTFOLIO]
     assert tailor._profile_links({"personal": {"website_url": BLOG}}) == []
+
+
+def test_file_prefix_of_an_accented_title_is_ascii():
+    prefix = tailor._file_prefix({**JOB, "title": "Développeur Backend Café"}, {"personal": {"full_name": "Jane Doe"}})
+
+    assert prefix.isascii()
+    assert prefix.startswith("Jane_Doe_Dveloppeur_Backend_Caf_")

@@ -165,7 +165,8 @@ def _extract_keywords(job: dict, profile: dict, limit: int = 12) -> list[str]:
 def _file_prefix(job: dict, profile: dict) -> str:
     """FirstName_LastName_JobTitle_hash (Jobscan §3); the hash keeps a title unique across employers."""
     first, last = _name_parts(profile)
-    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled")[:50].strip().replace(" ", "_")
+    # ASCII: the web app serves documents and pages only under ASCII names.
+    safe_title = re.sub(r"[^\w\s-]", "", job.get("title") or "untitled", flags=re.ASCII)[:50].strip().replace(" ", "_")
     url_hash = hashlib.md5(job["url"].encode()).hexdigest()[:8]
     if first and last:
         return f"{first}_{last}_{safe_title}_{url_hash}"
