@@ -113,6 +113,11 @@ def serve(min_score: int) -> None:
     except BaseException:
         if export:
             export.terminate()
+            try:
+                export.wait(timeout=SHUTDOWN_TIMEOUT_S)
+            except subprocess.TimeoutExpired:
+                export.kill()
+                export.wait()
         raise
     if export and export.wait():
         raise RefreshFailed("The dashboard data could not be refreshed; the error is above.")

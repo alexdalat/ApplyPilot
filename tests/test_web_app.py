@@ -5,6 +5,7 @@ import os
 import shutil
 import socket
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -212,4 +213,38 @@ def test_serve_does_not_start_the_app_when_the_refresh_fails(dashboard):
     with pytest.raises(web_app.RefreshFailed):
         web_app.serve(0)
 
+    assert not (dashboard / "snapshot_at_start.json").exists()
+
+
+SLOW_EXPORT = """#!/bin/sh
+echo $$ > "{pid_file}"
+exec sleep 60
+"""
+# Fails the build, once the export it should stop has started.
+FAILING_PNPM = """#!/bin/sh
+while [ ! -s "{pid_file}" ]; do sleep 0.05; done
+exit 1
+"""
+
+
+def _script(path: Path, body: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body)
+    path.chmod(path.stat().st_mode | stat.S_IEXEC)
+    return path
+
+
+def test_serve_stops_the_export_and_starts_no_app_when_the_build_fails(dashboard, monkeypatch):
+    pid_file = dashboard / "export.pid"
+    bin_dir = dashboard / "bin"
+    _script(bin_dir / "pnpm", FAILING_PNPM.format(pid_file=pid_file))
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(web_app.sys, "executable", str(_script(dashboard / "export", SLOW_EXPORT.format(pid_file=pid_file))))
+    _touch(web_app.WEB_DIR / web_app.BUILD_ID, SOURCES_AT - 1)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        web_app.serve(0)
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
     assert not (dashboard / "snapshot_at_start.json").exists()
