@@ -34,6 +34,8 @@ _ATS_TENANT_PATTERNS = (
 )
 
 RESUME_LABEL = "Resume"
+# Longest employer part of a document file name, cut at a word: a JobSpy company can be a sentence.
+MAX_EMPLOYER_FILE_CHARS = 60
 COVER_LETTER_LABEL = "Cover_Letter"
 
 
@@ -61,14 +63,20 @@ def _site_employer(job: dict) -> str:
     return site
 
 
+def document_employer(job: dict) -> str:
+    """The employer a document file name carries: a name a source wrote (company or employer site), else ''.
+
+    An ATS tenant made readable is a slug ("Bah" for Booz Allen Hamilton), so it never reaches a recruiter.
+    """
+    company = (job.get("company") or "").strip()
+    return company or _site_employer(job)
+
+
 def employer_name(job: dict) -> str:
     """The employer to show a person: stored company, employer site, readable ATS tenant, else ''."""
-    company = (job.get("company") or "").strip()
-    if company:
-        return company
-    site = _site_employer(job)
-    if site:
-        return site
+    written = document_employer(job)
+    if written:
+        return written
     tenant = ats_tenant(job.get("application_url"))
     if tenant:
         return " ".join(word.capitalize() for word in tenant.split("-") if word)
@@ -88,6 +96,9 @@ def document_stem(first: str, last: str, company: str, cover_letter: bool) -> st
     if not person:
         raise ValueError("profile has no name to put in a document file name")
     employer = _file_name_part(company)
+    if len(employer) > MAX_EMPLOYER_FILE_CHARS:
+        cut = employer[:MAX_EMPLOYER_FILE_CHARS + 1].rsplit("_", 1)[0]
+        employer = cut if cut and len(cut) <= MAX_EMPLOYER_FILE_CHARS else employer[:MAX_EMPLOYER_FILE_CHARS]
     if not employer:
         return f"{person}_{COVER_LETTER_LABEL if cover_letter else RESUME_LABEL}"
     return f"{person}-{employer}-{COVER_LETTER_LABEL}" if cover_letter else f"{person}-{employer}"

@@ -4,7 +4,7 @@ import re
 
 import pytest
 
-from applypilot.employer import document_stem, employer_name
+from applypilot.employer import MAX_EMPLOYER_FILE_CHARS, document_employer, document_stem, employer_name
 
 # The web app's document-name rule (web/lib/snapshot.ts isDocumentName).
 DOCUMENT_NAME = re.compile(r"^[A-Za-z0-9][\w.-]*$", re.ASCII)
@@ -107,3 +107,36 @@ def test_an_accented_candidate_name_is_folded_too():
 def test_a_profile_with_no_name_cannot_name_a_document():
     with pytest.raises(ValueError, match="name"):
         document_stem("", "", "Grist", cover_letter=False)
+
+
+def test_a_document_names_the_stored_company():
+    assert document_employer(_job(company="Eccalon, LLC", application_url="https://jobs.lever.co/eccalon/1")) == \
+        "Eccalon, LLC"
+
+
+def test_a_document_names_a_direct_employer_site():
+    assert document_employer(_job(site="Anduril Industries", strategy="greenhouse_api")) == "Anduril Industries"
+
+
+@pytest.mark.parametrize("application_url", [
+    "https://bah.wd1.myworkdayjobs.com/en-US/BAH_Jobs/job/1",
+    "https://job-boards.greenhouse.io/mdtkangaroo/jobs/1",
+])
+def test_a_document_never_names_an_employer_known_only_by_its_ats_tenant(application_url):
+    # "Bah" is Booz Allen Hamilton: a slug made readable is fine on screen and wrong on an uploaded file.
+    assert document_employer(_job(application_url=application_url)) == ""
+
+
+def test_a_very_long_company_is_cut_at_a_word_in_the_file_name():
+    company = "Confidential established Saudi engineering and industrial services group " * 4
+
+    resume, letter = _names(company)
+
+    employer = resume.removeprefix("Alex_Dalat-").removesuffix(".pdf")
+    assert 0 < len(employer) <= MAX_EMPLOYER_FILE_CHARS
+    assert company.replace(" ", "_").startswith(employer + "_")
+    assert letter == f"Alex_Dalat-{employer}-Cover_Letter.pdf"
+
+
+def test_a_long_single_word_company_is_cut_to_the_limit():
+    assert _names("A" * 300)[0] == f"Alex_Dalat-{'A' * MAX_EMPLOYER_FILE_CHARS}.pdf"

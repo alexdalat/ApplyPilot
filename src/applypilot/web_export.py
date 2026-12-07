@@ -16,7 +16,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_connection, live_posting_clause
-from applypilot.employer import document_stem, employer_name
+from applypilot.employer import document_employer, document_stem, employer_name
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
     PREVIEW_PREFIX,
@@ -253,7 +253,7 @@ def _tailoring(view: JobView, master_at: str) -> dict | None:
 def _download_name(view: JobView, cover_letter: bool) -> str:
     """The name a person saves the document under; the storage name keeps its hash."""
     first, last = _name_parts(config.load_profile())
-    return document_stem(first, last, view.company, cover_letter) + PDF_SUFFIX
+    return document_stem(first, last, document_employer(view.job), cover_letter) + PDF_SUFFIX
 
 
 def skill_job(view: JobView, master_at: str) -> dict:

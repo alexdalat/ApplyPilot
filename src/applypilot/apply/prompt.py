@@ -13,7 +13,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_all_qa
-from applypilot.employer import document_stem, employer_name
+from applypilot.employer import document_employer, document_stem
 from applypilot.scoring.tailor import _name_parts, display_company
 
 logger = logging.getLogger(__name__)
@@ -584,7 +584,7 @@ def build_prompt(job: dict, tailored_resume: str,
 
     # Copy to a clean filename for upload (recruiters see the filename)
     first, last = _name_parts(profile)
-    employer = employer_name(job)
+    employer = document_employer(job)
     dest_dir = config.APPLY_WORKER_DIR / f"worker-{worker_id}"
     dest_dir.mkdir(parents=True, exist_ok=True)
     # The directory outlives a job when build_prompt runs without reset_worker_dir; an earlier

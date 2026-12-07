@@ -820,6 +820,20 @@ def test_skill_page_downloads_with_no_known_employer_say_what_they_are(tailored_
     assert _download_names(page) == ("Jane_Doe_Resume.pdf", "Jane_Doe_Cover_Letter.pdf")
 
 
+def test_skill_page_downloads_for_an_employer_known_only_by_its_ats_tenant_say_what_they_are(
+        tailored_jobs, conn, tmp_path):
+    conn.execute("UPDATE jobs SET company = NULL, site = 'indeed', strategy = 'jobspy', "
+                 "application_url = 'https://job-boards.greenhouse.io/mdtkangaroo/jobs/1' WHERE title = 'Software Engineer'")
+    conn.commit()
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    page = _read(out / "skills" / f"{STEM}.json")
+    assert page["company"] == "Mdtkangaroo"
+    assert _download_names(page) == ("Jane_Doe_Resume.pdf", "Jane_Doe_Cover_Letter.pdf")
+
+
 def test_a_job_with_no_letter_pdf_offers_no_letter_download_name(tailored_jobs, conn, tmp_path):
     conn.execute("UPDATE jobs SET cover_letter_path = ? WHERE tailored_resume_path = ?",
                  (str(tmp_path / f"{STEM}_CL.docx"), str(tailored_jobs[0])))

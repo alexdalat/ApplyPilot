@@ -104,7 +104,8 @@ def _build_job(resume_txt: Path) -> dict:
     return {
         "url": "https://example.com/job/1",
         "title": "Senior Software Engineer",
-        "site": "acme",
+        "site": "Acme Corp",
+        "strategy": "greenhouse_api",
         "application_url": "https://boards.greenhouse.io/acme/jobs/1",
         "fit_score": 9,
         "tailored_resume_path": str(resume_txt),
@@ -135,7 +136,7 @@ class TestPerWorkerResumeDir:
         assert worker_dir.exists(), \
             f"worker-3 dir not created. apply-workers contents: " \
             f"{sorted(p.name for p in apply_worker_dir.iterdir())}"
-        upload = worker_dir / "Test_User-Acme.pdf"
+        upload = worker_dir / "Test_User-Acme_Corp.pdf"
         assert upload.exists(), \
             f"resume not in worker-3/. dir contents: " \
             f"{sorted(p.name for p in worker_dir.iterdir())}"
@@ -154,8 +155,8 @@ class TestPerWorkerResumeDir:
         build_prompt(job, tailored_resume="x", worker_id=0, doc_format="pdf")
         build_prompt(job, tailored_resume="x", worker_id=1, doc_format="pdf")
 
-        w0 = apply_worker_dir / "worker-0" / "Test_User-Acme.pdf"
-        w1 = apply_worker_dir / "worker-1" / "Test_User-Acme.pdf"
+        w0 = apply_worker_dir / "worker-0" / "Test_User-Acme_Corp.pdf"
+        w1 = apply_worker_dir / "worker-1" / "Test_User-Acme_Corp.pdf"
         assert w0.exists() and w1.exists()
         # Verify the files are independent (rewriting one does not touch the other).
         w0.write_bytes(b"WORKER0_VERSION")
@@ -211,3 +212,15 @@ class TestUploadNames:
         build_prompt({**_build_job(resume), "company": "Plover"}, tailored_resume="x", worker_id=0, doc_format="pdf")
 
         assert _uploads(apply_worker_dir / "worker-0") == ["Test_User-Plover.pdf"]
+
+    def test_uploads_for_an_employer_known_only_by_its_ats_tenant_say_what_they_are(self, tmp_path, monkeypatch):
+        apply_worker_dir = _setup_paths(tmp_path, monkeypatch)
+        _mock_db_calls(monkeypatch)
+        from applypilot.apply.prompt import build_prompt
+        job = {**_build_job(_make_resume(tmp_path, "pdf")), "site": "indeed", "strategy": "jobspy",
+               "application_url": "https://bah.wd1.myworkdayjobs.com/en-US/BAH_Jobs/job/1"}
+
+        prompt = build_prompt(job, tailored_resume="x", worker_id=0, doc_format="pdf")
+
+        assert _uploads(apply_worker_dir / "worker-0") == ["Test_User_Resume.pdf"]
+        assert str(apply_worker_dir / "worker-0" / "Test_User_Resume.pdf") in prompt
