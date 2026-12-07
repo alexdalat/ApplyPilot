@@ -1750,7 +1750,9 @@ def acquire_job(target_url: str | None = None,
             # Overstory job. Without this NOT EXISTS, each variant would be
             # eligible to fire after the first applies. Skip any candidate
             # whose application_url matches another row that's already in
-            # flight (applied, in_progress, or needs_human).
+            # flight (applied, in_progress, or needs_human), or that the owner
+            # applies to by hand ('manual'). A row stored under the posting's
+            # own url (a pasted job has no application_url) counts too.
             candidates = conn.execute(f"""
                 SELECT j.url, j.title, j.site, j.application_url,
                        j.tailored_resume_path, j.fit_score, j.location,
@@ -1772,11 +1774,9 @@ def acquire_job(target_url: str | None = None,
                   {age_filter}
                   AND NOT EXISTS (
                       SELECT 1 FROM jobs j2
-                      WHERE j2.application_url = j.application_url
-                        AND j2.application_url IS NOT NULL
-                        AND j2.application_url != ''
+                      WHERE (j2.application_url = j.application_url OR j2.url = j.application_url)
                         AND j2.url != j.url
-                        AND j2.apply_status IN ('applied', 'in_progress', 'needs_human')
+                        AND j2.apply_status IN ('applied', 'in_progress', 'needs_human', 'manual')
                   )
                 ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
                 LIMIT 100

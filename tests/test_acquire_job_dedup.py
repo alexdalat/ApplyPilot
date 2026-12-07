@@ -266,3 +266,33 @@ def test_target_url_does_not_reacquire_an_applied_job(tmp_db, seed_job, monkeypa
              apply_status="applied", fit_score=9, company="amazon")
 
     assert acquire_job(target_url=target) is None
+
+
+def test_acquire_skips_a_listing_whose_apply_url_is_a_manual_application(tmp_db, seed_job, monkeypatch):
+    """The owner applies by hand to a posting stored under its own url; a listing found later that
+    points its apply button at that url must not be auto-applied."""
+    _setup_apply_env(monkeypatch)
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    posting = "https://job-boards.greenhouse.io/northwind/jobs/7001"
+    seed_job(conn, url_suffix="by-hand", url=posting, application_url=None, apply_status="manual",
+             state="manual_only", fit_score=None, company="northwind")
+    seed_job(conn, url_suffix="twin", url="https://www.linkedin.com/jobs/view/7001",
+             application_url=posting, apply_status=None, fit_score=10, company="northwind")
+
+    assert acquire_job(min_score=10, max_age_days=0) is None
+
+
+def test_acquire_skips_a_listing_whose_apply_url_another_row_marks_manual(tmp_db, seed_job, monkeypatch):
+    _setup_apply_env(monkeypatch)
+    from applypilot.apply.launcher import acquire_job
+
+    conn = tmp_db()
+    shared = "https://job-boards.greenhouse.io/northwind/jobs/7002"
+    seed_job(conn, url_suffix="manual-listing", application_url=shared, apply_status="manual",
+             fit_score=10, company="northwind")
+    seed_job(conn, url_suffix="queued-listing", application_url=shared, apply_status=None,
+             fit_score=10, company="northwind")
+
+    assert acquire_job(min_score=10, max_age_days=0) is None
