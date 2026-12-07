@@ -1557,13 +1557,39 @@ def delete_account(domain: str,
 SCORE_DRIVEN_STATES = frozenset({"discovered", "enriched", "enrich_failed", "score_failed", "scored", "low_score"})
 
 
-# UTC day a job was announced: the earlier of a readable posted_at and discovered_at
+# When a job was announced (UTC): the earlier of a readable posted_at and discovered_at
 # (a job cannot be announced after we found it, so a future posted_at cannot jump the
 # queue); either one alone when the other is missing or unreadable.
-_ANNOUNCED_DAY = (
-    "date(COALESCE(MIN(datetime(posted_at), datetime(discovered_at)), "
-    "datetime(posted_at), datetime(discovered_at)))"
+_ANNOUNCED_AT = (
+    "COALESCE(MIN(datetime(posted_at), datetime(discovered_at)), "
+    "datetime(posted_at), datetime(discovered_at))"
 )
+_ANNOUNCED_DAY = f"date({_ANNOUNCED_AT})"
+
+# A hand application waiting in Apply manually ages from its tailoring: a job pasted today
+# may reuse a row discovered months ago (decision #84).
+_POSTING_AGED_FROM = (
+    "CASE WHEN state = 'manual_only' AND COALESCE(tailored_resume_path, '') != '' "
+    f"THEN datetime(tailored_at) ELSE {_ANNOUNCED_AT} END"
+)
+
+
+def live_posting_clause() -> tuple[str, list]:
+    """WHERE condition and params excluding expired postings; a retention of 0 excludes none.
+
+    A posting expires when it was never applied to and was announced more than
+    config.DEFAULTS["posting_retention_days"] ago. Rows are never changed: expiry is decided on read.
+    """
+    from applypilot.config import DEFAULTS
+
+    retention_days = DEFAULTS["posting_retention_days"]
+    if retention_days <= 0:
+        return "1=1", []
+    # A job with no readable time is not known to be old, so it stays.
+    return (
+        f"(applied_at IS NOT NULL OR COALESCE({_POSTING_AGED_FROM} > datetime('now', ?), 1))",
+        [f"-{retention_days} days"],
+    )
 
 
 def get_jobs_by_stage(conn: sqlite3.Connection | None = None,
@@ -1699,6 +1725,10 @@ def _stage_where(stage: str, min_score: int | None,
     if max_age_days > 0:
         where += " AND datetime(discovered_at) > datetime('now', ?)"
         params.append(f"-{max_age_days} days")
+
+    live, live_params = live_posting_clause()
+    where += f" AND {live}"
+    params.extend(live_params)
 
     return where, params
 

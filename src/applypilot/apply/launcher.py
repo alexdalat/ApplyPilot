@@ -31,6 +31,7 @@ from applypilot.database import (
     categorize_apply_result,
     commit_with_retry,
     get_in_flight_by_company,
+    live_posting_clause,
     transition_state,
 )
 from applypilot.apply import prompt as prompt_mod
@@ -1741,6 +1742,9 @@ def acquire_job(target_url: str | None = None,
                 age_filter = "AND datetime(j.discovered_at) > datetime('now', ?)"
                 age_params = [f"-{max_age_days} days"]
 
+            # An explicit --url skips this: an expired posting is still the owner's to apply to.
+            live_filter, live_params = live_posting_clause()
+
             # Fetch candidates. No more soft-sort deprioritization — hard cap
             # is enforced in Python below via get_company_limit().
             #
@@ -1772,6 +1776,7 @@ def acquire_job(target_url: str | None = None,
                   {company_excl}
                   {skip_excl}
                   {age_filter}
+                  AND {live_filter}
                   AND NOT EXISTS (
                       SELECT 1 FROM jobs j2
                       WHERE (j2.application_url = j.application_url OR j2.url = j.application_url)
@@ -1780,7 +1785,7 @@ def acquire_job(target_url: str | None = None,
                   )
                 ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
                 LIMIT 100
-            """, (min_score, *company_excl_params, *exclude_urls, *age_params)).fetchall()
+            """, (min_score, *company_excl_params, *exclude_urls, *age_params, *live_params)).fetchall()
 
             # Build in-flight buckets once, reuse for every candidate.
             # Use resolve_company_key so Greenhouse/Workday jobs (NULL company,

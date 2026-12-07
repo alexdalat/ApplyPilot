@@ -14,6 +14,8 @@ from applypilot.database import (
 
 MIN_SCORE = 8
 MAX_AGE_DAYS = 14
+# Past the discovery cutoff and inside the posting retention, so only the age filter decides.
+PAST_MAX_AGE_DAYS = MAX_AGE_DAYS + 2
 
 
 def _iso(days_ago: float) -> str:
@@ -27,7 +29,7 @@ def _urls(jobs: list[dict]) -> set[str]:
 def test_age_filter_excludes_old_never_scraped_job_from_pending_detail(tmp_db, seed_job):
     conn = tmp_db()
     old = seed_job(conn, detail_scraped_at=None, full_description=None,
-                   discovered_at=_iso(MAX_AGE_DAYS + 16))["url"]
+                   discovered_at=_iso(PAST_MAX_AGE_DAYS))["url"]
     fresh = seed_job(conn, detail_scraped_at=None, full_description=None,
                      discovered_at=_iso(1))["url"]
 
@@ -41,7 +43,7 @@ def test_age_filter_excludes_old_never_scraped_job_from_pending_detail(tmp_db, s
 def test_disabled_age_filter_includes_old_never_scraped_job_in_pending_detail(tmp_db, seed_job):
     conn = tmp_db()
     old = seed_job(conn, detail_scraped_at=None, full_description=None,
-                   discovered_at=_iso(MAX_AGE_DAYS + 16))["url"]
+                   discovered_at=_iso(PAST_MAX_AGE_DAYS))["url"]
 
     jobs = get_jobs_by_stage(conn, stage="pending_detail", max_age_days=0, limit=0)
 
@@ -76,7 +78,7 @@ def test_failed_write_leaves_no_pending_transaction(tmp_db, exc):
 
 def _seed_stage_boundaries(conn, seed_job):
     """Rows on both sides of every pending_score/tailor/cover clause."""
-    old = _iso(MAX_AGE_DAYS + 16)
+    old = _iso(PAST_MAX_AGE_DAYS)
     future = _iso(-1)
     unscored = dict(fit_score=None, tailored_resume_path=None, cover_letter_path=None)
     # pending_score

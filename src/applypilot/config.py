@@ -201,6 +201,7 @@ def load_base_urls() -> dict[str, str | None]:
 DEFAULTS = {
     "min_score": 8,                           # was 7; per 2026-04-23 funnel spec
     "max_job_age_days": 14,                   # stale-job cutoff (discovered_at)
+    "posting_retention_days": 30,             # older unapplied postings leave the dashboard and every stage; 0 keeps all
     "max_in_flight_per_company": 3,           # hard cap per company (apply-time)
     "in_flight_window_days": 30,              # window for in-flight count
     "max_tailored_per_company": 10,           # cap per company at tailor stage

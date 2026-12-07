@@ -26,7 +26,7 @@ from bs4 import BeautifulSoup
 # is a hard dependency — see pyproject.toml.
 from patchright.sync_api import sync_playwright
 
-from applypilot.database import commit_with_retry, init_db, transition_state
+from applypilot.database import commit_with_retry, init_db, live_posting_clause, transition_state
 from applypilot.llm import get_client
 
 log = logging.getLogger(__name__)
@@ -1044,9 +1044,23 @@ _PENDING_DETAIL_WHERE = (
 )
 
 
+def _pending_detail_where() -> tuple[str, list]:
+    live, params = live_posting_clause()
+    return f"{_PENDING_DETAIL_WHERE} AND {live}", params
+
+
 def count_pending_detail(conn: sqlite3.Connection) -> int:
     """Number of jobs the next enrichment run would scrape."""
-    return conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {_PENDING_DETAIL_WHERE}").fetchone()[0]
+    where, params = _pending_detail_where()
+    return conn.execute(f"SELECT COUNT(*) FROM jobs WHERE {where}", params).fetchone()[0]
+
+
+def pending_detail_jobs(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """Jobs the next enrichment run scrapes, grouped by site, newest first."""
+    where, params = _pending_detail_where()
+    return conn.execute(
+        f"SELECT url, title, site FROM jobs WHERE {where} ORDER BY site, discovered_at DESC", params
+    ).fetchall()
 
 
 def _run_detail_scraper(
@@ -1063,9 +1077,7 @@ def _run_detail_scraper(
 
     Returns aggregate stats dict.
     """
-    rows = conn.execute(
-        f"SELECT url, title, site FROM jobs WHERE {_PENDING_DETAIL_WHERE} ORDER BY site, discovered_at DESC"
-    ).fetchall()
+    rows = pending_detail_jobs(conn)
 
     if not rows:
         log.info("No pending jobs to scrape.")

@@ -11,6 +11,7 @@ from applypilot import config
 from applypilot.scoring import tailor
 from applypilot.scoring.master_resume import load_master
 from test_master_tailor import FIXTURE, FakeLLM, entry_json, needs_tex, reply
+from test_posting_expiry import expired_posting
 
 MASTER_MTIME = datetime(2026, 11, 29, 12, tzinfo=UTC).timestamp()
 BEFORE_MASTER = "2026-11-27T22:57:35.123155+00:00"
@@ -124,3 +125,16 @@ def test_approved_retailor_replaces_the_resume_and_clears_the_cover_letter(env, 
     assert row["state"] == "tailored"
     assert row["tailored_at"] > BEFORE_MASTER
     assert (row["cover_letter_path"], row["cover_letter_at"], row["cover_attempts"]) == (None, None, 0)
+
+
+def test_a_batch_retailor_skips_an_expired_job(env, tailored, posting_retention):
+    tailored(url_suffix="expired", **expired_posting())
+    fresh = tailored(url_suffix="fresh")["url"]
+
+    assert [job["url"] for job in tailor._retailor_jobs(env, None)] == [fresh]
+
+
+def test_a_named_retailor_still_takes_an_expired_job(env, tailored, posting_retention):
+    url = tailored(url_suffix="expired", tailored_at=AFTER_MASTER, **expired_posting())["url"]
+
+    assert [job["url"] for job in tailor._retailor_jobs(env, [url])] == [url]

@@ -15,7 +15,7 @@ from pathlib import Path
 from rich.console import Console
 
 from applypilot import config
-from applypilot.database import get_connection
+from applypilot.database import get_connection, live_posting_clause
 from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
 from applypilot.scoring.tailor import display_company
@@ -102,13 +102,15 @@ class JobView:
 
 
 def tailored_jobs() -> list[dict]:
-    rows = get_connection().execute("""
+    """Master-era tailored jobs whose posting has not expired."""
+    live, params = live_posting_clause()
+    rows = get_connection().execute(f"""
         SELECT url, title, company, site, strategy, application_url, fit_score, state, tailored_resume_path, tailored_at,
                cover_letter_path
         FROM jobs
-        WHERE tailored_resume_path LIKE '%.txt'
+        WHERE tailored_resume_path LIKE '%.txt' AND {live}
         ORDER BY fit_score DESC NULLS LAST, title
-    """).fetchall()
+    """, params).fetchall()
     return [dict(row) for row in rows]
 
 

@@ -15,7 +15,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from applypilot.config import MASTER_RESUME_PATH, TAILORED_DIR, load_profile, tailored_document
-from applypilot.database import get_connection, get_jobs_by_stage, transition_state, write_with_retry
+from applypilot.database import (
+    get_connection,
+    get_jobs_by_stage,
+    live_posting_clause,
+    transition_state,
+    write_with_retry,
+)
 from applypilot.claude_cli import ClaudeCliClient, ClaudeCliError
 from applypilot.scoring.master_resume import Master, load_master, to_plain_text
 from applypilot.scoring.master_tailor import (
@@ -541,8 +547,10 @@ def _retailor_jobs(conn, urls: list[str] | None) -> list[dict]:
     # Only master-era resumes (.txt); older .docx tailoring predates the master and has no plain text to restore.
     base = f"SELECT * FROM jobs WHERE tailored_resume_path LIKE '%.txt' AND state IN ({states})"
     if urls is None:
-        rows = conn.execute(f"{base} AND tailored_at < ? ORDER BY fit_score DESC",
-                            (*RETAILOR_STATES, master_changed_at(MASTER_RESUME_PATH))).fetchall()
+        # A named job is re-tailored even when expired; the batch spends no quota on postings the dashboard hides.
+        live, live_params = live_posting_clause()
+        rows = conn.execute(f"{base} AND tailored_at < ? AND {live} ORDER BY fit_score DESC",
+                            (*RETAILOR_STATES, master_changed_at(MASTER_RESUME_PATH), *live_params)).fetchall()
         return [dict(r) for r in rows]
     marks = ",".join("?" * len(urls))
     rows = [dict(r) for r in conn.execute(f"{base} AND url IN ({marks})", (*RETAILOR_STATES, *urls)).fetchall()]

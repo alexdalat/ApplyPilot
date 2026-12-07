@@ -15,7 +15,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from applypilot import config
-from applypilot.database import get_connection, get_stats
+from applypilot.database import get_connection, live_posting_clause
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
     PREVIEW_PREFIX,
@@ -53,13 +53,14 @@ REASONING_CHARS = 200
 # The web app's Re-tailor action reads this exit code as the designed "kept the previous resume" outcome.
 KEPT_PREVIOUS_EXIT = 3
 
+# Each step counts the listed jobs whose column is set; None counts them all.
 FUNNEL = (
-    ("Discovered", "total", "#64748b"),
-    ("Enriched", "with_description", "#3b82f6"),
-    ("Scored", "scored", "#f59e0b"),
-    ("Tailored", "tailored", "#14b8a6"),
-    ("Cover Letter", "with_cover_letter", "#06b6d4"),
-    ("Applied", "applied", "#10b981"),
+    ("Discovered", None, "#64748b"),
+    ("Enriched", "full_description", "#3b82f6"),
+    ("Scored", "fit_score", "#f59e0b"),
+    ("Tailored", "tailored_resume_path", "#14b8a6"),
+    ("Cover Letter", "cover_letter_path", "#06b6d4"),
+    ("Applied", "applied_at", "#10b981"),
 )
 
 LEGACY_COVER_SUFFIX = ".docx"
@@ -170,20 +171,25 @@ def _job_card(row, skill_pages: Set[str]) -> dict:
     }
 
 
+def _funnel_count(rows: list, column: str | None) -> int:
+    return len(rows) if column is None else sum(row[column] is not None for row in rows)
+
+
 def pipeline_snapshot(skill_pages: Set[str] = frozenset()) -> dict:
-    """Funnel counts plus every job in its dashboard stage and tab, best fit first.
+    """Funnel counts plus every unexpired job in its dashboard stage and tab, best fit first.
 
     A tailored job links to its skill page only when its stem is in `skill_pages`.
     """
-    conn = get_connection()
-    rows = conn.execute(f"""
-        SELECT {_PIPELINE_COLUMNS} FROM jobs
+    live, params = live_posting_clause()
+    rows = get_connection().execute(f"""
+        SELECT {_PIPELINE_COLUMNS} FROM jobs WHERE {live}
         ORDER BY fit_score DESC NULLS LAST, discovered_at DESC
-    """).fetchall()
-    stats = get_stats(conn)
+    """, params).fetchall()
     return {
         "generatedAt": _now(),
-        "funnel": [{"label": label, "count": stats[key], "color": color} for label, key, color in FUNNEL],
+        "funnel": [
+            {"label": label, "count": _funnel_count(rows, column), "color": color} for label, column, color in FUNNEL
+        ],
         "stages": {key: {"label": label, "bg": bg, "fg": fg} for key, (label, bg, fg) in STAGE_META.items()},
         "jobs": [_job_card(row, skill_pages) for row in rows],
     }

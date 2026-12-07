@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -40,6 +40,8 @@ MASTER_MTIME = datetime(2026, 11, 29, 12, tzinfo=UTC).timestamp()
 BEFORE_MASTER = "2026-11-27T22:57:35.123155+00:00"
 AFTER_MASTER = "2026-11-29T13:00:00.000000+00:00"
 PLAIN = {"tailored_resume_path": None, "cover_letter_path": None}
+# An applied job is listed however long ago it was posted, so any fixed posted_at reaches the card.
+APPLIED = {"applied_at": "2026-08-10T12:00:00+00:00", "apply_status": "applied"}
 REPLY_BY_PROMPT_START = {"Decide which job-description skills": JUDGE_REPLY, "Group skill names": CANON_REPLY}
 
 
@@ -159,7 +161,7 @@ def test_pipeline_snapshot_funnel_counts_stages(conn, seed_job):
     ],
 )
 def test_pipeline_card_normalizes_each_scraper_posted_at_format(conn, seed_job, raw, expected):
-    seed_job(conn, title="Posted", posted_at=raw, **PLAIN)
+    seed_job(conn, title="Posted", posted_at=raw, **APPLIED, **PLAIN)
 
     assert _card(web_export.pipeline_snapshot(), "Posted")["postedAt"] == expected
 
@@ -174,7 +176,7 @@ def test_pipeline_card_without_posted_at_carries_discovered_at(conn, seed_job):
 
 @pytest.mark.parametrize("raw", ["3 days ago", "2026-06-29T19:11:45"])
 def test_pipeline_snapshot_raises_on_an_unrecognized_posted_at(conn, seed_job, raw):
-    seed_job(conn, posted_at=raw, **PLAIN)
+    seed_job(conn, posted_at=raw, **APPLIED, **PLAIN)
 
     with pytest.raises(ValueError, match="posted_at"):
         web_export.pipeline_snapshot()
@@ -799,3 +801,96 @@ def test_cli_mark_applied_of_an_unknown_job_exits_1_with_a_lookup_error(cli_app_
     done = _run_cli(cli_app_dir, "", "--mark-applied=pasted://0000")
 
     assert (done.returncode, _last_line(done.stderr)) == (1, "LookupError: no job with url 'pasted://0000'")
+
+PASTE_STATE = {"state": "manual_only", "apply_status": "manual", "application_url": None, "cover_letter_path": None}
+
+
+def _ago(days: int) -> str:
+    return (datetime.now(UTC) - timedelta(days=days)).isoformat()
+
+
+def _long_date(days: int) -> str:
+    """A posted_at in the 'Month D, YYYY' form some scrapers store, which SQLite cannot read."""
+    return (datetime.now(UTC) - timedelta(days=days)).strftime("%B %d, %Y")
+
+
+def _listed_titles() -> set[str]:
+    return {job["title"] for job in web_export.pipeline_snapshot()["jobs"]}
+
+
+def test_export_drops_a_job_announced_31_days_ago_and_keeps_one_announced_29_days_ago(conn, seed_job, posting_retention):
+    seed_job(conn, title="Old", discovered_at=_ago(31), **PLAIN)
+    seed_job(conn, title="Recent", discovered_at=_ago(29), **PLAIN)
+
+    assert _listed_titles() == {"Recent"}
+
+
+def test_an_applied_job_announced_a_year_ago_stays_on_the_applied_tab(conn, seed_job, posting_retention):
+    seed_job(conn, title="Sent", discovered_at=_ago(365), posted_at=_ago(370)[:10], applied_at=_ago(360),
+             apply_status="applied", state="applied", **PLAIN)
+
+    card = web_export.pipeline_snapshot()["jobs"][0]
+
+    assert (card["title"], card["tab"]) == ("Sent", "applied")
+
+
+def test_a_job_found_last_week_but_posted_three_months_ago_is_dropped(conn, seed_job, posting_retention):
+    seed_job(conn, title="Reposted", discovered_at=_ago(7), posted_at=_ago(90)[:10], **PLAIN)
+    seed_job(conn, title="Fresh", discovered_at=_ago(7), posted_at=_ago(8)[:10], **PLAIN)
+
+    assert _listed_titles() == {"Fresh"}
+
+
+def test_an_unreadable_posted_at_falls_back_to_discovered_at(conn, seed_job, posting_retention):
+    seed_job(conn, title="Found long ago", discovered_at=_ago(40), posted_at=_long_date(3), **PLAIN)
+    seed_job(conn, title="Found lately", discovered_at=_ago(3), posted_at=_long_date(100), **PLAIN)
+
+    assert _listed_titles() == {"Found lately"}
+
+
+def test_a_hand_application_ages_from_its_tailoring(conn, seed_job, posting_retention):
+    seed_job(conn, title="Pasted today", discovered_at=_ago(90), tailored_at=_ago(0), **PASTE_STATE)
+    seed_job(conn, title="Pasted last month", discovered_at=_ago(90), tailored_at=_ago(31), **PASTE_STATE)
+
+    snapshot = web_export.pipeline_snapshot()
+
+    assert [(job["title"], job["stage"]) for job in snapshot["jobs"]] == [("Pasted today", "apply_manually")]
+
+
+def test_the_funnel_counts_the_jobs_the_list_holds(conn, seed_job, posting_retention):
+    seed_job(conn, title="Discovered", full_description=None, fit_score=None, **PLAIN)
+    seed_job(conn, title="Scored", fit_score=6, **PLAIN)
+    seed_job(conn, title="Expired scored", fit_score=9, discovered_at=_ago(60), **PLAIN)
+    seed_job(conn, title="Expired tailored", discovered_at=_ago(60), tailored_resume_path="/tmp/old.txt",
+             cover_letter_path=None)
+    seed_job(conn, title="Applied", discovered_at=_ago(200), applied_at=_ago(150), apply_status="applied", **PLAIN)
+
+    snapshot = web_export.pipeline_snapshot()
+
+    funnel = {step["label"]: step["count"] for step in snapshot["funnel"]}
+    assert len(snapshot["jobs"]) == 3
+    assert funnel == {"Discovered": 3, "Enriched": 2, "Scored": 2, "Tailored": 0, "Cover Letter": 0, "Applied": 1}
+
+
+def test_an_expired_tailored_job_loses_its_page_index_row_and_documents(conn, tailored_jobs, tmp_path, posting_retention):
+    out = tmp_path / "web_data"
+    web_export.write_snapshot(out, FakeClient())
+    assert (out / "skills" / f"{STEM}.json").exists()
+    conn.execute("UPDATE jobs SET discovered_at = ? WHERE tailored_resume_path = ?", (_ago(31), str(tailored_jobs[0])))
+    conn.commit()
+
+    web_export.write_snapshot(out, FakeClient())
+
+    index = _read(out / web_export.SKILL_INDEX_FILE)
+    pipeline = _read(out / web_export.PIPELINE_FILE)
+    assert STEM not in {job["stem"] for job in index["jobs"]}
+    assert not (out / "skills" / f"{STEM}.json").exists()
+    assert not [doc.name for doc in (out / DOCUMENTS).iterdir() if doc.name.startswith(STEM)]
+    assert [job["title"] for job in pipeline["jobs"]] == ["Backend Engineer"]
+
+
+def test_retention_zero_lists_every_job(conn, seed_job, monkeypatch):
+    monkeypatch.setitem(config.DEFAULTS, "posting_retention_days", 0)
+    seed_job(conn, title="Ancient", discovered_at=_ago(400), **PLAIN)
+
+    assert _listed_titles() == {"Ancient"}

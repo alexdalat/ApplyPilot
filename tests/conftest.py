@@ -106,3 +106,15 @@ def seed_job():
         return row
 
     return _seed
+
+
+POSTING_RETENTION_DAYS = 30
+
+
+@pytest.fixture
+def posting_retention(monkeypatch):
+    """Pin the posting retention period so expiry tests do not follow a changed default; returns it."""
+    from applypilot import config
+
+    monkeypatch.setitem(config.DEFAULTS, "posting_retention_days", POSTING_RETENTION_DAYS)
+    return POSTING_RETENTION_DAYS

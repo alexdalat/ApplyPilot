@@ -36,10 +36,11 @@ def test_pending_tailor_excludes_stale(tmp_db, seed_job):
 def test_max_age_days_zero_disables_filter(tmp_db, seed_job):
     from applypilot.database import get_jobs_by_stage
     conn = tmp_db()
-    seed_job(conn, url_suffix="ancient", fit_score=9, full_description="x",
-             state="scored", tailored_resume_path=None, discovered_at=_iso(365))
+    # Past the 14-day cutoff, inside the 30-day posting retention.
+    seed_job(conn, url_suffix="past-cutoff", fit_score=9, full_description="x",
+             state="scored", tailored_resume_path=None, discovered_at=_iso(20))
     rows = get_jobs_by_stage(conn, stage="pending_tailor", min_score=8, max_age_days=0)
-    assert any("ancient" in r["url"] for r in rows)
+    assert any("past-cutoff" in r["url"] for r in rows)
 
 
 def test_null_discovered_at_treated_as_stale(tmp_db, seed_job):
