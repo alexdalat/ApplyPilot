@@ -23,6 +23,7 @@ const TAB_LABELS: Record<Tab, string> = {
 };
 const ACTIVE_STAGE_ORDER = [
   "needs_human",
+  "apply_manually",
   "blocked_auth",
   "blocked_technical",
   "enriched",
