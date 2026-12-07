@@ -1,5 +1,6 @@
 """Launcher for the web dashboard: Tailscale binding, port choice, when to install, rebuild or refresh first."""
 
+import fcntl
 import json
 import os
 import shutil
@@ -86,7 +87,7 @@ def test_build_is_stale_without_a_build(tmp_path):
 
 
 def test_build_is_stale_after_a_source_edit(tmp_path):
-    _touch(tmp_path / ".next" / "BUILD_ID", 100)
+    _touch(tmp_path / web_app.BUILD_MARKER, 100)
     _touch(tmp_path / "lib" / "nested" / "data.ts", 200)
     assert web_app.build_is_stale(tmp_path)
 
@@ -94,8 +95,14 @@ def test_build_is_stale_after_a_source_edit(tmp_path):
 def test_build_is_fresh_when_newer_than_every_source(tmp_path):
     _touch(tmp_path / "app" / "page.tsx", 100)
     _touch(tmp_path / "package.json", 100)
-    _touch(tmp_path / ".next" / "BUILD_ID", 200)
+    _touch(tmp_path / web_app.BUILD_MARKER, 200)
     assert not web_app.build_is_stale(tmp_path)
+
+
+def test_build_is_stale_after_an_interrupted_build(tmp_path):
+    _touch(tmp_path / "app" / "page.tsx", 100)
+    _touch(tmp_path / ".next" / "BUILD_ID", 200)
+    assert web_app.build_is_stale(tmp_path)
 
 
 def test_install_is_stale_when_lockfile_changed(tmp_path):
@@ -152,7 +159,7 @@ def dashboard(tmp_db, tmp_path, monkeypatch):
     _touch(web / "app" / "page.tsx", SOURCES_AT)
     _touch(web / "pnpm-lock.yaml", SOURCES_AT)
     _touch(web / "node_modules" / ".modules.yaml", SOURCES_AT + 1)
-    _touch(web / ".next" / "BUILD_ID", SOURCES_AT + 1)
+    _touch(web / web_app.BUILD_MARKER, SOURCES_AT + 1)
     fake_next = web / web_app.NEXT_BIN
     fake_next.parent.mkdir(parents=True, exist_ok=True)
     fake_next.write_text(FAKE_NEXT)
@@ -240,7 +247,7 @@ def test_serve_stops_the_export_and_starts_no_app_when_the_build_fails(dashboard
     _script(bin_dir / "pnpm", FAILING_PNPM.format(pid_file=pid_file))
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
     monkeypatch.setattr(web_app.sys, "executable", str(_script(dashboard / "export", SLOW_EXPORT.format(pid_file=pid_file))))
-    _touch(web_app.WEB_DIR / web_app.BUILD_ID, SOURCES_AT - 1)
+    _touch(web_app.WEB_DIR / web_app.BUILD_MARKER, SOURCES_AT - 1)
 
     with pytest.raises(subprocess.CalledProcessError):
         web_app.serve(0)
@@ -271,3 +278,50 @@ def test_serve_stops_the_export_when_interrupted_while_waiting_for_it(dashboard,
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
     assert not (dashboard / "snapshot_at_start.json").exists()
+
+
+PASSING_PNPM = "#!/bin/sh\nexit 0\n"
+
+
+def _stale_build_with_pnpm(dashboard, monkeypatch, pnpm_body: str) -> None:
+    bin_dir = dashboard / "bin"
+    _script(bin_dir / "pnpm", pnpm_body)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    _touch(web_app.WEB_DIR / web_app.BUILD_MARKER, SOURCES_AT - 1)
+
+
+@pytest.fixture
+def running_dashboard(dashboard):
+    """Another dashboard serving from the same web dir."""
+    with open(web_app.WEB_DIR / web_app.SERVE_LOCK, "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        yield dashboard
+
+
+def test_serve_marks_the_build_complete_after_a_successful_build(dashboard, monkeypatch):
+    _write_previous_snapshot(dashboard)
+    _stale_build_with_pnpm(dashboard, monkeypatch, PASSING_PNPM)
+
+    web_app.serve(0)
+
+    assert not web_app.build_is_stale(web_app.WEB_DIR)
+
+
+def test_serve_refuses_to_rebuild_under_a_running_dashboard(running_dashboard, monkeypatch):
+    _write_previous_snapshot(running_dashboard)
+    built = running_dashboard / "built"
+    _stale_build_with_pnpm(running_dashboard, monkeypatch, f'#!/bin/sh\ntouch "{built}"\n')
+
+    with pytest.raises(web_app.DashboardBusy):
+        web_app.serve(0)
+
+    assert not built.exists()
+    assert not (running_dashboard / "snapshot_at_start.json").exists()
+
+
+def test_serve_starts_beside_a_running_dashboard_when_the_build_is_current(running_dashboard):
+    _write_previous_snapshot(running_dashboard)
+
+    web_app.serve(0)
+
+    assert _started_with(running_dashboard) == (PREVIOUS_SNAPSHOT, "1")

@@ -704,11 +704,11 @@ def dashboard(
     """Refresh the dashboard data and serve the web dashboard on this machine's Tailscale IP."""
     _bootstrap()
 
-    from applypilot.web_app import RefreshFailed, TailscaleUnavailable, serve
+    from applypilot.web_app import DashboardBusy, RefreshFailed, TailscaleUnavailable, serve
 
     try:
         serve(min_score)
-    except (TailscaleUnavailable, RefreshFailed) as error:
+    except (TailscaleUnavailable, RefreshFailed, DashboardBusy) as error:
         console.print(f"[red]{error}[/red]")
         raise typer.Exit(code=1) from error
 

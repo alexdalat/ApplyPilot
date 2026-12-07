@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
 import socket
 import subprocess
 import sys
+from contextlib import contextmanager
 from pathlib import Path
 
 from rich.console import Console
@@ -17,7 +19,12 @@ console = Console()
 
 WEB_DIR = Path(__file__).resolve().parents[2] / "web"
 PREFERRED_PORT = 3110
-BUILD_ID = Path(".next") / "BUILD_ID"
+# `next build` empties .next first and writes BUILD_ID before the prerender manifest, so BUILD_ID alone can belong to
+# an interrupted build. This marker is written only after `pnpm build` exits 0.
+BUILD_MARKER = Path(".next") / "applypilot-build-complete"
+# Held shared by every serving dashboard and exclusively while one installs or builds, which would pull files from
+# under a running `next start` (ENOENT on .next/prerender-manifest.json).
+SERVE_LOCK = Path(".next-serve.lock")
 SOURCE_DIRS = ("app", "components", "lib")
 SOURCE_FILES = ("instrumentation.ts", "next.config.ts", "package.json", "pnpm-lock.yaml", "tsconfig.json")
 INSTALL_MARKER = Path("node_modules") / ".modules.yaml"
@@ -34,6 +41,10 @@ class TailscaleUnavailable(RuntimeError):
 
 
 class RefreshFailed(RuntimeError):
+    pass
+
+
+class DashboardBusy(RuntimeError):
     pass
 
 
@@ -74,8 +85,8 @@ def _newest_source(web_dir: Path) -> float:
 
 
 def build_is_stale(web_dir: Path) -> bool:
-    build_id = web_dir / BUILD_ID
-    return not build_id.exists() or _newest_source(web_dir) > build_id.stat().st_mtime
+    marker = web_dir / BUILD_MARKER
+    return not marker.exists() or _newest_source(web_dir) > marker.stat().st_mtime
 
 
 def snapshot_is_stale(data_dir: Path, web_dir: Path) -> bool:
@@ -95,8 +106,27 @@ def _pnpm(*args: str) -> None:
     subprocess.run(["pnpm", *args], cwd=WEB_DIR, check=True)
 
 
+@contextmanager
+def _serve_lock(rebuild: bool):
+    with open(WEB_DIR / SERVE_LOCK, "a") as lock:
+        try:
+            fcntl.flock(lock, (fcntl.LOCK_EX if rebuild else fcntl.LOCK_SH) | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            if rebuild:
+                raise DashboardBusy(
+                    f"Another dashboard is running from {WEB_DIR}; stop it before this one rebuilds the web app."
+                ) from error
+            raise DashboardBusy("Another dashboard is building the web app; start this one after it is up.") from error
+        yield lock
+
+
 def serve(min_score: int) -> None:
     host = tailscale_ip()
+    with _serve_lock(rebuild=install_is_stale(WEB_DIR) or build_is_stale(WEB_DIR)) as lock:
+        _serve(host, min_score, lock)
+
+
+def _serve(host: str, min_score: int, lock) -> None:
     data_dir = web_export.default_dir()
     # A snapshot the current web code can read is served at once; the app refreshes it after it starts.
     refresh_first = snapshot_is_stale(data_dir, WEB_DIR)
@@ -110,6 +140,7 @@ def serve(min_score: int) -> None:
         if build_is_stale(WEB_DIR):
             console.print("[dim]Building the web app...[/dim]")
             _pnpm("build")
+            (WEB_DIR / BUILD_MARKER).touch()
         if export and export.wait():
             raise RefreshFailed("The dashboard data could not be refreshed; the error is above.")
     except BaseException:
@@ -121,6 +152,7 @@ def serve(min_score: int) -> None:
                 export.kill()
                 export.wait()
         raise
+    fcntl.flock(lock, fcntl.LOCK_SH)
 
     port = free_port(host)
     env = {
@@ -131,7 +163,10 @@ def serve(min_score: int) -> None:
         REFRESH_ON_START_ENV: "0" if refresh_first else "1",
     }
     console.print(f"[green]Dashboard at http://{host}:{port}[/green]  [dim](Ctrl+C to stop)[/dim]")
-    server = subprocess.Popen([str(WEB_DIR / NEXT_BIN), "start", "-H", host, "-p", str(port)], cwd=WEB_DIR, env=env)
+    # Next inherits the lock so it guards the build for as long as the server lives, even past this process.
+    server = subprocess.Popen(
+        [str(WEB_DIR / NEXT_BIN), "start", "-H", host, "-p", str(port)], cwd=WEB_DIR, env=env, pass_fds=(lock.fileno(),)
+    )
     try:
         server.wait()
     except KeyboardInterrupt:

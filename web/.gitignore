@@ -15,6 +15,7 @@
 
 # next.js
 /.next/
+/.next-serve.lock
 /out/
 
 # production
