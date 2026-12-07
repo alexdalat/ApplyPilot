@@ -95,7 +95,7 @@ Each stage is independent. Run them all or pick what you need.
 | Gemini API key | Scoring, tailoring, cover letters, tracking | Free tier (15 RPM / 1M tokens/day) is enough |
 | Chrome/Chromium | Auto-apply | Auto-detected on most systems |
 | Claude Code CLI | Auto-apply | Install from [claude.ai/code](https://claude.ai/code) |
-| pnpm + Tailscale | `applypilot dashboard` | Builds the Next.js app in `web/` and serves it on this machine's Tailscale IP |
+| pnpm + Tailscale | `applypilot dashboard` | Builds the Next.js app in `web/` when its sources changed and serves it on this machine's Tailscale IP |
 
 **Gemini API key is free.** Get one at [aistudio.google.com](https://aistudio.google.com). OpenAI is also supported as a fallback — see [LLM Configuration](#llm-configuration).
 
@@ -323,7 +323,7 @@ applypilot run --limit 50                # limit jobs per stage
 applypilot run --dry-run                 # preview without executing
 applypilot retailor [--url URL]          # re-tailor jobs tailored before the master resume changed
 applypilot status                        # pipeline funnel stats
-applypilot dashboard [--min-score 7]     # refresh data and serve the web dashboard on the Tailscale IP
+applypilot dashboard [--min-score 7]     # serve the web dashboard on the Tailscale IP, refreshing its data in the background
 ```
 
 ### Apply
