@@ -16,7 +16,7 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_connection, live_posting_clause
-from applypilot.employer import employer_name
+from applypilot.employer import document_stem, employer_name
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
     PREVIEW_PREFIX,
@@ -32,7 +32,7 @@ from applypilot.skill_dashboard import (
     tailored_jobs,
     write_text_atomic,
 )
-from applypilot.scoring.tailor import RETAILOR_STATES, master_changed_at, run_retailoring
+from applypilot.scoring.tailor import RETAILOR_STATES, _name_parts, master_changed_at, run_retailoring
 from applypilot.skill_match import ABSENT, DROPPED, IMPLIED, MATCHED, skills_current
 from applypilot.view import _ALWAYS_RENDER_STAGES, STAGE_META, _classify_job
 
@@ -222,6 +222,12 @@ def _tailoring(view: JobView, master_at: str) -> dict | None:
     }
 
 
+def _download_name(view: JobView, cover_letter: bool) -> str:
+    """The name a person saves the document under; the storage name keeps its hash."""
+    first, last = _name_parts(config.load_profile())
+    return document_stem(first, last, view.company, cover_letter) + PDF_SUFFIX
+
+
 def skill_job(view: JobView, master_at: str) -> dict:
     """Highlighted JD and resume blocks for one job."""
     classes = skill_classes(view.match)
@@ -235,6 +241,8 @@ def skill_job(view: JobView, master_at: str) -> dict:
         ),
         "resumePdf": resume_pdf.name if resume_pdf else None,
         "coverLetterPdf": letter_pdf.name if letter_pdf else None,
+        "resumeDownloadName": _download_name(view, cover_letter=False) if resume_pdf else None,
+        "coverLetterDownloadName": _download_name(view, cover_letter=True) if letter_pdf else None,
         "skills": [
             {
                 "name": result.skill.name,

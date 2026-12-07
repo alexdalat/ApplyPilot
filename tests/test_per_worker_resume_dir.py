@@ -135,7 +135,7 @@ class TestPerWorkerResumeDir:
         assert worker_dir.exists(), \
             f"worker-3 dir not created. apply-workers contents: " \
             f"{sorted(p.name for p in apply_worker_dir.iterdir())}"
-        upload = worker_dir / "Test_User_Resume.pdf"
+        upload = worker_dir / "Test_User-Acme.pdf"
         assert upload.exists(), \
             f"resume not in worker-3/. dir contents: " \
             f"{sorted(p.name for p in worker_dir.iterdir())}"
@@ -154,9 +154,60 @@ class TestPerWorkerResumeDir:
         build_prompt(job, tailored_resume="x", worker_id=0, doc_format="pdf")
         build_prompt(job, tailored_resume="x", worker_id=1, doc_format="pdf")
 
-        w0 = apply_worker_dir / "worker-0" / "Test_User_Resume.pdf"
-        w1 = apply_worker_dir / "worker-1" / "Test_User_Resume.pdf"
+        w0 = apply_worker_dir / "worker-0" / "Test_User-Acme.pdf"
+        w1 = apply_worker_dir / "worker-1" / "Test_User-Acme.pdf"
         assert w0.exists() and w1.exists()
         # Verify the files are independent (rewriting one does not touch the other).
         w0.write_bytes(b"WORKER0_VERSION")
         assert w1.read_bytes() != b"WORKER0_VERSION"
+
+
+def _cover_letter(tmp_path) -> Path:
+    letter = tmp_path / "letters" / "acme_CL.txt"
+    letter.parent.mkdir()
+    letter.write_text("Dear Acme,", encoding="utf-8")
+    letter.with_suffix(".pdf").write_bytes(b"fake-letter")
+    return letter
+
+
+def _uploads(worker_dir: Path) -> list[str]:
+    return sorted(p.name for p in worker_dir.iterdir() if p.suffix == ".pdf")
+
+
+class TestUploadNames:
+    def test_resume_and_letter_uploads_carry_the_candidate_and_employer(self, tmp_path, monkeypatch):
+        apply_worker_dir = _setup_paths(tmp_path, monkeypatch)
+        _mock_db_calls(monkeypatch)
+        from applypilot.apply.prompt import build_prompt
+        job = {**_build_job(_make_resume(tmp_path, "pdf")), "company": "Eccalon, LLC",
+               "cover_letter_path": str(_cover_letter(tmp_path))}
+
+        build_prompt(job, tailored_resume="x", worker_id=0, doc_format="pdf")
+
+        assert _uploads(apply_worker_dir / "worker-0") == [
+            "Test_User-Eccalon_LLC-Cover_Letter.pdf", "Test_User-Eccalon_LLC.pdf",
+        ]
+
+    def test_uploads_for_a_job_with_no_known_employer_say_what_they_are(self, tmp_path, monkeypatch):
+        apply_worker_dir = _setup_paths(tmp_path, monkeypatch)
+        _mock_db_calls(monkeypatch)
+        from applypilot.apply.prompt import build_prompt
+        job = {**_build_job(_make_resume(tmp_path, "pdf")), "site": "linkedin", "strategy": "jobspy",
+               "application_url": "https://www.linkedin.com/jobs/view/1",
+               "cover_letter_path": str(_cover_letter(tmp_path))}
+
+        build_prompt(job, tailored_resume="x", worker_id=0, doc_format="pdf")
+
+        assert _uploads(apply_worker_dir / "worker-0") == ["Test_User_Cover_Letter.pdf", "Test_User_Resume.pdf"]
+
+    def test_an_earlier_jobs_upload_does_not_sit_beside_the_current_one(self, tmp_path, monkeypatch):
+        apply_worker_dir = _setup_paths(tmp_path, monkeypatch)
+        _mock_db_calls(monkeypatch)
+        from applypilot.apply.prompt import build_prompt
+        resume = _make_resume(tmp_path, "pdf")
+        build_prompt({**_build_job(resume), "company": "Grist", "cover_letter_path": str(_cover_letter(tmp_path))},
+                     tailored_resume="x", worker_id=0, doc_format="pdf")
+
+        build_prompt({**_build_job(resume), "company": "Plover"}, tailored_resume="x", worker_id=0, doc_format="pdf")
+
+        assert _uploads(apply_worker_dir / "worker-0") == ["Test_User-Plover.pdf"]

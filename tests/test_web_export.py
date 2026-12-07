@@ -59,8 +59,14 @@ class FakeClient:
         return reply
 
 
+PROFILE = {"personal": {"full_name": "Jane Doe"}}
+
+
 @pytest.fixture
 def conn(tmp_db, monkeypatch, tmp_path):
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps(PROFILE), encoding="utf-8")
+    monkeypatch.setattr(config, "PROFILE_PATH", profile)
     master = tmp_path / MASTER.name
     shutil.copy(MASTER, master)
     os.utime(master, (MASTER_MTIME, MASTER_MTIME))
@@ -721,18 +727,52 @@ def test_skill_preview_offers_no_documents(untailored, tmp_path):
     data = _preview(tmp_path, FakeClient())
 
     assert (data["resumePdf"], data["coverLetterPdf"]) == (None, None)
+    assert (data["resumeDownloadName"], data["coverLetterDownloadName"]) == (None, None)
+
+
+def _download_names(page: dict) -> tuple[str | None, str | None]:
+    return page["resumeDownloadName"], page["coverLetterDownloadName"]
+
+
+def test_skill_page_downloads_are_named_for_the_candidate_and_employer(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    page = _read(out / "skills" / f"{STEM}.json")
+    assert _download_names(page) == ("Jane_Doe-Grist.pdf", "Jane_Doe-Grist-Cover_Letter.pdf")
+    assert (page["resumePdf"], page["coverLetterPdf"]) == (f"{STEM}.pdf", f"{STEM}_CL.pdf")
+
+
+def test_skill_page_downloads_with_no_known_employer_say_what_they_are(tailored_jobs, conn, tmp_path):
+    conn.execute("UPDATE jobs SET company = NULL, site = 'linkedin', strategy = 'jobspy', application_url = NULL "
+                 "WHERE title = 'Software Engineer'")
+    conn.commit()
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    page = _read(out / "skills" / f"{STEM}.json")
+    assert _download_names(page) == ("Jane_Doe_Resume.pdf", "Jane_Doe_Cover_Letter.pdf")
+
+
+def test_a_job_with_no_letter_pdf_offers_no_letter_download_name(tailored_jobs, conn, tmp_path):
+    conn.execute("UPDATE jobs SET cover_letter_path = ? WHERE tailored_resume_path = ?",
+                 (str(tmp_path / f"{STEM}_CL.docx"), str(tailored_jobs[0])))
+    conn.commit()
+    out = tmp_path / "web_data"
+
+    web_export.write_snapshot(out, FakeClient())
+
+    assert _download_names(_read(out / "skills" / f"{STEM}.json")) == ("Jane_Doe-Grist.pdf", None)
 
 
 PASTE_URL = "https://example.com/job/paste-cli"
-PROFILE = {"personal": {"full_name": "Jane Doe"}}
 
 
 @pytest.fixture
 def paste_env(conn, seed_job, tmp_path, monkeypatch):
     """A job whose current resume matches the pasted text, so a paste reuses it with no tailoring call."""
-    profile = tmp_path / "profile.json"
-    profile.write_text(json.dumps(PROFILE), encoding="utf-8")
-    monkeypatch.setattr(config, "PROFILE_PATH", profile)
     monkeypatch.setattr(config, "load_env", lambda: None)
     monkeypatch.setattr(llm, "get_client", lambda quality=False: FakeClient())
     tailored = _copy_trio(tmp_path / "tr", STEM, with_skills=True)

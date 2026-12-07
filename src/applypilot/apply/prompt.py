@@ -13,11 +13,14 @@ from pathlib import Path
 
 from applypilot import config
 from applypilot.database import get_all_qa
-from applypilot.scoring.tailor import display_company
+from applypilot.employer import document_stem, employer_name
+from applypilot.scoring.tailor import _name_parts, display_company
 
 logger = logging.getLogger(__name__)
 
 DRY_RUN_RESULT_LINE = "RESULT:DRY_RUN_OK"
+# Document formats build_prompt copies into the worker directory for upload.
+UPLOAD_DOC_SUFFIXES = (".pdf", ".docx")
 
 
 def _build_profile_summary(profile: dict) -> str:
@@ -580,11 +583,16 @@ def build_prompt(job: dict, tailored_resume: str,
         raise ValueError(f"Resume {doc_format.upper()} not found: {src_doc}")
 
     # Copy to a clean filename for upload (recruiters see the filename)
-    full_name = personal["full_name"]
-    name_slug = full_name.replace(" ", "_")
+    first, last = _name_parts(profile)
+    employer = employer_name(job)
     dest_dir = config.APPLY_WORKER_DIR / f"worker-{worker_id}"
     dest_dir.mkdir(parents=True, exist_ok=True)
-    upload_doc = dest_dir / f"{name_slug}_Resume{doc_ext}"
+    # The directory outlives a job when build_prompt runs without reset_worker_dir; an earlier
+    # job's copy under another employer's name must not be there for the agent to pick.
+    for stale in dest_dir.iterdir():
+        if stale.suffix in UPLOAD_DOC_SUFFIXES:
+            stale.unlink()
+    upload_doc = dest_dir / f"{document_stem(first, last, employer, cover_letter=False)}{doc_ext}"
     shutil.copy(str(src_doc), str(upload_doc))
     resume_doc_path = str(upload_doc)
 
@@ -603,7 +611,7 @@ def build_prompt(job: dict, tailored_resume: str,
         # Upload document in the configured format
         cl_doc_src = cl_src.with_suffix(doc_ext)
         if cl_doc_src.exists():
-            cl_upload = dest_dir / f"{name_slug}_Cover_Letter{doc_ext}"
+            cl_upload = dest_dir / f"{document_stem(first, last, employer, cover_letter=True)}{doc_ext}"
             shutil.copy(str(cl_doc_src), str(cl_upload))
             cl_upload_path = str(cl_upload)
 
@@ -664,6 +672,7 @@ def build_prompt(job: dict, tailored_resume: str,
     site_credentials.update(profile.get("site_credentials", {}))
 
     # Preferred display name
+    full_name = personal["full_name"]
     preferred_name = personal.get("preferred_name", full_name.split()[0])
     last_name = full_name.split()[-1] if " " in full_name else ""
     display_name = f"{preferred_name} {last_name}".strip()
