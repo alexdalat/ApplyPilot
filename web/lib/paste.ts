@@ -4,7 +4,7 @@ import { refreshFailure } from "./refresh";
 import { dataDir, EXPORT_MODULE, isStem, pythonBin } from "./snapshot";
 
 const run = promisify(execFile);
-// Several tailor LLM calls and LaTeX renders, a cover letter, then the same export as refreshData.
+// Several tailor LLM calls and LaTeX renders, a cover letter, then the same export as a refresh.
 export const PASTE_TIMEOUT_MS = 30 * 60_000;
 const MAX_OUTPUT_BYTES = 10 * 1024 * 1024;
 const WEB_URL = /^https?:\/\//;

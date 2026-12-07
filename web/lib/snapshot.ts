@@ -49,6 +49,10 @@ export function getPipeline(): Promise<PipelineSnapshot> {
   return readJson(path.join(dataDir(), PIPELINE_FILE));
 }
 
+export async function snapshotWrittenAt(): Promise<number> {
+  return (await stat(path.join(dataDir(), PIPELINE_FILE))).mtimeMs;
+}
+
 export function getSkillIndex(): Promise<SkillIndex> {
   return readJson(path.join(dataDir(), SKILL_INDEX_FILE));
 }

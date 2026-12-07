@@ -5,32 +5,17 @@ import { promisify } from "node:util";
 import { refresh } from "next/cache";
 import { type PasteOutcome, pastedJob, pasteJob } from "@/lib/paste";
 import { refreshFailure } from "@/lib/refresh";
+import { REFRESH_TIMEOUT_MS, startRefresh } from "@/lib/refreshRun";
 import { keptPreviousReason } from "@/lib/retailor";
 import { dataDir, EXPORT_MODULE, pythonBin } from "@/lib/snapshot";
 
 const run = promisify(execFile);
-// Extraction for newly tailored jobs makes one LLM call each, so allow minutes, not seconds.
-const REFRESH_TIMEOUT_MS = 10 * 60_000;
-// Several tailor LLM calls and LaTeX renders, then the same export as refreshData.
+// Several tailor LLM calls and LaTeX renders, then the same export as a refresh.
 const RETAILOR_TIMEOUT_MS = 20 * 60_000;
 
-let inFlight: Promise<unknown> | null = null;
-
-/** Re-run the host-side export (skill extraction for new tailored jobs, then the JSON snapshot); returns the reason when it failed. */
-export async function refreshData(): Promise<string | null> {
-  inFlight ??= run(pythonBin(), ["-m", EXPORT_MODULE, dataDir()], {
-    timeout: REFRESH_TIMEOUT_MS,
-  }).finally(() => {
-    inFlight = null;
-  });
-  let failed: string | null = null;
-  try {
-    await inFlight;
-  } catch (error) {
-    failed = refreshFailure(error);
-  }
-  refresh();
-  return failed;
+/** Start the host-side export and return at once; `/refresh-status` reports the run. */
+export async function requestRefresh(): Promise<void> {
+  startRefresh();
 }
 
 const retailoring = new Map<string, Promise<unknown>>();
