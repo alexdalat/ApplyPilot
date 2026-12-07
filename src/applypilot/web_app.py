@@ -110,6 +110,8 @@ def serve(min_score: int) -> None:
         if build_is_stale(WEB_DIR):
             console.print("[dim]Building the web app...[/dim]")
             _pnpm("build")
+        if export and export.wait():
+            raise RefreshFailed("The dashboard data could not be refreshed; the error is above.")
     except BaseException:
         if export:
             export.terminate()
@@ -119,8 +121,6 @@ def serve(min_score: int) -> None:
                 export.kill()
                 export.wait()
         raise
-    if export and export.wait():
-        raise RefreshFailed("The dashboard data could not be refreshed; the error is above.")
 
     port = free_port(host)
     env = {

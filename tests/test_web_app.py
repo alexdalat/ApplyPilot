@@ -248,3 +248,26 @@ def test_serve_stops_the_export_and_starts_no_app_when_the_build_fails(dashboard
     with pytest.raises(ProcessLookupError):
         os.kill(int(pid_file.read_text()), 0)
     assert not (dashboard / "snapshot_at_start.json").exists()
+
+
+# Interrupts serve() while it waits for the export, as a SIGINT sent to the dashboard process alone does.
+INTERRUPTING_EXPORT = """#!/bin/sh
+echo $$ > "{pid_file}"
+sleep {delay}
+kill -INT $PPID
+exec sleep 60
+"""
+INTERRUPT_DELAY_S = 0.5
+
+
+def test_serve_stops_the_export_when_interrupted_while_waiting_for_it(dashboard, monkeypatch):
+    pid_file = dashboard / "export.pid"
+    export = _script(dashboard / "export", INTERRUPTING_EXPORT.format(pid_file=pid_file, delay=INTERRUPT_DELAY_S))
+    monkeypatch.setattr(web_app.sys, "executable", str(export))
+
+    with pytest.raises(KeyboardInterrupt):
+        web_app.serve(0)
+
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)
+    assert not (dashboard / "snapshot_at_start.json").exists()
