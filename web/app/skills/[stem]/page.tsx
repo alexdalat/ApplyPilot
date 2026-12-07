@@ -196,9 +196,11 @@ async function JobView({
           ← Jobs
         </Link>
         <div className="ttl">
-          <h1>{job.title}</h1>
+          <h1>
+            {job.company && <b>{job.company}</b>}
+            {job.title}
+          </h1>
           <div className="meta">
-            <span>{job.company}</span>
             <span>Fit {job.score ?? "–"}</span>
             <span>{job.state}</span>
             {job.tailoring && (
@@ -219,6 +221,7 @@ async function JobView({
             )}
             {job.coverLetter && (
               <CoverLetter
+                company={job.company}
                 title={job.title}
                 text={job.coverLetter}
                 pdf={

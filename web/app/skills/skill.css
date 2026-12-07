@@ -70,6 +70,13 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  .ttl h1 {
+    font-weight: 500;
+  }
+  .ttl h1 b {
+    font-weight: 700;
+    margin-right: 10px;
+  }
   .meta {
     display: flex;
     flex-wrap: wrap;

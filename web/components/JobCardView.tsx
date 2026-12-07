@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CoverLetter } from "@/components/CoverLetter";
 import { jobAge } from "@/lib/age";
+import { sourceTag } from "@/lib/jobName";
 import { isWebUrl } from "@/lib/paste";
 import type { JobCard, StageMeta } from "@/lib/types";
 
@@ -31,6 +32,7 @@ export function JobCardView({
   now: Date;
 }) {
   const age = jobAge(job, now);
+  const source = sourceTag(job);
   return (
     <article
       className="flex flex-col gap-1.5 rounded-[10px] border border-line border-l-[3px] bg-panel p-3.5"
@@ -51,24 +53,30 @@ export function JobCardView({
         >
           {stage.label}
         </span>
-        {isWebUrl(job.url) ? (
-          <a
-            href={job.url}
-            target="_blank"
-            rel="noopener"
-            className="font-semibold leading-snug text-ink hover:underline"
-          >
-            {job.title}
-          </a>
-        ) : (
-          <span className="font-semibold leading-snug text-ink">
-            {job.title}
-          </span>
-        )}
+        <div className="flex min-w-0 flex-col">
+          {job.company && (
+            <span className="text-[15px] font-bold leading-snug text-ink">
+              {job.company}
+            </span>
+          )}
+          {isWebUrl(job.url) ? (
+            <a
+              href={job.url}
+              target="_blank"
+              rel="noopener"
+              className="font-medium leading-snug text-ink hover:underline"
+            >
+              {job.title}
+            </a>
+          ) : (
+            <span className="font-medium leading-snug text-ink">
+              {job.title}
+            </span>
+          )}
+        </div>
       </div>
       <div className="flex flex-wrap gap-1.5">
-        {job.company && <Tag>{job.company}</Tag>}
-        {job.site && <Tag>{job.site}</Tag>}
+        {source && <Tag>{source}</Tag>}
         {job.location && <Tag>{job.location}</Tag>}
         {job.salary && <Tag>{job.salary}</Tag>}
         {age && <Tag>{age}</Tag>}
@@ -90,7 +98,11 @@ export function JobCardView({
           <Link href={`/skills/${job.skillStem}`}>Skill match →</Link>
         )}
         {job.coverLetter && (
-          <CoverLetter title={job.title} text={job.coverLetter} />
+          <CoverLetter
+            company={job.company}
+            title={job.title}
+            text={job.coverLetter}
+          />
         )}
       </div>
     </article>

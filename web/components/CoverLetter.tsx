@@ -1,12 +1,15 @@
 "use client";
 
 import { useRef } from "react";
+import { jobLabel } from "@/lib/jobName";
 
 export function CoverLetter({
+  company,
   title,
   text,
   pdf,
 }: {
+  company: string;
   title: string;
   text: string;
   pdf?: string;
@@ -24,10 +27,14 @@ export function CoverLetter({
       <dialog
         ref={dialog}
         closedby="any"
+        aria-label={jobLabel({ company, title })}
         className="m-auto w-[min(720px,92vw)] rounded-[10px] border border-line bg-panel p-0 text-ink backdrop:bg-black/40"
       >
         <header className="sticky top-0 flex items-center gap-3 border-b border-line bg-panel px-5 py-3">
-          <h2 className="flex-1 truncate font-semibold">{title}</h2>
+          <h2 className="flex min-w-0 flex-1 items-baseline gap-2">
+            {company && <span className="shrink-0 font-bold">{company}</span>}
+            <span className="truncate font-medium">{title}</span>
+          </h2>
           <button
             type="button"
             onClick={() => navigator.clipboard.writeText(text)}
