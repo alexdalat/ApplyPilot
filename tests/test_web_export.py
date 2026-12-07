@@ -583,6 +583,13 @@ def test_cli_mark_applied_refuses_a_job_that_is_not_a_manual_application(paste_e
         web_export.main([str(paste_env), f"--mark-applied={PASTE_URL}"])
 
 
+def test_cli_mark_applied_with_an_empty_url_looks_up_no_job_instead_of_refreshing(paste_env):
+    with pytest.raises(LookupError, match="^no job with url ''$"):
+        web_export.main([str(paste_env), "--mark-applied="])
+
+    assert not (paste_env / web_export.PIPELINE_FILE).exists()
+
+
 def _run_cli(app_dir: Path, stdin: str, *args: str) -> subprocess.CompletedProcess:
     env = {**os.environ, "APPLYPILOT_DIR": str(app_dir), "PYTHONPATH": str(Path(web_export.__file__).parents[1])}
     return subprocess.run([sys.executable, "-m", "applypilot.web_export", str(app_dir / "web_data"), *args],

@@ -339,7 +339,7 @@ def main(argv: list[str] | None = None) -> None:
             sys.exit(str(e))
         refresh(out_dir)
         print(json.dumps(result))
-    elif args.mark_applied:
+    elif args.mark_applied is not None:
         mark_manual_applied(args.mark_applied)
         write_snapshot(out_dir)
     else:
