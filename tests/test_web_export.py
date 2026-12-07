@@ -179,10 +179,16 @@ def test_pipeline_snapshot_raises_on_an_unrecognized_posted_at(conn, seed_job, r
         web_export.pipeline_snapshot()
 
 
-def test_pipeline_card_links_skill_page_only_when_skills_are_cached(tailored_jobs):
-    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
+def test_pipeline_card_links_a_tailored_job_only_to_a_skill_page_on_disk(tailored_jobs):
+    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot({STEM})["jobs"]}
 
     assert stems == {"Software Engineer": STEM, "Backend Engineer": None}
+
+
+def test_pipeline_card_of_a_tailored_job_with_cached_skills_but_no_page_has_no_link(tailored_jobs):
+    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
+
+    assert stems == {"Software Engineer": None, "Backend Engineer": None}
 
 
 def _skill_job(stem: str = STEM) -> dict:
@@ -340,6 +346,22 @@ class LlmDown:
         raise ConnectionError("LLM unreachable")
 
 
+class JudgeDown(FakeClient):
+    """Extracts skills, then fails the judge call, as an export killed after extraction leaves things."""
+
+    def ask(self, prompt: str, **kwargs) -> str:
+        if prompt.startswith(JUDGE_PROMPT_START):
+            raise ConnectionError("LLM unreachable")
+        return super().ask(prompt, **kwargs)
+
+
+JUDGE_PROMPT_START = next(start for start, reply in REPLY_BY_PROMPT_START.items() if reply is JUDGE_REPLY)
+
+
+def _stems_in(path: Path) -> dict[str, str | None]:
+    return {job["title"]: job["skillStem"] for job in _read(path)["jobs"]}
+
+
 def test_refresh_writes_the_job_list_before_the_skill_work(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
 
@@ -351,15 +373,42 @@ def test_refresh_writes_the_job_list_before_the_skill_work(tailored_jobs, tmp_pa
     }
 
 
-def test_refresh_links_a_job_whose_skills_it_extracted_to_its_page(tailored_jobs, tmp_path):
+def test_refresh_links_no_job_whose_skill_page_it_has_not_written(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
-    _, uncached = tailored_jobs
+
+    with pytest.raises(ConnectionError):
+        web_export.refresh(out, JudgeDown())
+
+    assert _stems_in(out / web_export.PIPELINE_FILE) == {"Software Engineer": None, "Backend Engineer": None}
+    assert not list((out / "skills").glob("*.json"))
+
+
+def test_refresh_links_every_tailored_job_to_the_page_it_wrote(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    cached, uncached = tailored_jobs
 
     web_export.refresh(out, FakeClient())
 
-    card = _card(_read(out / web_export.PIPELINE_FILE), "Backend Engineer")
-    assert card["skillStem"] == uncached.stem
+    assert _stems_in(out / web_export.PIPELINE_FILE) == {
+        "Software Engineer": cached.stem, "Backend Engineer": uncached.stem,
+    }
+    assert (out / "skills" / f"{cached.stem}.json").exists()
     assert (out / "skills" / f"{uncached.stem}.json").exists()
+
+
+def test_refresh_with_nothing_new_links_the_pages_already_on_disk_before_the_skill_work(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    cached, uncached = tailored_jobs
+    web_export.refresh(out, FakeClient())
+    (out / web_export.PIPELINE_FILE).unlink()
+    config.tailored_document(cached, "pdf").unlink()
+
+    with pytest.raises(FileNotFoundError):
+        web_export.refresh(out, FakeClient())
+
+    assert _stems_in(out / web_export.PIPELINE_FILE) == {
+        "Software Engineer": cached.stem, "Backend Engineer": uncached.stem,
+    }
 
 
 def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, tmp_path):

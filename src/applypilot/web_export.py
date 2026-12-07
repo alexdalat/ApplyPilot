@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import sys
+from collections.abc import Set
 from dataclasses import asdict
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,6 +16,7 @@ from applypilot import config
 from applypilot.database import get_connection, get_stats
 from applypilot.pasted_job import NotTailored, mark_manual_applied, parse_pasted_job, tailor_pasted_job
 from applypilot.skill_dashboard import (
+    PREVIEW_PREFIX,
     TAILORED_SOURCE,
     JobView,
     build_preview,
@@ -79,13 +81,12 @@ def _has_skills(tailored_path: str) -> bool:
     return skills_current(Path(tailored_path))
 
 
-def _skill_stem(row) -> str | None:
-    """Tailored jobs link once their JD skills are cached; untailored scored jobs link to a master-resume preview."""
+def _skill_stem(row, skill_pages: Set[str]) -> str | None:
+    """Tailored jobs link once their skill page is written; untailored scored jobs link to a master-resume preview."""
     tailored_path = row["tailored_resume_path"]
     if tailored_path:
-        if not tailored_path.endswith(".txt") or not _has_skills(tailored_path):
-            return None
-        return Path(tailored_path).stem
+        stem = Path(tailored_path).stem
+        return stem if tailored_path.endswith(".txt") and stem in skill_pages else None
     if row["fit_score"] is None or not (row["full_description"] or "").strip():
         return None
     return preview_stem(row["url"])
@@ -140,7 +141,7 @@ def _posted_at(value: str | None) -> str | None:
     return posted.astimezone(UTC).isoformat()
 
 
-def _job_card(row) -> dict:
+def _job_card(row, skill_pages: Set[str]) -> dict:
     stage, tab = _classify_job(row)
     reasoning = (row["score_reasoning"] or "").split("\n")
     return {
@@ -158,15 +159,18 @@ def _job_card(row) -> dict:
         "reasoning": reasoning[1][:REASONING_CHARS] if len(reasoning) > 1 else "",
         "preview": row["full_description"] or "",
         "applicationUrl": row["application_url"] or "",
-        "skillStem": _skill_stem(row),
+        "skillStem": _skill_stem(row, skill_pages),
         "coverLetter": _cover_letter_text(row["cover_letter_path"]),
         "postedAt": _posted_at(row["posted_at"]),
         "discoveredAt": row["discovered_at"],
     }
 
 
-def pipeline_snapshot() -> dict:
-    """Funnel counts plus every job classified into its dashboard stage and tab, best fit first."""
+def pipeline_snapshot(skill_pages: Set[str] = frozenset()) -> dict:
+    """Funnel counts plus every job in its dashboard stage and tab, best fit first.
+
+    A tailored job links to its skill page only when its stem is in `skill_pages`.
+    """
     conn = get_connection()
     rows = conn.execute(f"""
         SELECT {_PIPELINE_COLUMNS} FROM jobs
@@ -177,7 +181,7 @@ def pipeline_snapshot() -> dict:
         "generatedAt": _now(),
         "funnel": [{"label": label, "count": stats[key], "color": color} for label, key, color in FUNNEL],
         "stages": {key: {"label": label, "bg": bg, "fg": fg} for key, (label, bg, fg) in STAGE_META.items()},
-        "jobs": [_job_card(row) for row in rows],
+        "jobs": [_job_card(row, skill_pages) for row in rows],
     }
 
 
@@ -295,9 +299,20 @@ def _write_skill_pages(out_dir: Path, client=None) -> None:
     _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending, client))
 
 
-def _write_pipeline(out_dir: Path) -> None:
+def tailored_skill_pages(out_dir: Path) -> frozenset[str]:
+    """Stems of the tailored jobs' skill pages written in `out_dir`."""
+    return frozenset(
+        page.stem for page in (out_dir / SKILL_JOBS_DIR).glob(f"*{JSON_SUFFIX}")
+        if not page.name.startswith(PREVIEW_PREFIX)
+    )
+
+
+def _write_pipeline(out_dir: Path) -> frozenset[str]:
+    """Write the job list linking the skill pages on disk now; returns their stems."""
     out_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot())
+    pages = tailored_skill_pages(out_dir)
+    _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot(pages))
+    return pages
 
 
 def write_snapshot(out_dir: Path, client=None) -> None:
@@ -307,11 +322,10 @@ def write_snapshot(out_dir: Path, client=None) -> None:
 
 def refresh(out_dir: Path, client=None) -> None:
     """Rewrite the snapshot, job list first: extracting and judging skills for new tailored jobs can take minutes."""
-    _write_pipeline(out_dir)
-    extracted = extract_pending_skills(client)
+    linked = _write_pipeline(out_dir)
+    extract_pending_skills(client)
     _write_skill_pages(out_dir, client)
-    if extracted:
-        # Their cards link to skill pages that exist only now.
+    if tailored_skill_pages(out_dir) != linked:
         _write_pipeline(out_dir)
 
 
