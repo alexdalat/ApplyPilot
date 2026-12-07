@@ -75,7 +75,14 @@
   }
   .ttl h1 b {
     font-weight: 700;
-    margin-right: 10px;
+    margin-right: 6px;
+  }
+  /* A phone cannot fit employer and title on one line; wrap rather than cut the title off. */
+  @media (max-width: 639px) {
+    .ttl h1 {
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
   }
   .meta {
     display: flex;

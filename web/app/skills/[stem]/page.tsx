@@ -197,8 +197,7 @@ async function JobView({
         </Link>
         <div className="ttl">
           <h1>
-            {job.company && <b>{job.company}</b>}
-            {job.title}
+            {job.company && <b>{job.company}</b>} {job.title}
           </h1>
           <div className="meta">
             <span>Fit {job.score ?? "–"}</span>

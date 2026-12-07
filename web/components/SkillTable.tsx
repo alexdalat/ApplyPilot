@@ -57,8 +57,7 @@ export function SkillTable({ jobs }: { jobs: SkillJobHeader[] }) {
             <tr key={job.stem} onClick={() => router.push(href)}>
               <td>
                 <a href={href}>
-                  {job.company && <b>{job.company}</b>}
-                  <span>{job.title}</span>
+                  {job.company && <b>{job.company}</b>} <span>{job.title}</span>
                 </a>
               </td>
               <td className="num">{job.score ?? "–"}</td>
