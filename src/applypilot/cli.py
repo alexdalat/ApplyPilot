@@ -697,8 +697,8 @@ def retailor(
 @app.command()
 def dashboard(
     min_score: int = typer.Option(
-        0, "--min-score",
-        help="Initial minimum fit score for the job list. 0 (default) lists every job.",
+        config.DEFAULTS["min_score"], "--min-score",
+        help=f"Initial minimum fit score for the job list (default: {config.DEFAULTS['min_score']}). 0 lists every job.",
     ),
 ) -> None:
     """Serve the web dashboard on this machine's Tailscale IP and refresh its data."""

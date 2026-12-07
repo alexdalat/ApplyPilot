@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from applypilot import web_app, web_export
+from typer.testing import CliRunner
+
+from applypilot import cli, config, web_app, web_export
 
 LOOPBACK = "127.0.0.1"
 MASTER = Path(__file__).parent / "fixtures" / "master_resume_sample.tex"
@@ -22,6 +24,7 @@ FAKE_NEXT = """#!/bin/sh
 read -r snapshot < "$APPLYPILOT_WEB_DATA/pipeline.json"
 echo "$snapshot" > "$APPLYPILOT_WEB_DATA/../snapshot_at_start.json"
 echo "$APPLYPILOT_REFRESH_ON_START" > "$APPLYPILOT_WEB_DATA/../refresh_on_start.txt"
+echo "$APPLYPILOT_MIN_SCORE" > "$APPLYPILOT_WEB_DATA/../min_score.txt"
 """
 
 
@@ -193,6 +196,25 @@ def test_serve_starts_the_app_on_the_previous_snapshot_and_leaves_the_refresh_to
 
     assert _started_with(dashboard) == (PREVIOUS_SNAPSHOT, "1")
     assert json.loads((dashboard / "web_data" / web_export.PIPELINE_FILE).read_text()) == PREVIOUS_SNAPSHOT
+
+
+def _dashboard_min_score(app_dir, monkeypatch, *args: str) -> str:
+    """The min score `applypilot dashboard <args>` hands the web app."""
+    monkeypatch.setattr(cli, "_bootstrap", lambda: None)
+    _write_previous_snapshot(app_dir)
+
+    result = CliRunner().invoke(cli.app, ["dashboard", *args])
+
+    assert result.exit_code == 0, result.output
+    return (app_dir / "min_score.txt").read_text().strip()
+
+
+def test_dashboard_starts_at_the_configured_min_score(dashboard, monkeypatch):
+    assert _dashboard_min_score(dashboard, monkeypatch) == str(config.DEFAULTS["min_score"])
+
+
+def test_dashboard_min_score_flag_overrides_the_configured_one(dashboard, monkeypatch):
+    assert _dashboard_min_score(dashboard, monkeypatch, "--min-score", "0") == "0"
 
 
 def test_serve_refreshes_before_starting_the_app_without_a_snapshot(dashboard):
