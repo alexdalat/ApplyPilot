@@ -7,7 +7,7 @@ import {
   PendingRefreshButton,
   RefreshButton,
 } from "@/components/RefreshButton";
-import { snapshotWrittenAt } from "@/lib/snapshot";
+import { refreshStatus } from "@/lib/refreshRun";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,9 +15,9 @@ export const metadata: Metadata = {
 };
 
 async function Refresh() {
-  // Read per request: the button compares its first status poll with the snapshot this render used.
+  // Read per request: the button compares its first status poll with the snapshot and run this render saw.
   await connection();
-  return <RefreshButton renderedAt={await snapshotWrittenAt()} />;
+  return <RefreshButton rendered={await refreshStatus()} />;
 }
 
 export default function RootLayout({ children }: LayoutProps<"/">) {

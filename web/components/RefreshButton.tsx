@@ -13,11 +13,16 @@ import {
 } from "@/lib/refresh";
 
 const POLL_MS = 2000;
+// A request lost on a flaky phone link can hang for minutes; count it as a missed poll instead.
+const POLL_TIMEOUT_MS = 10_000;
 const BUTTON =
   "rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink transition-opacity hover:border-accent disabled:cursor-wait disabled:opacity-60";
 
 async function fetchStatus(): Promise<RefreshStatus> {
-  const reply = await fetch(REFRESH_STATUS_PATH, { cache: "no-store" });
+  const reply = await fetch(REFRESH_STATUS_PATH, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+  });
   if (!reply.ok) throw new Error(`refresh status ${reply.status}`);
   return reply.json();
 }
@@ -31,21 +36,30 @@ export function PendingRefreshButton() {
   );
 }
 
-export function RefreshButton({ renderedAt }: { renderedAt: number }) {
+export function RefreshButton({ rendered }: { rendered: RefreshStatus }) {
   const router = useRouter();
-  const [running, setRunning] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
-  const shownAt = useRef(renderedAt);
-  // Bumped to start a new polling loop; an older loop's replies are dropped.
+  const [running, setRunning] = useState(rendered.running);
+  const [failed, setFailed] = useState(rendered.failed);
+  const shownAt = useRef(rendered.snapshotAt);
+  // A run in flight at render that ends before the first poll still left skill files the page lacks.
+  const renderedRunning = useRef(rendered.running);
+  // Bumped to stop the current polling loop; an older loop's replies are dropped.
   const loop = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   useEffect(() => {
-    shownAt.current = renderedAt;
-  }, [renderedAt]);
+    shownAt.current = rendered.snapshotAt;
+  }, [rendered.snapshotAt]);
+
+  const stop = useCallback(() => {
+    loop.current++;
+    clearTimeout(timer.current);
+  }, []);
 
   const follow = useCallback(
     (sawRunningAtStart: boolean) => {
-      const id = ++loop.current;
+      stop();
+      const id = loop.current;
       let sawRunning = sawRunningAtStart;
       let missed = 0;
       const poll = async () => {
@@ -54,7 +68,7 @@ export function RefreshButton({ renderedAt }: { renderedAt: number }) {
         missed = missedPolls(missed, status !== null);
         if (status === null) {
           if (!pollingGivesUp(missed)) {
-            setTimeout(poll, POLL_MS);
+            timer.current = setTimeout(poll, POLL_MS);
             return;
           }
           setRunning(false);
@@ -68,20 +82,18 @@ export function RefreshButton({ renderedAt }: { renderedAt: number }) {
         sawRunning = status.running;
         setRunning(status.running);
         setFailed(status.failed);
-        if (status.running) setTimeout(poll, POLL_MS);
+        if (status.running) timer.current = setTimeout(poll, POLL_MS);
       };
       poll();
     },
-    [router],
+    [router, stop],
   );
 
   useEffect(() => {
     // The first poll finds a refresh the server started on its own at launch.
-    follow(false);
-    return () => {
-      loop.current++;
-    };
-  }, [follow]);
+    follow(renderedRunning.current);
+    return stop;
+  }, [follow, stop]);
 
   return (
     <div className="flex items-center gap-3">
@@ -94,13 +106,16 @@ export function RefreshButton({ renderedAt }: { renderedAt: number }) {
         type="button"
         disabled={running}
         onClick={async () => {
-          loop.current++;
+          stop();
+          const clicked = loop.current;
           setRunning(true);
           setFailed(null);
           const sent = await requestRefresh().then(
             () => true,
             () => false,
           );
+          // Unmounted meanwhile: no loop should outlive the button.
+          if (clicked !== loop.current) return;
           if (sent) follow(true);
           else {
             setRunning(false);
