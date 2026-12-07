@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { Fragment, Suspense } from "react";
 import { CoverLetter } from "@/components/CoverLetter";
 import { Loading } from "@/components/Loading";
+import { MarkAppliedButton } from "@/components/MarkAppliedButton";
 import { RetailorButton } from "@/components/RetailorButton";
 import { Runs } from "@/components/Runs";
 import { SkillBoard } from "@/components/SkillBoard";
@@ -41,6 +42,8 @@ const TAILORED_AT = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
+// `database` state of a job the owner applies to by hand (pasted or with no application URL).
+const MANUAL_STATE = "manual_only";
 const isGap = (result: SkillResult) =>
   result.status === "dropped" || result.status === "absent";
 
@@ -222,6 +225,7 @@ async function JobView({
               />
             )}
             {job.tailoring?.retailorable && <RetailorButton url={job.url} />}
+            {job.state === MANUAL_STATE && <MarkAppliedButton url={job.url} />}
           </div>
         </div>
         <div className="kpis">
