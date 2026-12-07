@@ -2,7 +2,14 @@ import { mkdir, mkdtemp, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { getSkillJob, initialMinScore, isStem, readJson } from "./snapshot";
+import {
+  getSkillJob,
+  initialMinScore,
+  isDocumentName,
+  isStem,
+  readDocument,
+  readJson,
+} from "./snapshot";
 
 let dir: string;
 
@@ -69,6 +76,35 @@ describe("getSkillJob", () => {
   it("never reads outside the skills directory", async () => {
     await writeFile(path.join(dir, "secret.json"), '{"key":"x"}');
     expect(await getSkillJob("../secret")).toBeNull();
+  });
+});
+
+describe("isDocumentName", () => {
+  it("accepts a published PDF name", () => {
+    expect(isDocumentName("Jane_Doe_ML_Engineer_ab12cd34_CL.pdf")).toBe(true);
+  });
+
+  it.each(["../x.pdf", "a/b.pdf", ".x.pdf", "x.txt"])("rejects %s", (name) => {
+    expect(isDocumentName(name)).toBe(false);
+  });
+});
+
+describe("readDocument", () => {
+  it("returns the bytes of a published document", async () => {
+    await mkdir(path.join(dir, "documents"));
+    await writeFile(path.join(dir, "documents", "Jane_Doe_x.pdf"), "%PDF-1.7");
+    expect((await readDocument("Jane_Doe_x.pdf"))?.toString()).toBe("%PDF-1.7");
+  });
+
+  it("is null for a document that was not published", async () => {
+    await mkdir(path.join(dir, "documents"));
+    expect(await readDocument("Jane_Doe_x.pdf")).toBeNull();
+  });
+
+  it("never reads outside the documents directory", async () => {
+    await mkdir(path.join(dir, "documents"));
+    await writeFile(path.join(dir, "secret.pdf"), "%PDF-1.7");
+    expect(await readDocument("../secret.pdf")).toBeNull();
   });
 });
 

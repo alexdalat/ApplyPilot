@@ -5,6 +5,8 @@ import type { PipelineSnapshot, SkillIndex, SkillJob } from "./types";
 const PIPELINE_FILE = "pipeline.json";
 const SKILL_INDEX_FILE = "skills.json";
 const SKILL_JOBS_DIR = "skills";
+const DOCUMENTS_DIR = "documents";
+const PDF_SUFFIX = ".pdf";
 // Tailored-resume stems: letters, digits, underscores, dots and dashes, never a path.
 const STEM = /^[A-Za-z0-9][\w.-]*$/;
 
@@ -58,6 +60,21 @@ export async function getSkillJob(stem: string): Promise<SkillJob | null> {
     return await readJson<SkillJob>(
       path.join(dataDir(), SKILL_JOBS_DIR, `${stem}.json`),
     );
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
+}
+
+export function isDocumentName(name: string): boolean {
+  return isStem(name) && name.endsWith(PDF_SUFFIX);
+}
+
+/** A PDF the export published under `documents/`, or null when `name` is not one. */
+export async function readDocument(name: string): Promise<Buffer | null> {
+  if (!isDocumentName(name)) return null;
+  try {
+    return await readFile(path.join(dataDir(), DOCUMENTS_DIR, name));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
     throw error;

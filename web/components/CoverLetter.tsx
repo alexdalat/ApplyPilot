@@ -2,7 +2,15 @@
 
 import { useRef } from "react";
 
-export function CoverLetter({ title, text }: { title: string; text: string }) {
+export function CoverLetter({
+  title,
+  text,
+  pdf,
+}: {
+  title: string;
+  text: string;
+  pdf?: string;
+}) {
   const dialog = useRef<HTMLDialogElement>(null);
   return (
     <>
@@ -27,6 +35,15 @@ export function CoverLetter({ title, text }: { title: string; text: string }) {
           >
             Copy
           </button>
+          {pdf && (
+            <a
+              href={`/documents/${pdf}`}
+              download
+              className="rounded-full border border-line bg-soft px-3 py-0.5 text-[12.5px] text-ink hover:border-accent"
+            >
+              PDF
+            </a>
+          )}
           <button
             type="button"
             aria-label="Close"

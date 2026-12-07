@@ -206,8 +206,17 @@ async function JobView({
             <a href={job.url} target="_blank" rel="noopener">
               Posting ↗
             </a>
+            {job.resumePdf && (
+              <a href={`/documents/${job.resumePdf}`} download>
+                Resume PDF
+              </a>
+            )}
             {job.coverLetter && (
-              <CoverLetter title={job.title} text={job.coverLetter} />
+              <CoverLetter
+                title={job.title}
+                text={job.coverLetter}
+                pdf={job.coverLetterPdf ?? undefined}
+              />
             )}
             {job.tailoring?.retailorable && <RetailorButton url={job.url} />}
           </div>
