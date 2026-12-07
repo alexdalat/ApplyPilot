@@ -335,6 +335,33 @@ def test_refresh_writes_the_snapshot_files(tailored_jobs, tmp_path):
     assert not list(out.rglob("*.tmp"))
 
 
+class LlmDown:
+    def ask(self, prompt: str, **_) -> str:
+        raise ConnectionError("LLM unreachable")
+
+
+def test_refresh_writes_the_job_list_before_the_skill_work(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+
+    with pytest.raises(ConnectionError):
+        web_export.refresh(out, LlmDown())
+
+    assert {job["title"] for job in _read(out / web_export.PIPELINE_FILE)["jobs"]} == {
+        "Software Engineer", "Backend Engineer",
+    }
+
+
+def test_refresh_links_a_job_whose_skills_it_extracted_to_its_page(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    _, uncached = tailored_jobs
+
+    web_export.refresh(out, FakeClient())
+
+    card = _card(_read(out / web_export.PIPELINE_FILE), "Backend Engineer")
+    assert card["skillStem"] == uncached.stem
+    assert (out / "skills" / f"{uncached.stem}.json").exists()
+
+
 def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
     stale = out / "skills" / "Gone_Job_deadbeef.json"

@@ -274,7 +274,7 @@ def _remove_stale_pages(directory: Path, current: set[str], suffix: str = JSON_S
             stale.unlink(missing_ok=True)
 
 
-def write_snapshot(out_dir: Path, client=None) -> None:
+def _write_skill_pages(out_dir: Path, client=None) -> None:
     jobs_dir = out_dir / SKILL_JOBS_DIR
     jobs_dir.mkdir(parents=True, exist_ok=True)
     docs_dir = out_dir / DOCUMENTS_DIR
@@ -293,13 +293,26 @@ def write_snapshot(out_dir: Path, client=None) -> None:
     _remove_stale_pages(jobs_dir, current)
     _remove_stale_pages(docs_dir, documents, PDF_SUFFIX)
     _write_json(out_dir / SKILL_INDEX_FILE, skill_index(views, pending, client))
+
+
+def _write_pipeline(out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
     _write_json(out_dir / PIPELINE_FILE, pipeline_snapshot())
 
 
+def write_snapshot(out_dir: Path, client=None) -> None:
+    _write_skill_pages(out_dir, client)
+    _write_pipeline(out_dir)
+
+
 def refresh(out_dir: Path, client=None) -> None:
-    """Extract skills for newly tailored jobs, judge and group gaps where uncached, then rewrite the snapshot."""
-    extract_pending_skills(client)
-    write_snapshot(out_dir, client)
+    """Rewrite the snapshot, job list first: extracting and judging skills for new tailored jobs can take minutes."""
+    _write_pipeline(out_dir)
+    extracted = extract_pending_skills(client)
+    _write_skill_pages(out_dir, client)
+    if extracted:
+        # Their cards link to skill pages that exist only now.
+        _write_pipeline(out_dir)
 
 
 def write_skill_preview(out_dir: Path, url: str, client=None) -> Path:
