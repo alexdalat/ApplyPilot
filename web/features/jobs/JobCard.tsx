@@ -1,18 +1,12 @@
 import Link from "next/link";
 import { MarkAppliedDialog } from "@/features/job/MarkAppliedDialog";
 import { JobRunBadge } from "@/features/runs/JobRunBadge";
-import { sourceTag } from "@/shared/jobName";
+import { cardFacts } from "@/shared/jobName";
 import { documentHref, jobHref } from "@/shared/names";
 import type { JobCard as Card, StageMeta } from "@/shared/types";
 import { LinkButton } from "@/ui/LinkButton";
 import { ScoreBadge } from "@/ui/ScoreBadge";
 import { StageBadge } from "@/ui/StageBadge";
-
-function facts(job: Card): string {
-  return [job.company, job.location, job.salary, sourceTag(job)]
-    .filter(Boolean)
-    .join(" · ");
-}
 
 export function JobCard({
   job,
@@ -24,6 +18,7 @@ export function JobCard({
   age: string | null;
 }) {
   const fit = [job.keywords, job.reasoning, job.preview].some(Boolean);
+  const facts = cardFacts(job);
   return (
     <article
       className="flex min-w-0 flex-col gap-1 rounded-[10px] border border-line border-l-[3px] bg-panel px-3.5 py-2.5"
@@ -35,14 +30,19 @@ export function JobCard({
         <StageBadge stage={stage} />
         <JobRunBadge jobId={job.id} />
       </div>
+      {job.company && (
+        <p className="text-[15px] font-bold leading-snug text-ink wrap-anywhere">
+          {job.company}
+        </p>
+      )}
       <Link
         href={jobHref(job.id)}
-        className="flex min-h-10 items-center text-[15px] font-semibold leading-snug text-ink hover:underline wrap-anywhere"
+        className="flex min-h-10 items-center text-[15px] font-medium leading-snug text-ink hover:underline wrap-anywhere"
       >
         {job.title}
       </Link>
-      {facts(job) && (
-        <p className="text-[12.5px] text-muted wrap-anywhere">{facts(job)}</p>
+      {facts && (
+        <p className="text-[12.5px] text-muted wrap-anywhere">{facts}</p>
       )}
       {fit && (
         <details className="text-[12.5px]">

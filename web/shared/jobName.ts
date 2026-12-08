@@ -20,3 +20,10 @@ export function jobLabel({
 }: Pick<JobCard, "company" | "title">): string {
   return company ? `${company} · ${title}` : title;
 }
+
+/** Location, salary and source on one line; the employer is left out because it heads the card. */
+export function cardFacts(
+  job: Pick<JobCard, "company" | "site" | "location" | "salary">,
+): string {
+  return [job.location, job.salary, sourceTag(job)].filter(Boolean).join(" · ");
+}

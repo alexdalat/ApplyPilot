@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { jobLabel, sourceTag } from "./jobName";
+import { cardFacts, jobLabel, sourceTag } from "./jobName";
 
 describe("sourceTag", () => {
   it("keeps a job board that differs from the employer", () => {
@@ -38,5 +38,29 @@ describe("jobLabel", () => {
     expect(jobLabel({ company: "", title: "Software Engineer" })).toBe(
       "Software Engineer",
     );
+  });
+});
+
+describe("cardFacts", () => {
+  it("leaves the employer out, since it heads the card", () => {
+    expect(
+      cardFacts({
+        company: "Eccalon",
+        site: "linkedin",
+        location: "Seattle, WA",
+        salary: "$120k",
+      }),
+    ).toBe("Seattle, WA · $120k · linkedin");
+  });
+
+  it("drops a source that repeats the employer and empty facts", () => {
+    expect(
+      cardFacts({
+        company: "Eccalon",
+        site: "eccalon",
+        location: "",
+        salary: "",
+      }),
+    ).toBe("");
   });
 });
