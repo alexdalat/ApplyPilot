@@ -7,6 +7,8 @@ import { RunsBadge } from "./RunsBadge";
 
 const LINKS = [
   ["/", "Jobs"],
+  ["/applied", "Applied"],
+  ["/pipeline", "Pipeline"],
   ["/skills", "Skills"],
   ["/runs", "Runs"],
 ] as const;
