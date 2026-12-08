@@ -10,16 +10,13 @@ from the text output.
 import asyncio
 import json
 import logging
-import os
 import re
-from pathlib import Path
 
+from applypilot.gmail_mcp import GMAIL_MCP_DIR, require_read_tool, server_parameters
 from applypilot.tracking.dates import to_utc_iso
 
 log = logging.getLogger(__name__)
 
-# MCP credentials directory
-GMAIL_MCP_DIR = Path.home() / ".gmail-mcp"
 OAUTH_KEYS_PATH = GMAIL_MCP_DIR / "gcp-oauth.keys.json"
 # The script imports google_auth_oauthlib, which only the project venv has.
 OAUTH_SETUP_COMMAND = ".venv/bin/python scripts/gmail_oauth.py (from the ApplyPilot checkout)"
@@ -60,25 +57,14 @@ def check_gmail_setup() -> tuple[bool, str]:
 
 async def _create_mcp_client():
     """Create an MCP client connected to the Gmail server via stdio."""
-    from mcp import StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    server_params = StdioServerParameters(
-        command="npx",
-        # Pinned: holds Gmail OAuth tokens; bump only after verifying the
-        # release (age + tarball diff). See launcher._gmail_mcp pin note.
-        args=["-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11"],
-        env={
-            **os.environ,
-            "GMAIL_MCP_DIR": str(GMAIL_MCP_DIR),
-        },
-    )
-
-    return stdio_client(server_params)
+    return stdio_client(server_parameters())
 
 
 async def _call_tool_raw(session, tool_name: str, arguments: dict) -> str:
-    """Call an MCP tool and return the raw text response."""
+    """Call a Gmail read tool and return the raw text response; any other tool raises."""
+    require_read_tool(tool_name)
     log.debug("MCP call: %s(%s)", tool_name, json.dumps(arguments)[:200])
     result = await asyncio.wait_for(
         session.call_tool(tool_name, arguments=arguments),
@@ -335,75 +321,6 @@ async def read_email_bodies(email_ids: list[str]) -> dict[str, dict]:
 
     log.info("Read %d/%d email bodies", len(results), len(email_ids))
     return results
-
-
-async def _get_or_create_label(session, label_name: str) -> str | None:
-    """Return the Gmail label ID for label_name, creating it if missing.
-
-    Uses the MCP server's native get_or_create_label tool.
-    Returns None if label operations fail.
-    """
-    try:
-        raw = await _call_tool_raw(session, "get_or_create_label", {"name": label_name})
-        if raw.startswith("Error:"):
-            log.warning("Could not get/create Gmail label '%s': %s", label_name, raw[:100])
-            return None
-        m = re.search(r"Label_\w+", raw)
-        if m:
-            return m.group(0)
-        log.warning("Could not parse label ID from response: %s", raw[:100])
-        return None
-    except Exception as e:
-        log.warning("Gmail label operation failed: %s", e)
-        return None
-
-
-async def apply_label_to_emails(email_ids: list[str], label: str = "ap-track") -> int:
-    """Apply a Gmail label to a batch of email IDs using batch_modify_emails.
-
-    Best-effort: gracefully skips if label operations fail.
-
-    Args:
-        email_ids: Gmail message IDs to label.
-        label: Label name to apply (created if it doesn't exist).
-
-    Returns:
-        Count of emails submitted for labeling (batch operation).
-    """
-    if not email_ids:
-        return 0
-
-    from mcp import ClientSession
-
-    try:
-        async with await _create_mcp_client() as (read, write):
-            async with ClientSession(read, write) as session:
-                await asyncio.wait_for(session.initialize(), timeout=30)
-
-                label_id = await _get_or_create_label(session, label)
-                if label_id is None:
-                    return 0
-
-                # Chunk to avoid MCP client TaskGroup errors with large payloads
-                CHUNK = 50
-                total_labeled = 0
-                for i in range(0, len(email_ids), CHUNK):
-                    chunk = email_ids[i:i + CHUNK]
-                    raw = await _call_tool_raw(session, "batch_modify_emails", {
-                        "messageIds": chunk,
-                        "addLabelIds": [label_id],
-                    })
-                    if raw.startswith("Error:"):
-                        log.warning("batch_modify_emails failed (chunk %d): %s", i // CHUNK, raw[:100])
-                        continue
-                    total_labeled += len(chunk)
-
-                log.info("Applied '%s' label to %d emails", label, total_labeled)
-                return total_labeled
-
-    except Exception as e:
-        log.warning("Gmail label session failed: %s", e)
-        return 0
 
 
 async def fetch_application_emails(days: int = 14, limit: int = 100) -> list[dict]:

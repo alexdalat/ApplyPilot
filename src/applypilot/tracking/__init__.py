@@ -301,36 +301,6 @@ def remap_stubs(conn=None) -> dict:
     return {"remapped": remapped, "new_stubs": new_stubs, "deleted_stubs": deleted_stubs}
 
 
-def relabel_all_tracked(conn=None) -> int:
-    """Apply 'ap-track' Gmail label to all emails stored in tracking_emails.
-
-    Used for one-time backfills and to catch emails tracked before the label
-    feature existed. Safe to run repeatedly — Gmail ignores duplicate label adds.
-
-    Returns:
-        Count of emails submitted for labeling.
-    """
-    import asyncio
-    from applypilot.tracking.gmail_client import apply_label_to_emails
-
-    if conn is None:
-        conn = get_connection()
-
-    rows = conn.execute(
-        "SELECT email_id FROM tracking_emails WHERE job_url != ?", (NOISE_EMAIL_JOB_URL,)
-    ).fetchall()
-    email_ids = [r["email_id"] for r in rows]
-
-    if not email_ids:
-        console.print("[dim]No tracked emails found in DB.[/dim]")
-        return 0
-
-    console.print(f"  Applying 'ap-track' to {len(email_ids)} tracked emails...")
-    count = asyncio.run(apply_label_to_emails(email_ids))
-    console.print(f"  [green]Labeled {count} emails.[/green]")
-    return count
-
-
 def run_tracking(
     days: int = 14,
     ghosted_days: int = 7,
@@ -346,9 +316,8 @@ def run_tracking(
       4. Read bodies only for LLM-needed emails (a failed read aborts the run)
       5. Store auto-rejections
       6. LLM classify ambiguous/interview/offer/confirmation emails, match and store
-      7. Apply 'ap-track' Gmail label to non-noise emails
-      8. Detect ghosting
-      9. Generate markdown docs
+      7. Detect ghosting
+      8. Generate markdown docs
       10. Print summary with triage stats
 
     Returns:
@@ -448,24 +417,12 @@ def run_tracking(
 
             _process_classified_email(email, result, applied_jobs, dry_run, conn, counters)
 
-    # 7. Apply 'ap-track' Gmail label to non-noise emails
-    if not dry_run:
-        from applypilot.tracking.gmail_client import apply_label_to_emails
-        labeled_ids = [
-            email["id"] for email, triage in triage_results
-            if triage.classification != "noise"
-        ]
-        if labeled_ids:
-            labeled_count = asyncio.run(apply_label_to_emails(labeled_ids))
-            if labeled_count:
-                console.print(f"  Labeled {labeled_count} emails with 'ap-track'")
-
-    # 8. Detect ghosting
+    # 7. Detect ghosting
     ghosted_count = 0
     if not dry_run:
         ghosted_count = detect_ghosted(applied_jobs, ghosted_days=ghosted_days, conn=conn)
 
-    # 9. Generate markdown docs
+    # 8. Generate markdown docs
     matched_count = counters["matched"]
     if not dry_run:
         doc_count = 0
@@ -480,7 +437,7 @@ def run_tracking(
         if doc_count:
             console.print(f"  Generated {doc_count} tracking documents")
 
-    # 10. Summary
+    # 9. Summary
     console.print("\n[bold]Tracking Summary[/bold]")
     console.print(f"  Emails fetched:   {len(emails)}")
     console.print(f"  New emails:       {len(new_emails)}")

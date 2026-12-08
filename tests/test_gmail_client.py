@@ -45,3 +45,47 @@ def test_unparseable_date_raises():
 def test_missing_date_raises():
     with pytest.raises(ValueError):
         _normalize_email({"id": "19c9c2fc461f421f", "date": ""})
+
+
+class _RecordingSession:
+    """Stands in for the Gmail MCP session; records each tool call that reaches it."""
+
+    def __init__(self):
+        self.calls: list[str] = []
+
+    async def call_tool(self, name, arguments=None):
+        self.calls.append(name)
+        return type("Result", (), {"content": []})()
+
+
+# Every tool of @gongrzhe/server-gmail-autoauth-mcp 1.1.11 other than search and read.
+NON_READ_TOOLS = (
+    "send_email", "draft_email", "modify_email", "delete_email", "list_email_labels",
+    "batch_modify_emails", "batch_delete_emails", "create_label", "update_label",
+    "delete_label", "get_or_create_label", "create_filter", "list_filters",
+    "get_filter", "delete_filter", "create_filter_from_template", "download_attachment",
+)
+
+
+@pytest.mark.parametrize("tool", NON_READ_TOOLS)
+def test_tracking_client_refuses_a_non_read_tool(tool):
+    import asyncio
+
+    from applypilot.gmail_mcp import GmailToolNotAllowed
+    from applypilot.tracking.gmail_client import _call_tool_raw
+
+    session = _RecordingSession()
+    with pytest.raises(GmailToolNotAllowed):
+        asyncio.run(_call_tool_raw(session, tool, {}))
+    assert session.calls == []
+
+
+@pytest.mark.parametrize("tool", ["search_emails", "read_email"])
+def test_tracking_client_calls_a_read_tool(tool):
+    import asyncio
+
+    from applypilot.tracking.gmail_client import _call_tool_raw
+
+    session = _RecordingSession()
+    asyncio.run(_call_tool_raw(session, tool, {}))
+    assert session.calls == [tool]

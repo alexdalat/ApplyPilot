@@ -614,7 +614,6 @@ def track(
     ghosted_days: int = typer.Option(7, "--ghosted-days", help="Days before marking as ghosted."),
     limit: int = typer.Option(100, "--limit", "-l", help="Max emails to fetch."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Fetch + classify but don't write DB/files."),
-    relabel: bool = typer.Option(False, "--relabel", help="Apply 'ap-track' label to all emails already in the DB (backfill)."),
     remap_stubs: bool = typer.Option(False, "--remap-stubs", help="Re-match emails under multi-company stubs to correct per-company jobs."),
 ) -> None:
     """Track application responses from Gmail."""
@@ -645,11 +644,6 @@ def track(
     if actions:
         from applypilot.tracking import show_action_items
         show_action_items()
-        return
-
-    if relabel:
-        from applypilot.tracking import relabel_all_tracked
-        relabel_all_tracked()
         return
 
     if remap_stubs:
