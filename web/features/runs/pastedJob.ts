@@ -1,5 +1,12 @@
 import { isWebUrl } from "@/shared/names";
-import type { JobCard, JobDetail, PasteInput } from "@/shared/types";
+import { effectiveStatus } from "@/shared/runView";
+import type {
+  JobCard,
+  JobDetail,
+  PasteInput,
+  RunRecord,
+  RunStatus,
+} from "@/shared/types";
 
 const TEXT_FIELDS = ["title", "company", "link", "description"] as const;
 // A submitted textarea's line breaks are CRLF (HTML form-data encoding); the pipeline stores LF text.
@@ -33,4 +40,25 @@ export function tailorPrefill(
     description: detail.description ?? "",
     coverLetter: true,
   };
+}
+
+const RETRYABLE: ReadonlySet<RunStatus> = new Set(["failed", "interrupted"]);
+
+/**
+ * The form a "Try again" opens with, per run id: the input of each tailor run that failed or was interrupted.
+ * A run whose paste never parsed has no input and gets no Try again.
+ */
+export function tryAgainInputs(
+  records: RunRecord[],
+  nowMs: number,
+): Record<string, PasteInput> {
+  const inputs: Record<string, PasteInput> = {};
+  for (const run of records)
+    if (
+      run.kind === "tailor" &&
+      run.input !== null &&
+      RETRYABLE.has(effectiveStatus(run, nowMs))
+    )
+      inputs[run.id] = run.input;
+  return inputs;
 }

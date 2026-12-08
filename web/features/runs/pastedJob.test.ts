@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { makeCard } from "@/test/fixtures";
-import { pastedJob, tailorPrefill } from "./pastedJob";
+import { makeCard, makeRun } from "@/test/fixtures";
+import { pastedJob, tailorPrefill, tryAgainInputs } from "./pastedJob";
 
 function form(fields: Record<string, string>): FormData {
   const data = new FormData();
@@ -88,5 +88,53 @@ describe("tailorPrefill", () => {
     expect(tailorPrefill(makeCard(), { description: null }).description).toBe(
       "",
     );
+  });
+});
+
+describe("tryAgainInputs", () => {
+  const NOW = Date.parse("2026-12-07T15:10:00.000+00:00");
+  const INPUT = {
+    title: "ML Engineer",
+    company: "Grist",
+    link: "https://example.com/job/1",
+    description: "Build models.",
+    coverLetter: false,
+  };
+  const FRESH = "2026-12-07T15:09:55.000+00:00";
+
+  it("offers a failed tailor run's own input", () => {
+    const run = makeRun({
+      status: "failed",
+      error: "Not tailored: x",
+      input: INPUT,
+    });
+    expect(tryAgainInputs([run], NOW)).toEqual({ [run.id]: INPUT });
+  });
+
+  it("offers a run whose process died, read from its stale heartbeat", () => {
+    const run = makeRun({
+      status: "running",
+      heartbeatAt: "2026-12-07T15:00:00.000+00:00",
+      input: INPUT,
+    });
+    expect(tryAgainInputs([run], NOW)).toEqual({ [run.id]: INPUT });
+  });
+
+  it("leaves out live, succeeded and non-tailor runs", () => {
+    const runs = [
+      makeRun({ id: "a", status: "running", heartbeatAt: FRESH, input: INPUT }),
+      makeRun({ id: "b", status: "succeeded", input: INPUT }),
+      makeRun({ id: "c", kind: "retailor", status: "failed", input: null }),
+    ];
+    expect(tryAgainInputs(runs, NOW)).toEqual({});
+  });
+
+  it("leaves out a failed tailor run whose payload never parsed, so it recorded no input", () => {
+    const run = makeRun({
+      status: "failed",
+      error: "ValueError: x",
+      input: null,
+    });
+    expect(tryAgainInputs([run], NOW)).toEqual({});
   });
 });

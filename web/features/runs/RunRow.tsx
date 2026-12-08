@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { jobHref } from "@/shared/names";
 import { failureReason } from "@/shared/runView";
-import type { RunKind, RunStatus, RunSummary } from "@/shared/types";
+import type {
+  PasteInput,
+  RunKind,
+  RunStatus,
+  RunSummary,
+} from "@/shared/types";
+import { TailorJobDialog } from "./TailorJobDialog";
 
 const KIND_LABEL: Record<RunKind, string> = {
   tailor: "Tailor",
@@ -47,9 +53,12 @@ function Time({ label, at }: { label: string; at: string | null }) {
 export function RunRow({
   run,
   jobListed,
+  retry,
 }: {
   run: RunSummary;
   jobListed: boolean;
+  /** The form a Try again opens with; null when the run cannot be retried. */
+  retry: PasteInput | null;
 }) {
   const reason = failureReason(run);
   return (
@@ -80,6 +89,9 @@ export function RunRow({
           >
             Open job
           </Link>
+        )}
+        {retry && reason && (
+          <TailorJobDialog label="Try again" defaults={retry} />
         )}
       </div>
     </li>
