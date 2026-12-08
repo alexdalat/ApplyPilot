@@ -26,7 +26,10 @@ export function relativeAge(iso: string, now: Date): string {
 }
 
 /** "posted …" from the employer's date, else "found …" from when discovery first saw the job. */
-export function jobAge(job: JobCard, now: Date): string | null {
+export function jobAge(
+  job: Pick<JobCard, "postedAt" | "discoveredAt">,
+  now: Date,
+): string | null {
   if (job.postedAt) return `posted ${relativeAge(job.postedAt, now)}`;
   if (job.discoveredAt) return `found ${relativeAge(job.discoveredAt, now)}`;
   return null;

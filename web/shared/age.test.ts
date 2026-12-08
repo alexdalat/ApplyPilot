@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import { jobAge, relativeAge } from "./age";
-import type { JobCard } from "./types";
 
 const NOW = new Date("2026-12-01T12:00:00Z");
 
@@ -30,28 +29,8 @@ describe("relativeAge", () => {
   });
 });
 
-function card(postedAt: string | null, discoveredAt: string | null): JobCard {
-  return {
-    url: "https://example.com/job/1",
-    title: "Software Engineer",
-    company: "Grist",
-    site: "linkedin",
-    location: "",
-    salary: "",
-    score: 8,
-    stage: "scored_high",
-    tab: "active",
-    alwaysShown: false,
-    keywords: "",
-    reasoning: "",
-    preview: "",
-    applicationUrl: "",
-    skillStem: null,
-    coverLetter: null,
-    postedAt,
-    discoveredAt,
-    announcedOn: "2026-11-29",
-  };
+function card(postedAt: string | null, discoveredAt: string | null) {
+  return { postedAt, discoveredAt };
 }
 
 describe("jobAge", () => {

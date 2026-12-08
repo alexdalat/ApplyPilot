@@ -1,4 +1,4 @@
-import { withinDays } from "./days";
+import { withinDays } from "@/shared/days";
 import type { PipelineFilters } from "./filters";
 import { type JobCard, TABS, type Tab } from "./types";
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef } from "react";
-import { jobLabel } from "@/lib/jobName";
+import { jobLabel } from "@/shared/jobName";
 
 export function CoverLetter({
   company,

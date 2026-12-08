@@ -4,7 +4,7 @@ import { Fragment, Suspense } from "react";
 import { FilterBar } from "@/components/FilterBar";
 import { JobCardView } from "@/components/JobCardView";
 import { Loading } from "@/components/Loading";
-import { dayLabel, localDay } from "@/lib/days";
+import { dayLabel, localDay } from "@/shared/days";
 import {
   defaultFilters,
   filtersHref,

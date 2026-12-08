@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CoverLetter } from "@/components/CoverLetter";
-import { jobAge } from "@/lib/age";
-import { sourceTag } from "@/lib/jobName";
+import { jobAge } from "@/shared/age";
+import { sourceTag } from "@/shared/jobName";
 import { isWebUrl } from "@/lib/paste";
 import type { JobCard, StageMeta } from "@/lib/types";
 
