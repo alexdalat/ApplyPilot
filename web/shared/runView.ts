@@ -41,10 +41,10 @@ export function summarizeRuns(
   nowMs: number,
 ): RunSummary[] {
   return records
-    .map(({ input: _input, ...run }) => ({
-      ...run,
-      status: effectiveStatus(run, nowMs),
-    }))
+    .map(({ input: _input, ...run }) => {
+      const status = effectiveStatus(run, nowMs);
+      return { ...run, status, step: status === run.status ? run.step : null };
+    })
     .sort(newestFirst);
 }
 

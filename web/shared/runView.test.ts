@@ -76,6 +76,14 @@ describe("summarizeRuns", () => {
     ]);
     expect(runs.every((run) => !("input" in run))).toBe(true);
   });
+
+  it("clears the step of a run whose process died, so it no longer reads as working", () => {
+    const died = makeRun({ status: "running", step: "Tailoring" });
+    const live = makeRun({ status: "running", step: "Tailoring" });
+
+    expect(summarizeRuns([died], HEARTBEAT_MS + 60_000)[0].step).toBeNull();
+    expect(summarizeRuns([live], HEARTBEAT_MS)[0].step).toBe("Tailoring");
+  });
 });
 
 describe("sortRuns", () => {
