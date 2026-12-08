@@ -16,11 +16,10 @@ import {
   type JobTab,
   lastPageRedirect,
   parseFilters,
+  type SearchParams,
 } from "./filters";
 import { JobList } from "./JobList";
 import { StageChips } from "./StageChips";
-
-type SearchParams = Record<string, string | string[] | undefined>;
 
 const TAB_LABELS: Record<JobTab, string> = {
   active: "Active",

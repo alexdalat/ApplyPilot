@@ -5,7 +5,7 @@ import type { ChangeEvent } from "react";
 import { Select } from "@/ui/Select";
 import { DAY_WINDOWS, type JobFilters, MIN_SCORE_OPTIONS } from "./filters";
 
-const DAY_LABELS: Record<(typeof DAY_WINDOWS)[number], string> = {
+export const DAY_LABELS: Record<(typeof DAY_WINDOWS)[number], string> = {
   1: "Today",
   2: "2 days",
   7: "Week",
@@ -20,12 +20,12 @@ const POSTED_OPTIONS = [
     label: DAY_LABELS[days],
   })),
 ];
-const SORT_OPTIONS = [
+export const SORT_OPTIONS = [
   { value: "", label: "Newest" },
   { value: "fit", label: "Best fit" },
 ];
 
-function submitOnChange(event: ChangeEvent<HTMLSelectElement>) {
+export function submitOnChange(event: ChangeEvent<HTMLSelectElement>) {
   event.currentTarget.form?.requestSubmit();
 }
 

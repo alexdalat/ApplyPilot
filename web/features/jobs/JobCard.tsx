@@ -1,7 +1,6 @@
 import Link from "next/link";
 import { MarkAppliedDialog } from "@/features/job/MarkAppliedDialog";
 import { JobRunBadge } from "@/features/runs/JobRunBadge";
-import { jobAge } from "@/shared/age";
 import { sourceTag } from "@/shared/jobName";
 import { documentHref, jobHref } from "@/shared/names";
 import type { JobCard as Card, StageMeta } from "@/shared/types";
@@ -18,13 +17,12 @@ function facts(job: Card): string {
 export function JobCard({
   job,
   stage,
-  now,
+  age,
 }: {
   job: Card;
   stage: StageMeta;
-  now: Date;
+  age: string | null;
 }) {
-  const age = jobAge(job, now);
   const fit = [job.keywords, job.reasoning, job.preview].some(Boolean);
   return (
     <article

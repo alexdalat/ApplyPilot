@@ -33,7 +33,8 @@ export function passesMinScore(job: JobCard, minScore: number): boolean {
   );
 }
 
-function matchesQuery(job: JobCard, needle: string): boolean {
+/** Whether a lowercased search term appears in the card's title, company, site, location or keywords. */
+export function matchesQuery(job: JobCard, needle: string): boolean {
   return SEARCH_FIELDS.some((field) =>
     job[field].toLocaleLowerCase().includes(needle),
   );

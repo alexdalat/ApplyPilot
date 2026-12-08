@@ -37,24 +37,24 @@ export function defaultFilters(minScore: number): JobFilters {
   };
 }
 
-type SearchParams = Record<string, string | string[] | undefined>;
+export type SearchParams = Record<string, string | string[] | undefined>;
 
 export class InvalidFilter extends Error {}
 
-function single(params: SearchParams, key: string): string | undefined {
+export function single(params: SearchParams, key: string): string | undefined {
   const value = params[key];
   if (Array.isArray(value))
     throw new InvalidFilter(`${key} given more than once`);
   return value === "" ? undefined : value;
 }
 
-function integerAtLeast(raw: string, key: string, min: number): number {
+export function integerAtLeast(raw: string, key: string, min: number): number {
   if (!/^\d+$/.test(raw) || Number(raw) < min)
     throw new InvalidFilter(`${key} must be an integer >= ${min}`);
   return Number(raw);
 }
 
-function oneOf<T extends string | number>(
+export function oneOf<T extends string | number>(
   raw: string,
   key: string,
   allowed: readonly T[],
