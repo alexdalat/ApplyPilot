@@ -11,10 +11,14 @@ import tempfile
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
+from applypilot import config
 from applypilot.config import MASTER_RESUME_PATH, TAILORED_DIR, load_profile, tailored_document
+from applypilot.dashboard.locks import Busy, try_lock
+from applypilot.dashboard.paths import job_id
 from applypilot.employer import DIRECT_EMPLOYER_STRATEGIES, ats_tenant
 from applypilot.database import (
     get_connection,
@@ -42,6 +46,26 @@ RETAILOR_APPLY_STATUSES = (None, "failed")
 STAGING_SUFFIX = ".retailor-tmp"
 # Quota, auth and timeout failures of the CLI say nothing about the job; every later call would hit them too.
 CLI_OUTAGE_ERRORS = (ClaudeCliError, subprocess.TimeoutExpired)
+JOB_LOCKS_DIR = "locks"
+BUSY_REASON = "another run is tailoring it"
+MOVED_ON_REASON = "apply took the job meanwhile"
+
+
+class JobBusy(Exception):
+    """Another process is tailoring this job."""
+
+
+@contextmanager
+def job_lock(url: str):
+    """Hold the job's tailoring lock without waiting; raises JobBusy when another process holds it.
+
+    Every tailoring path takes it, so two runs never spend quota on one job or race on its files.
+    """
+    try:
+        with try_lock(config.APP_DIR / JOB_LOCKS_DIR / f"tailor-{job_id(url)}.lock"):
+            yield
+    except Busy:
+        raise JobBusy(url) from None
 
 # ── Batch Entry Point ────────────────────────────────────────────────────
 
@@ -327,14 +351,32 @@ def _mark_tailor_result(
         )
 
 
+def _lock_free_jobs(jobs: list[dict], held: ExitStack) -> list[dict]:
+    """The jobs whose tailoring lock this process now holds in `held`; the rest are skipped, spending nothing."""
+    free = []
+    for job in jobs:
+        try:
+            held.enter_context(job_lock(job["url"]))
+        except JobBusy:
+            log.info("Skipped %s: %s", (job.get("title") or "")[:40], BUSY_REASON)
+            continue
+        free.append(job)
+    return free
+
+
 def _tailor_batch(
     jobs: list[dict], master: Master, profile: dict, workers: int, staging: list[Path] | None = None,
+    held: ExitStack | None = None,
 ) -> tuple[list[dict], BaseException | None]:
     """Tailor each job, in parallel when workers > 1; a job that raises becomes an ``error`` result.
 
-    A Claude CLI outage stops the batch: jobs not yet started are skipped and the outage is returned
-    alongside the results in hand, so the caller can save those before raising it.
+    With `held`, each job's lock is taken into it first and a job another process holds is left out of the
+    results; the caller keeps `held` open until the results are saved. A Claude CLI outage stops the batch:
+    jobs not yet started are skipped and the outage is returned alongside the results in hand, so the caller
+    can save those before raising it.
     """
+    if held is not None:
+        jobs = _lock_free_jobs(jobs, held)
     t0 = time.time()
     completed = 0
     results: list[dict] = []
@@ -351,7 +393,7 @@ def _tailor_batch(
         except Exception as e:
             result = {
                 "url": job["url"], "title": job.get("title") or "", "site": job["site"],
-                "status": "error", "attempts": 0, "path": None, "pdf_path": None, "staged": [],
+                "status": "error", "attempts": 0, "path": None, "pdf_path": None, "staged": [], "issues": [str(e)],
             }
             log.error("[ERROR] %s -- %s", (job.get("title") or "")[:40], e)
         completed += 1
@@ -477,11 +519,6 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     TAILORED_DIR.mkdir(parents=True, exist_ok=True)
     log.info("Tailoring resumes for %d jobs (score >= %d, workers=%d)...", len(jobs), min_score, workers)
     t0 = time.time()
-    results, outage = _tailor_batch(jobs, master, profile, workers)
-    stats = _status_counts(results)
-
-    # Persist to DB: increment attempt counter for ALL, save path only for approved
-    now = datetime.now(timezone.utc).isoformat()
 
     def _flush_tailor_results(conn, results, now):
         for r in results:
@@ -491,7 +528,12 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
                 attempts=r.get("attempts"), now=now,
             )
 
-    write_with_retry(conn, _flush_tailor_results, conn, results, now)
+    with ExitStack() as held:
+        results, outage = _tailor_batch(jobs, master, profile, workers, held=held)
+        # Persist to DB: increment attempt counter for ALL, save path only for approved
+        now = datetime.now(timezone.utc).isoformat()
+        write_with_retry(conn, _flush_tailor_results, conn, results, now)
+    stats = _status_counts(results)
     if outage:
         raise outage
 
@@ -538,14 +580,20 @@ def _retailor_jobs(conn, urls: list[str] | None) -> list[dict]:
     return rows
 
 
-def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
+def _kept_reason(result: dict) -> str:
+    return f"{result['status']}: {'; '.join(result.get('issues') or [])}"
+
+
+def run_retailoring(urls: list[str] | None = None, workers: int = 1, lock_jobs: bool = True) -> dict:
     """Re-tailor jobs from the current master: the given urls, else every job tailored before the master last changed.
 
     An approved resume replaces the old one and clears the cover letter so the cover stage rewrites it
     from the new resume. A failed re-tailor keeps the previous resume and state, and so does a job that
     apply took on while it was being re-tailored (counted as skipped). Apply may read a job's files at any
     moment, so the new set is written under temporary names and renamed into place only inside the
-    transaction that confirms the job is still re-tailorable.
+    transaction that confirms the job is still re-tailorable. Each job is locked while it is re-tailored
+    (`job_lock`) unless the caller already holds its lock (`lock_jobs=False`); a job another process holds is
+    skipped. ``kept`` maps each job that kept its previous resume to why.
     """
     profile = load_profile()
     master = load_master(MASTER_RESUME_PATH)
@@ -554,61 +602,67 @@ def run_retailoring(urls: list[str] | None = None, workers: int = 1) -> dict:
     conn.commit()
     if not jobs:
         log.info("No tailored jobs older than the master resume.")
-        return {"approved": 0, "failed": 0, "errors": 0, "skipped": 0, "elapsed": 0.0}
+        return {"approved": 0, "failed": 0, "errors": 0, "skipped": 0, "elapsed": 0.0, "kept": {}}
 
     log.info("Re-tailoring %d jobs from the current master (workers=%d)...", len(jobs), workers)
     t0 = time.time()
     staging: list[Path] = []
-    try:
-        results, outage = _tailor_batch(jobs, master, profile, workers, staging)
-        by_url = {job["url"]: job for job in jobs}
-        now = datetime.now(timezone.utc).isoformat()
-        for r in results:
-            if r["status"] != STATUS_APPROVED:
-                log.warning("Kept the previous resume for %s (%s)", r["title"][:40], r["status"])
+    with ExitStack() as held:
+        try:
+            results, outage = _tailor_batch(jobs, master, profile, workers, staging, held if lock_jobs else None)
+            by_url = {job["url"]: job for job in jobs}
+            now = datetime.now(timezone.utc).isoformat()
+            for r in results:
+                if r["status"] != STATUS_APPROVED:
+                    log.warning("Kept the previous resume for %s (%s)", r["title"][:40], r["status"])
 
-        approved = [r for r in results if r["status"] == STATUS_APPROVED]
-        moved_on: list[dict] = []
-        promoted: set[str] = set()
+            approved = [r for r in results if r["status"] == STATUS_APPROVED]
+            moved_on: list[dict] = []
+            promoted: set[str] = set()
 
-        def _flush(conn, approved):
-            moved_on.clear()  # write_with_retry reruns the whole batch after a lock
-            # Apply takes its lock with BEGIN IMMEDIATE, so holding the write lock from the check through the
-            # renames means apply sees either the previous files with the previous row, or the new ones.
-            conn.execute("BEGIN IMMEDIATE")
-            for r in approved:
-                # Apply selects jobs by apply_status, not state, so it may have taken this one during the LLM phase.
-                state, apply_status = conn.execute(
-                    "SELECT state, apply_status FROM jobs WHERE url=?", (r["url"],)
-                ).fetchone()
-                # An apply_status the job already had when it was selected (e.g. 'manual') is not a move.
-                apply_moved = apply_status != by_url[r["url"]]["apply_status"] and apply_status not in RETAILOR_APPLY_STATUSES
-                if state not in RETAILOR_STATES or apply_moved:
-                    moved_on.append(r)
-                    continue
-                _mark_tailor_result(conn, r["url"], r["status"], r["path"], links=r["links"],
-                                    attempts=r["attempts"], now=now)
-                conn.execute(
-                    "UPDATE jobs SET cover_letter_path=NULL, cover_letter_at=NULL, cover_attempts=0 WHERE url=?",
-                    (r["url"],),
-                )
-                if r["url"] not in promoted:
-                    for tmp, final in r["staged"]:
-                        os.replace(tmp, final)
-                    promoted.add(r["url"])
+            def _flush(conn, approved):
+                moved_on.clear()  # write_with_retry reruns the whole batch after a lock
+                # Apply takes its lock with BEGIN IMMEDIATE, so holding the write lock from the check through the
+                # renames means apply sees either the previous files with the previous row, or the new ones.
+                conn.execute("BEGIN IMMEDIATE")
+                for r in approved:
+                    # Apply selects jobs by apply_status, not state, so it may have taken this one during the LLM phase.
+                    state, apply_status = conn.execute(
+                        "SELECT state, apply_status FROM jobs WHERE url=?", (r["url"],)
+                    ).fetchone()
+                    # An apply_status the job already had when it was selected (e.g. 'manual') is not a move.
+                    apply_moved = (apply_status != by_url[r["url"]]["apply_status"]
+                                   and apply_status not in RETAILOR_APPLY_STATUSES)
+                    if state not in RETAILOR_STATES or apply_moved:
+                        moved_on.append(r)
+                        continue
+                    _mark_tailor_result(conn, r["url"], r["status"], r["path"], links=r["links"],
+                                        attempts=r["attempts"], now=now)
+                    conn.execute(
+                        "UPDATE jobs SET cover_letter_path=NULL, cover_letter_at=NULL, cover_attempts=0 WHERE url=?",
+                        (r["url"],),
+                    )
+                    if r["url"] not in promoted:
+                        for tmp, final in r["staged"]:
+                            os.replace(tmp, final)
+                        promoted.add(r["url"])
 
-        write_with_retry(conn, _flush, conn, approved)
-    finally:
-        for tmp in staging:
-            tmp.unlink(missing_ok=True)
+            write_with_retry(conn, _flush, conn, approved)
+        finally:
+            for tmp in staging:
+                tmp.unlink(missing_ok=True)
     for r in moved_on:
-        log.warning("Kept the previous resume for %s (apply took the job meanwhile)", r["title"][:40])
+        log.warning("Kept the previous resume for %s (%s)", r["title"][:40], MOVED_ON_REASON)
     if outage:
         raise outage
+    kept = {r["url"]: _kept_reason(r) for r in results if r["status"] != STATUS_APPROVED}
+    kept |= {r["url"]: MOVED_ON_REASON for r in moved_on}
+    finished = {r["url"] for r in results}
+    kept |= {job["url"]: BUSY_REASON for job in jobs if job["url"] not in finished}
     stats = _status_counts(results)
     approved_count = stats["approved"] - len(moved_on)
     elapsed = time.time() - t0
     log.info("Re-tailoring done in %.1fs: %d approved, %d failed_fit, %d errors, %d skipped",
              elapsed, approved_count, stats["failed_fit"], stats["error"], len(moved_on))
     return {"approved": approved_count, "failed": stats["failed_fit"], "errors": stats["error"],
-            "skipped": len(moved_on), "elapsed": elapsed}
+            "skipped": len(moved_on), "elapsed": elapsed, "kept": kept}
