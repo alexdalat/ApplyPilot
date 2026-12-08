@@ -6,7 +6,6 @@ import {
   gapBarWidths,
   gapsByKind,
   sortJobs,
-  variantsTitle,
 } from "./skillIndex";
 
 function header(
@@ -116,17 +115,5 @@ describe("gapsByKind", () => {
     expect(() => gapsByKind([{ ...bad, kind: "other" as never }])).toThrow(
       /unknown kind/,
     );
-  });
-});
-
-describe("variantsTitle", () => {
-  it("lists merged names", () => {
-    expect(
-      variantsTitle(gap("CI/CD", "technical", 1, 0, ["CI/CD", "CI", "CD"])),
-    ).toBe("CI/CD, CI, CD");
-  });
-
-  it("is empty for a single name", () => {
-    expect(variantsTitle(gap("Go", "technical", 1, 0))).toBe("");
   });
 });

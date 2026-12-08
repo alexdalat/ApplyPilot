@@ -89,8 +89,3 @@ export function gapsByKind(gaps: GapRank[]): Record<SkillKind, GapRank[]> {
   }
   return grouped;
 }
-
-/** Hover text listing the merged names, empty when nothing was merged. */
-export function variantsTitle(gap: GapRank): string {
-  return gap.variants.length > 1 ? gap.variants.join(", ") : "";
-}
