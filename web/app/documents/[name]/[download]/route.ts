@@ -1,4 +1,4 @@
-import { documentResponse } from "@/lib/snapshot";
+import { documentResponse } from "@/server/documents";
 
 export async function GET(
   _req: Request,
