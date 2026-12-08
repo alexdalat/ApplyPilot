@@ -248,3 +248,51 @@ describe("filterJobs posted window", () => {
     expect(run(jobs, { days: 2 }).tabCounts).toEqual({ active: 2, archive: 0 });
   });
 });
+
+describe("filterJobs resume ready", () => {
+  const RESUME = {
+    file: "Alex_Dalat_Engineer_abc.pdf",
+    download: "A_D-Grist.pdf",
+  };
+  const jobs = [
+    job("Rust tailored", { score: 9, stage: "tailored", resume: RESUME }),
+    job("Go tailored", { score: 9, stage: "cover_ready", resume: RESUME }),
+    job("Rust untailored", { score: 9, stage: "scored_high" }),
+    job("Rust archived", {
+      score: 3,
+      stage: "scored",
+      tab: "archive",
+      resume: RESUME,
+    }),
+  ];
+
+  it("keeps only cards with a resume", () => {
+    expect(titles(run(jobs, { resumeReady: true }).jobs)).toEqual([
+      "Rust tailored",
+      "Go tailored",
+    ]);
+  });
+
+  it("counts resume-ready jobs of the tab whether or not the chip is on", () => {
+    expect(run(jobs, {}).resumeReady).toBe(2);
+    expect(run(jobs, { resumeReady: true }).resumeReady).toBe(2);
+  });
+
+  it("counts only search matches", () => {
+    expect(run(jobs, { query: "rust" }).resumeReady).toBe(1);
+  });
+
+  it("counts stages among resume-ready jobs while the chip is on", () => {
+    expect(run(jobs, { resumeReady: true }).stageCounts).toEqual({
+      tailored: 1,
+      cover_ready: 1,
+    });
+  });
+
+  it("leaves the tab counts alone", () => {
+    expect(run(jobs, { resumeReady: true }).tabCounts).toEqual({
+      active: 3,
+      archive: 1,
+    });
+  });
+});

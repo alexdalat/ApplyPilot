@@ -80,7 +80,7 @@ export async function JobsPage({
       <div className="flex flex-wrap items-center justify-between gap-3">
         {/* Search params keep this segment's state, so remount to reset the uncontrolled inputs to the URL after back/forward. */}
         <FilterBar
-          key={`${filters.tab}|${filters.stage ?? ""}|${filters.minScore}|${filters.days ?? ""}|${filters.sort}|${filters.query}`}
+          key={`${filters.tab}|${filters.stage ?? ""}|${filters.minScore}|${filters.days ?? ""}|${filters.sort}|${filters.query}|${filters.resumeReady}`}
           filters={filters}
         />
         <span className="text-[12.5px] text-muted tabular-nums">
@@ -95,6 +95,11 @@ export async function JobsPage({
         stages={snapshot.stages}
         selected={filters.stage}
         href={(stage) => href({ stage })}
+        resume={{
+          on: filters.resumeReady,
+          count: view.resumeReady,
+          href: href({ resumeReady: !filters.resumeReady }),
+        }}
       />
 
       <Pager page={filters.page} pages={view.pages} href={pageHref} />

@@ -21,6 +21,7 @@ describe("parseFilters", () => {
       sort: "newest",
       query: "",
       page: 1,
+      resumeReady: false,
     });
   });
 
@@ -33,6 +34,7 @@ describe("parseFilters", () => {
       sort: "fit",
       q: "  grist ",
       page: "3",
+      resume: "1",
     };
     expect(parseFilters(params, defaults, STAGES)).toEqual({
       tab: "archive",
@@ -42,6 +44,7 @@ describe("parseFilters", () => {
       sort: "fit",
       query: "grist",
       page: 3,
+      resumeReady: true,
     });
   });
 
@@ -70,6 +73,8 @@ describe("parseFilters", () => {
     [{ page: "0" }],
     [{ page: "two" }],
     [{ tab: ["active", "archive"] }],
+    [{ resume: "0" }],
+    [{ resume: "yes" }],
   ])("rejects %j", (params) => {
     expect(() => parseFilters(params, defaults, STAGES)).toThrow(InvalidFilter);
   });
@@ -99,10 +104,20 @@ describe("filtersHref", () => {
       sort: "fit",
       query: "data eng",
       page: 2,
+      resumeReady: true,
     };
     const href = filtersHref(defaults, filters, defaults);
     const params = Object.fromEntries(new URLSearchParams(href.slice(2)));
     expect(parseFilters(params, defaults, STAGES)).toEqual(filters);
+  });
+});
+
+describe("filtersHref resume ready", () => {
+  it("writes resume=1 only when the chip is on", () => {
+    expect(filtersHref(defaults, { resumeReady: true }, defaults)).toBe(
+      "/?resume=1",
+    );
+    expect(filtersHref(defaults, { resumeReady: false }, defaults)).toBe("/");
   });
 });
 

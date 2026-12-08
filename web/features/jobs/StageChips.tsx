@@ -7,11 +7,13 @@ export function StageChips({
   stages,
   selected,
   href,
+  resume,
 }: {
   counts: Record<string, number>;
   stages: Record<string, StageMeta>;
   selected: string | null;
   href: (stage: string | null) => string;
+  resume: { on: boolean; count: number; href: string };
 }) {
   return (
     <div className="flex flex-wrap gap-1.5">
@@ -28,6 +30,10 @@ export function StageChips({
           {stages[stage].label}
         </Chip>
       ))}
+      <span className="mx-1 w-px self-stretch bg-line" aria-hidden="true" />
+      <Chip href={resume.href} on={resume.on} count={resume.count}>
+        Resume ready
+      </Chip>
     </div>
   );
 }

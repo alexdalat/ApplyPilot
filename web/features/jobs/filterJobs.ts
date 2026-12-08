@@ -18,6 +18,8 @@ export interface JobsView {
   matching: number;
   pages: number;
   jobs: JobCard[];
+  /** Jobs of the tab with a resume, before the stage filter. */
+  resumeReady: number;
   /** Matching jobs per `announcedOn` day, across every page. */
   dayCounts: Record<string, number>;
 }
@@ -63,7 +65,8 @@ export function newestFirst(jobs: JobCard[]): JobCard[] {
 }
 
 /**
- * Search, the posted window and the score gate shape every count; the stage filter narrows only the list.
+ * Search, the posted window and the score gate shape every count; the resume chip narrows the stage counts
+ * and the list, the stage filter only the list.
  * `today` is the host's local date.
  */
 export function filterJobs(
@@ -82,6 +85,7 @@ export function filterJobs(
   const needle = filters.query.toLocaleLowerCase();
   const selected: JobCard[] = [];
   let omitted = 0;
+  let resumeReady = 0;
   const ordered = filters.sort === "newest" ? newestFirst(jobs) : jobs;
   for (const job of ordered) {
     if (job.tab === "applied") continue;
@@ -97,6 +101,8 @@ export function filterJobs(
     }
     tabCounts[job.tab] += 1;
     if (job.tab !== filters.tab) continue;
+    if (job.resume) resumeReady += 1;
+    else if (filters.resumeReady) continue;
     stageCounts[job.stage] = (stageCounts[job.stage] ?? 0) + 1;
     if (filters.stage !== null && job.stage !== filters.stage) continue;
     selected.push(job);
@@ -110,6 +116,7 @@ export function filterJobs(
     matching: selected.length,
     pages: Math.max(1, Math.ceil(selected.length / pageSize)),
     jobs: selected.slice(start, start + pageSize),
+    resumeReady,
     dayCounts,
   };
 }

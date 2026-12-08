@@ -17,7 +17,12 @@ export interface JobFilters {
   sort: Sort;
   query: string;
   page: number;
+  /** Only jobs with a tailored resume. */
+  resumeReady: boolean;
 }
+
+// The only value `resume=` takes: the chip is a toggle.
+const RESUME_ON = "1";
 
 export function defaultFilters(minScore: number): JobFilters {
   return {
@@ -28,6 +33,7 @@ export function defaultFilters(minScore: number): JobFilters {
     sort: "newest",
     query: "",
     page: 1,
+    resumeReady: false,
   };
 }
 
@@ -75,6 +81,9 @@ export function parseFilters(
   const days = single(params, "days");
   const sort = single(params, "sort");
   const page = single(params, "page");
+  const resume = single(params, "resume");
+  if (resume !== undefined && resume !== RESUME_ON)
+    throw new InvalidFilter(`resume must be ${RESUME_ON}`);
   return {
     tab: (tab as JobTab | undefined) ?? defaults.tab,
     stage: stage ?? defaults.stage,
@@ -84,6 +93,7 @@ export function parseFilters(
     sort: sort === undefined ? defaults.sort : oneOf(sort, "sort", SORTS),
     query: single(params, "q")?.trim() ?? defaults.query,
     page: page === undefined ? defaults.page : integerAtLeast(page, "page", 1),
+    resumeReady: resume === undefined ? defaults.resumeReady : true,
   };
 }
 
@@ -102,6 +112,7 @@ export function filtersHref(
   if (next.days !== null) params.set("days", String(next.days));
   if (next.sort !== defaults.sort) params.set("sort", next.sort);
   if (next.query) params.set("q", next.query);
+  if (next.resumeReady) params.set("resume", RESUME_ON);
   if (next.page !== defaults.page) params.set("page", String(next.page));
   const query = params.toString();
   return query ? `/?${query}` : "/";

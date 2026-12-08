@@ -44,6 +44,7 @@ export function FilterBar({ filters }: { filters: JobFilters }) {
       {filters.stage && (
         <input type="hidden" name="stage" value={filters.stage} />
       )}
+      {filters.resumeReady && <input type="hidden" name="resume" value="1" />}
       <Select
         label="Posted"
         name="days"
