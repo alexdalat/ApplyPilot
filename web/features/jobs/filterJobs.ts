@@ -1,6 +1,6 @@
 import { withinDays } from "@/shared/days";
-import type { PipelineFilters } from "./filters";
-import { type JobCard, TABS, type Tab } from "./types";
+import type { JobCard } from "@/shared/types";
+import { JOB_TABS, type JobFilters, type JobTab } from "./filters";
 
 export const PAGE_SIZE = 60;
 const SEARCH_FIELDS = [
@@ -11,8 +11,8 @@ const SEARCH_FIELDS = [
   "keywords",
 ] as const;
 
-export interface PipelineView {
-  tabCounts: Record<Tab, number>;
+export interface JobsView {
+  tabCounts: Record<JobTab, number>;
   stageCounts: Record<string, number>;
   omitted: number;
   matching: number;
@@ -22,7 +22,7 @@ export interface PipelineView {
   dayCounts: Record<string, number>;
 }
 
-/** Jobs past scoring stay listed whatever the minimum, so the Applied and Tracking tabs never go empty. */
+/** Jobs past scoring stay listed whatever the minimum, so a job in hand never drops out of view. */
 export function passesMinScore(job: JobCard, minScore: number): boolean {
   return (
     minScore <= 0 ||
@@ -66,16 +66,15 @@ export function newestFirst(jobs: JobCard[]): JobCard[] {
  * Search, the posted window and the score gate shape every count; the stage filter narrows only the list.
  * `today` is the host's local date.
  */
-export function filterPipeline(
+export function filterJobs(
   jobs: JobCard[],
-  filters: PipelineFilters,
+  filters: JobFilters,
   today: string,
   pageSize = PAGE_SIZE,
-): PipelineView {
-  const tabCounts = Object.fromEntries(TABS.map((tab) => [tab, 0])) as Record<
-    Tab,
-    number
-  >;
+): JobsView {
+  const tabCounts = Object.fromEntries(
+    JOB_TABS.map((tab) => [tab, 0]),
+  ) as Record<JobTab, number>;
   // The selected stage keeps its chip at 0, so the filter that emptied the list stays visible.
   const stageCounts: Record<string, number> =
     filters.stage === null ? {} : { [filters.stage]: 0 };
@@ -85,6 +84,7 @@ export function filterPipeline(
   let omitted = 0;
   const ordered = filters.sort === "newest" ? newestFirst(jobs) : jobs;
   for (const job of ordered) {
+    if (job.tab === "applied") continue;
     if (needle && !matchesQuery(job, needle)) continue;
     if (
       filters.days !== null &&

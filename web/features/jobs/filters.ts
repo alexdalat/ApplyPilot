@@ -1,4 +1,6 @@
-import { TABS, type Tab } from "./types";
+/** The tabs of the Jobs page; applied jobs have a page of their own. */
+export const JOB_TABS = ["active", "archive"] as const;
+export type JobTab = (typeof JOB_TABS)[number];
 
 export const MIN_SCORE_OPTIONS = [0, 5, 6, 7, 8, 9, 10] as const;
 export const DAY_WINDOWS = [1, 2, 7, 14, 30] as const;
@@ -6,8 +8,8 @@ export type DayWindow = (typeof DAY_WINDOWS)[number];
 export const SORTS = ["newest", "fit"] as const;
 export type Sort = (typeof SORTS)[number];
 
-export interface PipelineFilters {
-  tab: Tab;
+export interface JobFilters {
+  tab: JobTab;
   stage: string | null;
   minScore: number;
   /** Announced within this many days, today included; null for any day. */
@@ -17,7 +19,7 @@ export interface PipelineFilters {
   page: number;
 }
 
-export function defaultFilters(minScore: number): PipelineFilters {
+export function defaultFilters(minScore: number): JobFilters {
   return {
     tab: "active",
     stage: null,
@@ -57,14 +59,14 @@ function oneOf<T extends string | number>(
   return value;
 }
 
-/** Reads the overview query string; `stages` are the stage keys the snapshot defines. */
+/** Reads the Jobs page query string; `stages` are the stage keys the snapshot defines. */
 export function parseFilters(
   params: SearchParams,
-  defaults: PipelineFilters,
+  defaults: JobFilters,
   stages: readonly string[],
-): PipelineFilters {
+): JobFilters {
   const tab = single(params, "tab");
-  if (tab !== undefined && !(TABS as readonly string[]).includes(tab))
+  if (tab !== undefined && !(JOB_TABS as readonly string[]).includes(tab))
     throw new InvalidFilter(`unknown tab ${tab}`);
   const stage = single(params, "stage");
   if (stage !== undefined && !stages.includes(stage))
@@ -74,7 +76,7 @@ export function parseFilters(
   const sort = single(params, "sort");
   const page = single(params, "page");
   return {
-    tab: (tab as Tab | undefined) ?? defaults.tab,
+    tab: (tab as JobTab | undefined) ?? defaults.tab,
     stage: stage ?? defaults.stage,
     minScore:
       min === undefined ? defaults.minScore : integerAtLeast(min, "min", 0),
@@ -85,11 +87,11 @@ export function parseFilters(
   };
 }
 
-/** Overview URL for `current` with `changes` applied; values equal to the defaults stay out of the query string. */
+/** Jobs page URL for `current` with `changes` applied; values equal to the defaults stay out of the query string. */
 export function filtersHref(
-  current: PipelineFilters,
-  changes: Partial<PipelineFilters>,
-  defaults: PipelineFilters,
+  current: JobFilters,
+  changes: Partial<JobFilters>,
+  defaults: JobFilters,
 ): string {
   const next = { ...current, ...changes };
   const params = new URLSearchParams();
@@ -103,4 +105,15 @@ export function filtersHref(
   if (next.page !== defaults.page) params.set("page", String(next.page));
   const query = params.toString();
   return query ? `/?${query}` : "/";
+}
+
+/** Where a page number past the last page goes: the last page; null when the page exists. */
+export function lastPageRedirect(
+  current: JobFilters,
+  pages: number,
+  defaults: JobFilters,
+): string | null {
+  return current.page > pages
+    ? filtersHref(current, { page: pages }, defaults)
+    : null;
 }

@@ -3,7 +3,8 @@ import {
   defaultFilters,
   filtersHref,
   InvalidFilter,
-  type PipelineFilters,
+  type JobFilters,
+  lastPageRedirect,
   parseFilters,
 } from "./filters";
 
@@ -57,6 +58,8 @@ describe("parseFilters", () => {
 
   it.each([
     [{ tab: "everything" }],
+    [{ tab: "tracking" }],
+    [{ tab: "applied" }],
     [{ stage: "nonsense" }],
     [{ min: "-1" }],
     [{ min: "7.5" }],
@@ -88,9 +91,9 @@ describe("filtersHref", () => {
   });
 
   it("round-trips through parseFilters", () => {
-    const filters: PipelineFilters = {
-      tab: "tracking",
-      stage: "track_offer",
+    const filters: JobFilters = {
+      tab: "archive",
+      stage: "scored",
       minScore: 9,
       days: 7,
       sort: "fit",
@@ -100,5 +103,27 @@ describe("filtersHref", () => {
     const href = filtersHref(defaults, filters, defaults);
     const params = Object.fromEntries(new URLSearchParams(href.slice(2)));
     expect(parseFilters(params, defaults, STAGES)).toEqual(filters);
+  });
+});
+
+describe("lastPageRedirect", () => {
+  it("sends a page past the end to the last page, keeping the other filters", () => {
+    const current = {
+      ...defaults,
+      tab: "archive" as const,
+      query: "rust",
+      page: 9,
+    };
+    expect(lastPageRedirect(current, 3, defaults)).toBe(
+      "/?tab=archive&q=rust&page=3",
+    );
+  });
+
+  it("sends a page past a single page to the bare list", () => {
+    expect(lastPageRedirect({ ...defaults, page: 2 }, 1, defaults)).toBe("/");
+  });
+
+  it("is null for the last page itself", () => {
+    expect(lastPageRedirect({ ...defaults, page: 3 }, 3, defaults)).toBeNull();
   });
 });
