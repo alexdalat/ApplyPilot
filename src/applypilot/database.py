@@ -232,7 +232,8 @@ def init_db(db_path: Path | str | None = None) -> sqlite3.Connection:
             body_text      TEXT,
             classification TEXT,
             extracted_data TEXT,
-            classified_at  TEXT
+            classified_at  TEXT,
+            archived_at    TEXT
         )
     """)
     conn.execute("""
@@ -433,10 +434,24 @@ def ensure_columns(conn: sqlite3.Connection | None = None) -> list[str]:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jst_at ON job_state_transitions(at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_jobs_state ON jobs(state)")
 
+    # Empty when the table is absent (a jobs-only database); init_db creates it whole.
+    email_columns = {row[1] for row in conn.execute("PRAGMA table_info(tracking_emails)").fetchall()}
+    for col, dtype in _TRACKING_EMAIL_COLUMNS.items():
+        if email_columns and col not in email_columns:
+            conn.execute(f"ALTER TABLE tracking_emails ADD COLUMN {col} {dtype}")
+            changed.append(f"tracking_emails.{col}")
+
     if changed:
         commit_with_retry(conn)
 
     return changed
+
+
+# Columns added to tracking_emails after the table first shipped.
+_TRACKING_EMAIL_COLUMNS: dict[str, str] = {
+    # When a tracking run took this confirmation out of the Gmail inbox.
+    "archived_at": "TEXT",
+}
 
 
 # One-shot column renames. When the old name exists but the new one doesn't,
@@ -1975,6 +1990,28 @@ def store_tracking_email(email: dict, conn: sqlite3.Connection | None = None) ->
             email.get("classification"), email.get("extracted_data"),
             email.get("classified_at"),
         ),
+    )
+    commit_with_retry(conn)
+
+
+def confirmations_to_archive(conn: sqlite3.Connection | None = None) -> list[str]:
+    """Gmail ids of stored confirmations not yet taken out of the inbox."""
+    if conn is None:
+        conn = get_connection()
+    rows = conn.execute(
+        "SELECT email_id FROM tracking_emails "
+        "WHERE classification = 'confirmation' AND archived_at IS NULL ORDER BY received_at"
+    ).fetchall()
+    return [row[0] for row in rows]
+
+
+def mark_emails_archived(email_ids: list[str], conn: sqlite3.Connection | None = None) -> None:
+    if conn is None:
+        conn = get_connection()
+    now = datetime.now(timezone.utc).isoformat()
+    conn.executemany(
+        "UPDATE tracking_emails SET archived_at = ? WHERE email_id = ?",
+        [(now, email_id) for email_id in email_ids],
     )
     commit_with_retry(conn)
 

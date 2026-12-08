@@ -163,6 +163,39 @@ def _process_classified_email(
             }, conn)
 
 
+def archive_confirmations(conn, dry_run: bool) -> tuple[int, dict[str, str]]:
+    """Take stored confirmations out of the Gmail inbox; returns (archived, failure reason by email id).
+
+    Only the INBOX label of the confirmation message itself is removed, so a
+    later message in its thread (a follow-up, an interview) keeps the thread in
+    the inbox. A failure leaves the row unmarked, so the next run retries it.
+    """
+    import asyncio
+
+    from applypilot.database import confirmations_to_archive, mark_emails_archived
+    from applypilot.tracking.gmail_client import archive_messages
+
+    pending = confirmations_to_archive(conn)
+    if not pending:
+        return 0, {}
+    if dry_run:
+        console.print(f"  [dim]DRY RUN:[/dim] would archive {len(pending)} confirmations")
+        return 0, {}
+
+    try:
+        failures = asyncio.run(archive_messages(pending))
+    except Exception as e:
+        failures = {email_id: f"Gmail session failed: {e}" for email_id in pending}
+
+    archived = [email_id for email_id in pending if email_id not in failures]
+    mark_emails_archived(archived, conn)
+    if archived:
+        console.print(f"  Archived {len(archived)} confirmations out of the inbox")
+    for email_id, reason in failures.items():
+        console.print(f"  [yellow]Archive failed for email {email_id} (retried next run):[/yellow] {reason}")
+    return len(archived), failures
+
+
 def remap_stubs(conn=None) -> dict:
     """Re-match emails under multi-company stubs to correct per-company stubs/jobs.
 
@@ -316,12 +349,14 @@ def run_tracking(
       4. Read bodies only for LLM-needed emails (a failed read aborts the run)
       5. Store auto-rejections
       6. LLM classify ambiguous/interview/offer/confirmation emails, match and store
-      7. Detect ghosting
-      8. Generate markdown docs
+      7. Archive stored confirmations out of the Gmail inbox (a failure is reported, not fatal)
+      8. Detect ghosting
+      9. Generate markdown docs
       10. Print summary with triage stats
 
     Returns:
-        Dict with counts: {fetched, matched, classified, ghosted, errors, triage_savings_pct}
+        Dict with counts: {fetched, matched, classified, ghosted, errors, archived,
+        archive_failed, triage_savings_pct}
     """
     import asyncio
 
@@ -364,11 +399,14 @@ def run_tracking(
 
     if not new_emails:
         console.print("  Nothing new to process.")
+        archived_count, archive_failures = archive_confirmations(conn, dry_run)
         ghosted_count = 0
         if not dry_run:
             ghosted_count = detect_ghosted(applied_jobs, ghosted_days=ghosted_days, conn=conn)
         return {"fetched": len(emails), "matched": 0, "stubs": 0,
                 "classified": 0, "ghosted": ghosted_count, "errors": malformed_count,
+                "archived": archived_count,
+                "archive_failed": len(archive_failures),
                 "triage_savings_pct": 0.0}
 
     # 3. Triage with pure Python
@@ -417,12 +455,15 @@ def run_tracking(
 
             _process_classified_email(email, result, applied_jobs, dry_run, conn, counters)
 
-    # 7. Detect ghosting
+    # 7. Archive confirmations, new and earlier ones, out of the inbox
+    archived_count, archive_failures = archive_confirmations(conn, dry_run)
+
+    # 8. Detect ghosting
     ghosted_count = 0
     if not dry_run:
         ghosted_count = detect_ghosted(applied_jobs, ghosted_days=ghosted_days, conn=conn)
 
-    # 8. Generate markdown docs
+    # 9. Generate markdown docs
     matched_count = counters["matched"]
     if not dry_run:
         doc_count = 0
@@ -437,7 +478,7 @@ def run_tracking(
         if doc_count:
             console.print(f"  Generated {doc_count} tracking documents")
 
-    # 9. Summary
+    # 10. Summary
     console.print("\n[bold]Tracking Summary[/bold]")
     console.print(f"  Emails fetched:   {len(emails)}")
     console.print(f"  New emails:       {len(new_emails)}")
@@ -448,6 +489,9 @@ def run_tracking(
     console.print(f"  LLM calls:        {len(llm_emails)} (of {len(new_emails)} new)")
     console.print(f"  Triage savings:   {triage_stats.savings_pct:.0f}%")
     console.print(f"  Ghosted detected: {ghosted_count}")
+    console.print(f"  Archived:         {archived_count}")
+    if archive_failures:
+        console.print(f"  Archive failures: {len(archive_failures)} (retried next run)")
     if error_count:
         console.print(f"  Errors:           {error_count}")
 
@@ -474,5 +518,7 @@ def run_tracking(
         "classified": classified_count,
         "ghosted": ghosted_count,
         "errors": error_count,
+        "archived": archived_count,
+        "archive_failed": len(archive_failures),
         "triage_savings_pct": triage_stats.savings_pct,
     }

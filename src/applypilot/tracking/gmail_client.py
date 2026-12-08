@@ -62,9 +62,48 @@ async def _create_mcp_client():
     return stdio_client(server_parameters())
 
 
+# The one Gmail write ApplyPilot makes: archive_message removes INBOX from one
+# message (gmail.users.messages.modify in the pinned server), nothing else.
+ARCHIVE_TOOL = "modify_email"
+INBOX_LABEL = "INBOX"
+ARCHIVED_REPLY = "Email {message_id} labels updated successfully"
+GMAIL_MESSAGE_ID = re.compile(r"[0-9a-f]{1,64}")
+
+
 async def _call_tool_raw(session, tool_name: str, arguments: dict) -> str:
     """Call a Gmail read tool and return the raw text response; any other tool raises."""
     require_read_tool(tool_name)
+    return await _send(session, tool_name, arguments)
+
+
+async def archive_message(session, message_id: str) -> None:
+    """Take one message out of the inbox; its other labels and read state stay."""
+    if not GMAIL_MESSAGE_ID.fullmatch(message_id):
+        raise ValueError(f"Not a Gmail message id: {message_id!r}")
+    text = await _send(session, ARCHIVE_TOOL, {"messageId": message_id, "removeLabelIds": [INBOX_LABEL]})
+    if text != ARCHIVED_REPLY.format(message_id=message_id):
+        raise GmailToolError(f"{ARCHIVE_TOOL} {message_id}: {text[:200]}")
+
+
+async def archive_messages(message_ids: list[str]) -> dict[str, str]:
+    """Archive each message in one session; returns the failure reason by message id."""
+    from mcp import ClientSession
+
+    failures: dict[str, str] = {}
+    async with await _create_mcp_client() as (read, write):
+        async with ClientSession(read, write) as session:
+            await asyncio.wait_for(session.initialize(), timeout=30)
+            for message_id in message_ids:
+                # One message's failure (deleted mail, a timeout) must not stop the rest;
+                # the caller reports each one and the next run retries it.
+                try:
+                    await archive_message(session, message_id)
+                except Exception as e:
+                    failures[message_id] = f"{type(e).__name__}: {e}"
+    return failures
+
+
+async def _send(session, tool_name: str, arguments: dict) -> str:
     log.debug("MCP call: %s(%s)", tool_name, json.dumps(arguments)[:200])
     result = await asyncio.wait_for(
         session.call_tool(tool_name, arguments=arguments),
