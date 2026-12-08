@@ -223,6 +223,11 @@ HITL_AUTO_ROUTE: frozenset[str] = frozenset({
     "stuck",
 })
 
+# A posting that takes applications only by email: ApplyPilot sends no email,
+# so the job is left for the owner to apply to by hand (state manual_only).
+EMAIL_ONLY_FAILURE = "email_only"
+MANUAL_APPLICATION_FAILURES: frozenset[str] = frozenset({EMAIL_ONLY_FAILURE})
+
 # login_required is retryable — user logs in manually, then retry succeeds
 RETRYABLE_AUTH_FAILURES: set[str] = {"login_required"}
 
@@ -250,6 +255,7 @@ _NEXT_STEPS: dict[str, str] = {
     "login_required": "Log in manually in the Chrome worker window, then re-run. The session will persist.",
     "login_issue": "Login failed permanently. Check if the site requires SSO or a different account. May need to apply manually.",
     "sso_required": "Site requires Google/Microsoft/SSO login. Apply manually via browser.",
+    EMAIL_ONLY_FAILURE: "The posting takes applications by email only. Apply by hand from the dashboard's Apply manually list.",
     "captcha": "Blocked by unsolvable CAPTCHA. Try again later or apply manually.",
     "expired": "Job listing is closed/expired. No action needed — remove from queue.",
     "not_eligible_location": "Job is onsite-only outside your area. No action needed.",

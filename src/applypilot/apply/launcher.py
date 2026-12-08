@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 
-from applypilot import config
+from applypilot import config, gmail_mcp
 from applypilot.database import (
     get_connection,
     categorize_apply_result,
@@ -242,10 +242,11 @@ def _run_mini_task(worker_id: int, cdp_port: int, instructions: str) -> subproce
         f"The user needs you to do the following task:\n\n"
         f"{instructions}\n\n"
         f"Use the browser tools to complete this task. When finished, output TASK:COMPLETE.\n"
-        f"Do NOT submit any job applications — only do what the user explicitly asked."
+        f"Do NOT submit any job applications — only do what the user explicitly asked.\n"
+        f"{prompt_mod.NO_EMAIL_RULE}"
     )
 
-    mcp_config_path = config.APP_DIR / f".mcp-apply-{worker_id}.json"
+    mcp_config_path = _write_mcp_config(cdp_port, worker_id)
 
     env = os.environ.copy()
     env.pop("ANTHROPIC_API_KEY", None)
@@ -1429,7 +1430,7 @@ def _trigger_gmail_reauth() -> dict:
     """
     try:
         proc = subprocess.Popen(
-            ["npx", "-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11", "auth"],
+            ["npx", "-y", gmail_mcp.GMAIL_MCP_PACKAGE, "auth"],
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
@@ -1530,14 +1531,15 @@ def _make_mcp_config(cdp_port: int, worker_id: int = 0) -> dict:
                     f"--user-agent={_get_real_user_agent()}",
                 ],
             },
-            "gmail": {
-                "command": "npx",
-                # Pinned: this package holds the Gmail OAuth tokens. 1.1.11
-                # verified byte-identical to the registry tarball 2026-06-10.
-                "args": ["-y", "@gongrzhe/server-gmail-autoauth-mcp@1.1.11"],
-            },
+            "gmail": gmail_mcp.read_only_server_config(),
         }
     }
+
+
+def _write_mcp_config(cdp_port: int, worker_id: int) -> Path:
+    path = config.APP_DIR / f".mcp-apply-{worker_id}.json"
+    path.write_text(json.dumps(_make_mcp_config(cdp_port, worker_id=worker_id)), encoding="utf-8")
+    return path
 
 
 # ---------------------------------------------------------------------------
@@ -2024,8 +2026,7 @@ def gen_prompt(target_url: str, min_score: int | None = None, max_score: int | N
 
     # Write MCP config for reference
     port = BASE_CDP_PORT + worker_id
-    mcp_path = config.APP_DIR / f".mcp-apply-{worker_id}.json"
-    mcp_path.write_text(json.dumps(_make_mcp_config(port, worker_id=worker_id)), encoding="utf-8")
+    _write_mcp_config(port, worker_id)
 
     return prompt_file
 
@@ -2254,9 +2255,7 @@ def run_job(job: dict, port: int, worker_id: int = 0,
     # Refresh Gmail token before writing MCP config (the MCP server doesn't auto-refresh)
     _refresh_gmail_token()
 
-    # Write per-worker MCP config
-    mcp_config_path = config.APP_DIR / f".mcp-apply-{worker_id}.json"
-    mcp_config_path.write_text(json.dumps(_make_mcp_config(port, worker_id=worker_id)), encoding="utf-8")
+    mcp_config_path = _write_mcp_config(port, worker_id)
 
     # Build claude command
     cmd = [
@@ -2267,19 +2266,9 @@ def run_job(job: dict, port: int, worker_id: int = 0,
         "--strict-mcp-config",
         "--permission-mode", "bypassPermissions",
         "--no-session-persistence",
-        "--disallowedTools", ",".join([
-            # browser_install restarts the browser in CDP mode, breaking the session
-            "mcp__playwright__browser_install",
-            # Block Gmail write tools (read-only access for email verification)
-            "mcp__gmail__draft_email", "mcp__gmail__modify_email",
-            "mcp__gmail__delete_email", "mcp__gmail__download_attachment",
-            "mcp__gmail__batch_modify_emails", "mcp__gmail__batch_delete_emails",
-            "mcp__gmail__create_label", "mcp__gmail__update_label",
-            "mcp__gmail__delete_label", "mcp__gmail__get_or_create_label",
-            "mcp__gmail__list_email_labels", "mcp__gmail__create_filter",
-            "mcp__gmail__list_filters", "mcp__gmail__get_filter",
-            "mcp__gmail__delete_filter",
-        ]),
+        # browser_install restarts the browser in CDP mode, breaking the session.
+        # The gmail server needs no entry here: it only offers read tools.
+        "--disallowedTools", "mcp__playwright__browser_install",
         "--output-format", "stream-json",
         "--verbose", "-",
     ]

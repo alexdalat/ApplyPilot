@@ -69,6 +69,7 @@ from applypilot.apply.hitl import (
 )
 from applypilot.apply.result_handlers import (
     HITL_AUTO_ROUTE,
+    MANUAL_APPLICATION_FAILURES,
     _is_permanent_failure,
     _log_failed_attempt,
     _record_job_history,
@@ -560,6 +561,14 @@ def _worker_loop_body(
                         result, duration_ms, screening_qs = hitl_outcome
                         relaunch = True
                         continue
+
+                    elif reason in MANUAL_APPLICATION_FAILURES:
+                        mark_result(job["url"], "manual", reason, duration_ms=duration_ms)
+                        _log_failed_attempt(job, reason, worker_id, duration_ms, True)
+                        _record_job_history(worker_id, job, result, duration_ms)
+                        failed += 1
+                        update_state(worker_id, jobs_failed=failed,
+                                     jobs_done=applied + failed)
 
                     else:
                         perm = _is_permanent_failure(result)
