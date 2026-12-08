@@ -30,7 +30,6 @@ export function StageChips({
           {stages[stage].label}
         </Chip>
       ))}
-      <span className="mx-1 w-px self-stretch bg-line" aria-hidden="true" />
       <Chip href={resume.href} on={resume.on} count={resume.count}>
         Resume ready
       </Chip>

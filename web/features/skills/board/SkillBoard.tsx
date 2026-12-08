@@ -106,6 +106,14 @@ export function SkillBoard({ children }: { children: React.ReactNode }) {
       draw();
     };
     const reveal = (s: string) => {
+      // Stacked panes on a phone do not scroll themselves: bring the job description's first mention into view.
+      if (jd.scrollHeight <= jd.clientHeight) {
+        jd.querySelector(`[data-s~="${s}"]`)?.scrollIntoView({
+          behavior: "smooth",
+          block: "center",
+        });
+        return;
+      }
       for (const pane of [jd, cv]) {
         const el = pane.querySelector(`[data-s~="${s}"]`);
         if (!el) continue;

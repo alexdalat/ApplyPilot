@@ -130,7 +130,6 @@ function GapList({ job, status }: { job: SkillJob; status: GapStatus }) {
             key={result.name}
             className={`gap ${GAP_CLASS[status]}`}
             data-s={`s${i}`}
-            title={result.note}
           >
             <div className="gap-top">
               <span className="gap-name">{result.name}</span>
@@ -139,10 +138,36 @@ function GapList({ job, status }: { job: SkillJob; status: GapStatus }) {
             {result.sources.length > 0 && (
               <div className="src">{result.sources.join(" · ")}</div>
             )}
+            {result.note && (
+              <details className="note">
+                <summary>Note</summary>
+                <p>{result.note}</p>
+              </details>
+            )}
           </li>
         ) : null,
       )}
     </ul>
+  );
+}
+
+/** The judge's note on each skill the resume covers, readable by tap; gap notes sit on their gap. */
+function Notes({ skills }: { skills: SkillResult[] }) {
+  const noted = skills.flatMap((result, i) =>
+    result.note && !isGap(result) ? [{ result, i }] : [],
+  );
+  if (noted.length === 0) return null;
+  return (
+    <details className="notes">
+      <summary>Notes {noted.length}</summary>
+      <ul>
+        {noted.map(({ result, i }) => (
+          <li key={result.name} data-s={`s${i}`}>
+            <b>{result.name}</b> {STATUS_LABEL[result.status]}: {result.note}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -258,7 +283,6 @@ export async function SkillBoardPage({
                   key={result.name}
                   className={`chip ${result.cls}${result.status === "implied" ? " implied" : ""}`}
                   data-s={`s${i}`}
-                  title={result.note || STATUS_LABEL[result.status]}
                 >
                   <span className="sw" />
                   {result.name}
@@ -294,6 +318,7 @@ export async function SkillBoardPage({
           <mark className="ga">skill</mark> Not in background
         </span>
       </div>
+      <Notes skills={job.skills} />
       <main className="board">
         <section className="pane jd" id="jd">
           <h2>Job description</h2>

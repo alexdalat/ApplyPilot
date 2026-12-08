@@ -57,6 +57,9 @@ body {
   color: var(--ink);
 }
 
-a {
-  color: var(--accent);
+/* In the base layer so a link's own text-* utility wins over the accent default. */
+@layer base {
+  a {
+    color: var(--accent);
+  }
 }
