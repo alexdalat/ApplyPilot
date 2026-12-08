@@ -2,21 +2,10 @@
 
 import Link from "next/link";
 import { jobHref } from "@/shared/names";
-import { failureReason } from "@/shared/runView";
-import type {
-  PasteInput,
-  RunKind,
-  RunStatus,
-  RunSummary,
-} from "@/shared/types";
+import { failureReason, KIND_LABEL, runTimes } from "@/shared/runView";
+import type { PasteInput, RunStatus, RunSummary } from "@/shared/types";
 import { TailorJobDialog } from "./TailorJobDialog";
 
-const KIND_LABEL: Record<RunKind, string> = {
-  tailor: "Tailor",
-  retailor: "Re-tailor",
-  "mark-applied": "Mark applied",
-  refresh: "Refresh",
-};
 const STATUS_LABEL: Record<RunStatus, string> = {
   waiting: "Waiting",
   running: "Running",
@@ -38,8 +27,7 @@ const TIME = new Intl.DateTimeFormat("en-US", {
   minute: "2-digit",
 });
 
-function Time({ label, at }: { label: string; at: string | null }) {
-  if (!at) return null;
+function Time({ label, at }: { label: string; at: string }) {
   return (
     <span>
       {label}{" "}
@@ -80,8 +68,9 @@ export function RunRow({
         <p className="text-[13px] text-gd wrap-anywhere">{run.notice}</p>
       )}
       <div className="flex flex-wrap items-center gap-x-4 text-[12.5px] text-muted">
-        <Time label="Started" at={run.startedAt ?? run.createdAt} />
-        <Time label="Finished" at={run.finishedAt} />
+        {runTimes(run).map(({ label, at }) => (
+          <Time key={label} label={label} at={at} />
+        ))}
         {jobListed && run.jobId && (
           <Link
             href={jobHref(run.jobId)}

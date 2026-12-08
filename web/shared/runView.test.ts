@@ -4,6 +4,9 @@ import {
   activeRunFor,
   effectiveStatus,
   failureReason,
+  lastOutcomeFor,
+  runLine,
+  runTimes,
   STALE_RUN_MS,
   sortRuns,
   summarizeRuns,
@@ -112,6 +115,135 @@ describe("activeRunFor", () => {
   it("is undefined when the job has no active run", () => {
     const runs = [summary({ jobId: "j1", status: "failed" })];
     expect(activeRunFor(runs, "j1")).toBeUndefined();
+  });
+});
+
+describe("lastOutcomeFor", () => {
+  it("is the run that finished last, though another was submitted after it", () => {
+    const runs = [
+      summary({
+        id: "refused",
+        jobId: "j1",
+        status: "failed",
+        error: "Already being tailored: https://example.com/job/1",
+        createdAt: "2026-12-07T15:00:05.000+00:00",
+        finishedAt: "2026-12-07T15:00:06.000+00:00",
+      }),
+      summary({
+        id: "retailored",
+        jobId: "j1",
+        status: "succeeded",
+        createdAt: "2026-12-07T15:00:00.000+00:00",
+        finishedAt: "2026-12-07T15:00:40.000+00:00",
+      }),
+    ];
+    expect(lastOutcomeFor(runs, "j1")?.id).toBe("retailored");
+  });
+
+  it("dates a run whose process died by its last heartbeat", () => {
+    const runs = [
+      summary({
+        id: "died",
+        jobId: "j1",
+        status: "interrupted",
+        finishedAt: null,
+        heartbeatAt: "2026-12-07T15:01:00.000+00:00",
+      }),
+      summary({
+        id: "earlier",
+        jobId: "j1",
+        status: "succeeded",
+        finishedAt: "2026-12-07T15:00:30.000+00:00",
+      }),
+    ];
+    expect(lastOutcomeFor(runs, "j1")?.id).toBe("died");
+  });
+
+  it("ignores active runs and other jobs' runs", () => {
+    const runs = [
+      summary({ id: "live", jobId: "j1", status: "running" }),
+      summary({
+        id: "other",
+        jobId: "j2",
+        status: "failed",
+        finishedAt: "2026-12-07T16:00:00.000+00:00",
+      }),
+    ];
+    expect(lastOutcomeFor(runs, "j1")).toBeUndefined();
+  });
+});
+
+describe("runLine", () => {
+  it("names a tailoring run's step once", () => {
+    expect(runLine(summary({ kind: "tailor", step: "Tailoring" }))).toBe(
+      "Tailoring",
+    );
+  });
+
+  it("names the kind and the step when they differ", () => {
+    expect(runLine(summary({ kind: "retailor", step: "Tailoring" }))).toBe(
+      "Re-tailoring: Tailoring",
+    );
+    expect(runLine(summary({ kind: "tailor", step: "Queued" }))).toBe(
+      "Tailoring: Queued",
+    );
+  });
+
+  it("gives a finished run's reason after the action it belongs to", () => {
+    const run = summary({
+      kind: "retailor",
+      status: "failed",
+      step: null,
+      error: "Kept the previous resume: failed_fit: 2 pages",
+    });
+    expect(runLine(run)).toBe(
+      "Re-tailor: Kept the previous resume: failed_fit: 2 pages",
+    );
+  });
+
+  it("gives a succeeded run's notice", () => {
+    const run = summary({
+      status: "succeeded",
+      step: null,
+      notice: "Cover letter failed: timeout",
+    });
+    expect(runLine(run)).toBe("Tailor: Cover letter failed: timeout");
+  });
+
+  it("is null for a run that succeeded with nothing to say", () => {
+    expect(runLine(summary({ status: "succeeded", step: null }))).toBeNull();
+  });
+});
+
+describe("runTimes", () => {
+  it("dates a waiting run by when it was queued, not as started", () => {
+    const run = summary({ status: "waiting", step: "Queued", startedAt: null });
+    expect(runTimes(run)).toEqual([
+      { label: "Queued", at: "2026-12-07T15:00:00.000+00:00" },
+    ]);
+  });
+
+  it("gives a finished run its start and finish", () => {
+    const run = summary({
+      status: "succeeded",
+      finishedAt: "2026-12-07T15:02:00.000+00:00",
+    });
+    expect(runTimes(run)).toEqual([
+      { label: "Started", at: "2026-12-07T15:00:01.000+00:00" },
+      { label: "Finished", at: "2026-12-07T15:02:00.000+00:00" },
+    ]);
+  });
+
+  it("dates a run refused before it started by its queueing and its end", () => {
+    const run = summary({
+      status: "failed",
+      startedAt: null,
+      finishedAt: "2026-12-07T15:00:02.000+00:00",
+    });
+    expect(runTimes(run)).toEqual([
+      { label: "Queued", at: "2026-12-07T15:00:00.000+00:00" },
+      { label: "Finished", at: "2026-12-07T15:00:02.000+00:00" },
+    ]);
   });
 });
 

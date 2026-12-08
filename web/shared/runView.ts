@@ -1,4 +1,4 @@
-import type { RunRecord, RunStatus, RunSummary } from "./types";
+import type { RunKind, RunRecord, RunStatus, RunSummary } from "./types";
 
 /** Mirrors `dashboard.runs.STALE_RUN_S`: a live run rewrites its heartbeat every 10 s. */
 export const STALE_RUN_MS = 45_000;
@@ -63,10 +63,52 @@ export function activeRunFor(
   return runs.find((run) => run.jobId === jobId && isActive(run));
 }
 
-/** The newest run on the job, active or finished; `runs` are newest first. */
-export function latestRunFor(
+const endedAt = (run: RunSummary) =>
+  Date.parse(run.finishedAt ?? run.heartbeatAt);
+
+/** The job's run that ended last: the outcome the owner saw most recently, whatever order the runs were submitted in. */
+export function lastOutcomeFor(
   runs: RunSummary[],
   jobId: string,
 ): RunSummary | undefined {
-  return runs.find((run) => run.jobId === jobId);
+  return runs
+    .filter((run) => run.jobId === jobId && !isActive(run))
+    .reduce<RunSummary | undefined>(
+      (last, run) => (last && endedAt(last) >= endedAt(run) ? last : run),
+      undefined,
+    );
+}
+
+export const KIND_LABEL: Record<RunKind, string> = {
+  tailor: "Tailor",
+  retailor: "Re-tailor",
+  "mark-applied": "Mark applied",
+  refresh: "Refresh",
+};
+const WORKING_LABEL: Record<RunKind, string> = {
+  tailor: "Tailoring",
+  retailor: "Re-tailoring",
+  "mark-applied": "Marking applied",
+  refresh: "Refreshing",
+};
+
+/** One line about a job's run: what an active run is doing, or why a finished one failed or what it noted. */
+export function runLine(run: RunSummary): string | null {
+  if (isActive(run)) {
+    const working = WORKING_LABEL[run.kind];
+    return !run.step || run.step === working
+      ? working
+      : `${working}: ${run.step}`;
+  }
+  const outcome = failureReason(run) ?? run.notice;
+  return outcome && `${KIND_LABEL[run.kind]}: ${outcome}`;
+}
+
+/** The times a run row shows; a run that never started is dated by when it was queued. */
+export function runTimes(run: RunSummary): { label: string; at: string }[] {
+  const times = run.startedAt
+    ? [{ label: "Started", at: run.startedAt }]
+    : [{ label: "Queued", at: run.createdAt }];
+  if (run.finishedAt) times.push({ label: "Finished", at: run.finishedAt });
+  return times;
 }

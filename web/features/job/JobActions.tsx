@@ -5,18 +5,11 @@ import { useState, useTransition } from "react";
 import { startRetailor } from "@/features/runs/actions";
 import { TailorJobDialog } from "@/features/runs/TailorJobDialog";
 import { useStatus } from "@/features/shell/StatusProvider";
-import { activeRunFor, failureReason, latestRunFor } from "@/shared/runView";
+import { activeRunFor, lastOutcomeFor, runLine } from "@/shared/runView";
 import { NO_REPLY } from "@/shared/status";
-import type { JobCard, PasteInput, RunKind } from "@/shared/types";
+import type { JobCard, PasteInput } from "@/shared/types";
 import { Button } from "@/ui/Button";
 import { MarkAppliedDialog } from "./MarkAppliedDialog";
-
-const RUN_LABEL: Record<RunKind, string> = {
-  tailor: "Tailoring",
-  retailor: "Re-tailoring",
-  "mark-applied": "Marking applied",
-  refresh: "Refresh",
-};
 
 type ActionJob = Pick<
   JobCard,
@@ -33,12 +26,11 @@ export function JobActions({
 }) {
   const { runs, track } = useStatus();
   const active = activeRunFor(runs, job.id);
-  const latest = latestRunFor(runs, job.id);
+  const latest = lastOutcomeFor(runs, job.id);
   const [starting, startTransition] = useTransition();
   const [notStarted, setNotStarted] = useState<string | null>(null);
   const busy = active !== undefined || starting;
-  const lastOutcome =
-    !active && latest ? (failureReason(latest) ?? latest.notice) : null;
+  const line = active ? runLine(active) : latest && runLine(latest);
 
   return (
     <div className="flex flex-col gap-2">
@@ -75,19 +67,15 @@ export function JobActions({
           />
         )}
       </div>
-      {active && (
-        <p className="text-[13px] text-accent">
-          {RUN_LABEL[active.kind]}: {active.step ?? "Running"}
-        </p>
-      )}
+      {active && <p className="text-[13px] text-accent">{line}</p>}
       {notStarted && (
         <p className="text-[13px] text-gd wrap-anywhere">
           Not started: {notStarted}
         </p>
       )}
-      {latest && lastOutcome && (
+      {!active && line && (
         <p className="text-[13px] text-gd wrap-anywhere">
-          {RUN_LABEL[latest.kind]}: {lastOutcome}{" "}
+          {line}{" "}
           <Link href="/runs" className="font-medium">
             Runs
           </Link>
