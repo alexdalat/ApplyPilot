@@ -95,7 +95,7 @@ Each stage is independent. Run them all or pick what you need.
 | Gemini API key | Scoring, tailoring, cover letters, tracking | Free tier (15 RPM / 1M tokens/day) is enough |
 | Chrome/Chromium | Auto-apply | Auto-detected on most systems |
 | Claude Code CLI | Auto-apply | Install from [claude.ai/code](https://claude.ai/code) |
-| pnpm + Tailscale | `applypilot dashboard` | Builds the Next.js app in `web/` when its sources changed and serves it on this machine's Tailscale IP |
+| pnpm + Tailscale | `applypilot dashboard` | Builds the Next.js app in `web/` when its sources changed and serves it on this machine's Tailscale IP (`applypilot.dashboard.serve`) |
 
 **Gemini API key is free.** Get one at [aistudio.google.com](https://aistudio.google.com). OpenAI is also supported as a fallback — see [LLM Configuration](#llm-configuration).
 
@@ -220,9 +220,11 @@ Requires Gmail OAuth setup. Run `.venv/bin/python scripts/gmail_oauth.py` once t
 
 `applypilot dashboard` serves the web dashboard on this machine's Tailscale IP. The job list starts at the configured minimum score (8); pass `--min-score 0` or pick Any to see every job. **Posted** limits the list to jobs announced today, in the last 2 days, week, 2 weeks or month, and **Sort** switches between Newest (grouped under day headings) and Best fit. Search matches title, company, source, location and keywords, and the tab and stage counts count only matching jobs. Each job is labelled with its employer; good fits with no apply link are listed on the Active tab under **No apply link**. Postings announced more than 30 days ago that you never applied to are hidden from the dashboard and skipped by every stage; their rows stay in the database, and applied jobs stay however old. Resume and cover letter PDFs download as `First_Last-Company.pdf` and `First_Last-Company-Cover_Letter.pdf` (`First_Last_Resume.pdf` when the employer is unknown), and auto-apply uploads them under the same names.
 
+Pages: **Jobs** (Active and Archive, with a Resume ready chip), **Applied** (tracking chips, an applied-day window, headings per day), **Pipeline** (funnel, the nightly crawl and daily timers, jobs waiting for a person, 14 days of activity), **Skills** (match table and gap bars) and **Runs**. A job's page holds its documents, Tailor, Re-tailor, Mark applied, fit, skill match, description and timeline; its skill board is under **Skills** on that page. Tailoring, re-tailoring, marking applied and refreshing run in the background, so the dashboard stays usable meanwhile and a dashboard restart leaves them running. Up to 3 tailoring runs work at once and further ones wait as Queued. **Runs** lists every run with the reason a failed or interrupted one stopped, and Try again reopens the Tailor job form with its input.
+
 ### Hand applications (dashboard)
 
-For a job you apply to yourself (LinkedIn Easy Apply, a referral, any posting), open `applypilot dashboard` and press **Tailor job**. Enter the title, company, an optional link and the job description; the resume is tailored from the master the same way as in the pipeline, with a cover letter unless you untick the box. The job page offers the resume and letter PDFs and a **Mark applied** button, and the job is listed under **Apply manually** until then. Auto-apply, scoring and enrichment never touch a pasted job. A link that matches a job already in the database (any LinkedIn URL form included) reuses that row.
+For a job you apply to yourself (LinkedIn Easy Apply, a referral, any posting), open `applypilot dashboard` and press **Tailor job**. Enter the title, company, an optional link and the job description; the resume is tailored from the master the same way as in the pipeline, with a cover letter unless you untick the box. The dialog closes at once and the run is followed on the **Runs** page; you can queue several jobs. The job page offers the resume and letter PDFs and a **Mark applied** button, and the job is listed under **Apply manually** until then. Auto-apply, scoring and enrichment never touch a pasted job. A link that matches a job already in the database (any LinkedIn URL form included) reuses that row.
 
 ---
 
