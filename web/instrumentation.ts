@@ -6,7 +6,11 @@ export async function register() {
     process.env.NEXT_RUNTIME === "nodejs" &&
     process.env.APPLYPILOT_REFRESH_ON_START === REFRESH_ON_START
   ) {
-    const { startRefresh } = await import("./lib/refreshRun");
-    startRefresh();
+    const { startRun } = await import("./server/runs/spawnRun");
+    // Not awaited: the server answers requests while the run starts; the Runs page shows how it went.
+    void startRun("refresh").then((result) => {
+      if ("error" in result)
+        console.error(`Refresh at start failed: ${result.error}`);
+    });
   }
 }
