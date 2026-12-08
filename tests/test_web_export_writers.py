@@ -1,18 +1,10 @@
-"""web_export as a process: concurrent runs (Refresh during a Re-tailor) and the Re-tailor exit status."""
+"""Snapshot writers in concurrent processes: whole files only, and sweeps that never trip over each other."""
 
 import json
 import multiprocessing
-import shutil
-from pathlib import Path
 
-import pytest
-
-from applypilot import config, skill_dashboard, web_export
-
-MASTER = Path(__file__).parent / "fixtures" / "master_resume_sample.tex"
-RETAILOR_URL = "https://example.com/job/retailor"
-KEPT_RESULT = {"approved": 0, "failed": 1, "errors": 0, "skipped": 0, "elapsed": 1.0}
-APPROVED_RESULT = {"approved": 1, "failed": 0, "errors": 0, "skipped": 0, "elapsed": 1.0}
+from applypilot import skill_dashboard
+from applypilot.dashboard import paths, snapshot
 
 WRITES_PER_PROCESS = 200
 STALE_PAGES = 2000
@@ -49,7 +41,7 @@ def _run_concurrently(target, args_per_process: list[tuple]) -> list[str]:
 
 def _write_pipeline_repeatedly(path, tag):
     for _ in range(WRITES_PER_PROCESS):
-        web_export._write_json(path, _payload(tag))
+        paths.write_json(path, _payload(tag))
 
 
 def _save_canon_repeatedly(path, tag):
@@ -58,7 +50,7 @@ def _save_canon_repeatedly(path, tag):
 
 
 def test_concurrent_snapshot_writers_both_succeed_with_a_whole_file(tmp_path):
-    target = tmp_path / web_export.PIPELINE_FILE
+    target = tmp_path / paths.PIPELINE_FILE
 
     errors = _run_concurrently(_write_pipeline_repeatedly, [(target, "A"), (target, "B")])
 
@@ -67,11 +59,11 @@ def test_concurrent_snapshot_writers_both_succeed_with_a_whole_file(tmp_path):
 
 
 def test_concurrent_snapshot_writers_leave_no_temp_files(tmp_path):
-    target = tmp_path / web_export.PIPELINE_FILE
+    target = tmp_path / paths.PIPELINE_FILE
 
     _run_concurrently(_write_pipeline_repeatedly, [(target, "A"), (target, "B")])
 
-    assert [path.name for path in tmp_path.iterdir()] == [web_export.PIPELINE_FILE]
+    assert [path.name for path in tmp_path.iterdir()] == [paths.PIPELINE_FILE]
 
 
 def test_concurrent_canon_writers_both_succeed(tmp_path):
@@ -84,67 +76,15 @@ def test_concurrent_canon_writers_both_succeed(tmp_path):
 
 
 def test_concurrent_stale_page_sweeps_both_succeed(tmp_path):
-    jobs_dir = tmp_path / web_export.SKILL_JOBS_DIR
+    jobs_dir = tmp_path / paths.SKILL_JOBS_DIR
     jobs_dir.mkdir()
-    kept = "kept" + web_export.JSON_SUFFIX
+    kept = "kept" + paths.JSON_SUFFIX
     (jobs_dir / kept).write_text("{}", encoding="utf-8")
     for i in range(STALE_PAGES):
-        (jobs_dir / f"job_{i}{web_export.JSON_SUFFIX}").write_text("{}", encoding="utf-8")
+        (jobs_dir / f"job_{i}{paths.JSON_SUFFIX}").write_text("{}", encoding="utf-8")
 
-    errors = _run_concurrently(web_export._remove_stale_pages, [(jobs_dir, {kept}), (jobs_dir, {kept})])
+    errors = _run_concurrently(
+        snapshot._remove_stale, [(jobs_dir, {kept}, paths.JSON_SUFFIX), (jobs_dir, {kept}, paths.JSON_SUFFIX)])
 
     assert errors == []
     assert [path.name for path in jobs_dir.iterdir()] == [kept]
-
-
-@pytest.fixture
-def retailor_cli(tmp_db, tmp_path, monkeypatch):
-    """Runs main(--retailor) against an empty temp DB; run_retailoring is replaced because it makes paid LLM calls."""
-    tmp_db()
-    master = tmp_path / MASTER.name
-    shutil.copy(MASTER, master)
-    monkeypatch.setattr(config, "MASTER_RESUME_PATH", master)
-    # load_env reads the owner's real ~/.applypilot/.env.
-    monkeypatch.setattr(config, "load_env", lambda: None)
-    out_dir = tmp_path / "web_data"
-
-    def _run(result: dict) -> None:
-        monkeypatch.setattr(web_export, "run_retailoring", lambda urls: result)
-        web_export.main([str(out_dir), f"--retailor={RETAILOR_URL}"])
-
-    return _run, out_dir
-
-
-def test_retailor_that_kept_the_previous_resume_exits_with_the_kept_code(retailor_cli):
-    run, _ = retailor_cli
-
-    with pytest.raises(SystemExit) as exited:
-        run(KEPT_RESULT)
-
-    assert exited.value.code == web_export.KEPT_PREVIOUS_EXIT
-
-
-def test_retailor_that_kept_the_previous_resume_says_why_on_stderr(retailor_cli, capsys):
-    run, _ = retailor_cli
-
-    with pytest.raises(SystemExit):
-        run(KEPT_RESULT)
-
-    assert "kept the previous resume" in capsys.readouterr().err
-
-
-def test_retailor_that_kept_the_previous_resume_still_refreshes_the_snapshot(retailor_cli):
-    run, out_dir = retailor_cli
-
-    with pytest.raises(SystemExit):
-        run(KEPT_RESULT)
-
-    assert (out_dir / web_export.PIPELINE_FILE).exists()
-
-
-def test_approved_retailor_exits_normally(retailor_cli):
-    run, out_dir = retailor_cli
-
-    run(APPROVED_RESULT)
-
-    assert (out_dir / web_export.PIPELINE_FILE).exists()

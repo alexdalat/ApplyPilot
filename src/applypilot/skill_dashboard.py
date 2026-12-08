@@ -2,11 +2,8 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
-import os
 import re
-import tempfile
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
@@ -15,6 +12,7 @@ from pathlib import Path
 from rich.console import Console
 
 from applypilot import config
+from applypilot.dashboard.paths import job_id, write_text_atomic
 from applypilot.database import get_connection, live_posting_clause
 from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
@@ -81,7 +79,6 @@ TAILORED_SOURCE, MASTER_SOURCE = "tailored", "master"
 PREVIEW_DIR_NAME = "skill_previews"
 # Tailored stems start with the candidate's name, so this prefix cannot collide with them.
 PREVIEW_PREFIX = "job_"
-PREVIEW_HASH_CHARS = 16
 
 _SECTION_RE = re.compile(r"^[A-Z][A-Z &/]+$")
 _ROW_SEPARATOR = " | "
@@ -196,18 +193,6 @@ def _load_canon(path: Path) -> dict[str, str]:
     if not path.exists():
         return {}
     return json.loads(path.read_text(encoding="utf-8"))["labels"]
-
-
-def write_text_atomic(path: Path, text: str) -> None:
-    """Write via a uniquely named temp file and rename, so concurrent writers and readers never see a partial file."""
-    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".tmp")
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            handle.write(text)
-        os.replace(tmp, path)
-    except BaseException:
-        os.unlink(tmp)
-        raise
 
 
 def _save_canon(path: Path, labels: dict[str, str]) -> None:
@@ -364,7 +349,7 @@ def build_views(jobs: list[dict], client=None) -> list[JobView]:
 
 def preview_stem(url: str) -> str:
     """Stable page stem for a job matched against the master resume."""
-    return PREVIEW_PREFIX + hashlib.sha256(url.encode("utf-8")).hexdigest()[:PREVIEW_HASH_CHARS]
+    return PREVIEW_PREFIX + job_id(url)
 
 
 def preview_dir() -> Path:

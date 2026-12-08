@@ -1,0 +1,26 @@
+[
+ {
+  "next": 1796748057119793,
+  "left": 1796748057119793,
+  "last": 1796661657119790,
+  "passed": 1124277979958,
+  "unit": "launchpadlib-cache-clean.timer",
+  "activates": "launchpadlib-cache-clean.service"
+ },
+ {
+  "next": 1796760771493189,
+  "left": 1796760771493189,
+  "last": 1796676963341765,
+  "passed": 0,
+  "unit": "applypilot-daily.timer",
+  "activates": "applypilot-daily.service"
+ },
+ {
+  "next": null,
+  "left": null,
+  "last": 1796684534350161,
+  "passed": 1147155210326,
+  "unit": "applypilot-discover.timer",
+  "activates": "applypilot-discover.service"
+ }
+]

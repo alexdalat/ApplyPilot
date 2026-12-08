@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from applypilot import config, database, pasted_job, web_export
+from applypilot import config, database, pasted_job
+from applypilot.dashboard import cards
 from applypilot.database import count_jobs_by_stage, get_jobs_by_stage, reset_by_category
 from applypilot.enrichment.detail import count_pending_detail
 from applypilot.pasted_job import NotTailored, PastedJob, link_candidates, parse_pasted_job, pasted_url
@@ -605,7 +606,7 @@ def test_the_dashboard_lists_a_pasted_job_as_apply_manually_with_its_letter(env,
     job = tailored_row("shown")
     pasted_job.tailor_pasted_job(_paste(link=job["url"], cover_letter=True))
 
-    card = next(c for c in web_export.pipeline_snapshot()["jobs"] if c["url"] == job["url"])
+    card = next(c for c in cards.pipeline_snapshot()["jobs"] if c["url"] == job["url"])
 
     assert (card["stage"], card["tab"], card["alwaysShown"], card["coverLetter"]) == (
         "apply_manually", "active", True, LETTER)
@@ -623,12 +624,34 @@ def test_marking_a_manual_application_applied_records_it(env, pasted):
     assert database.get_applied_jobs(env)[0]["url"] == pasted
 
 
-def test_marking_a_job_that_is_not_a_manual_application_is_refused(env, tailored_row):
-    job = tailored_row("queued")
+@pytest.mark.parametrize("state", ["scored", "tailored"])
+def test_marking_a_pipeline_job_applied_records_it(env, seed_job, state):
+    job = seed_job(env, state=state, apply_status=None)
 
-    with pytest.raises(ValueError, match="^Not a manual application: ready_to_apply$"):
+    pasted_job.mark_manual_applied(job["url"])
+
+    row = _row(env, job["url"])
+    assert (row["state"], row["apply_status"]) == ("applied", "applied")
+    assert row["applied_at"] is not None
+
+
+@pytest.mark.parametrize(
+    ("overrides", "state"),
+    [
+        ({"state": "ready_to_apply", "apply_status": "in_progress"}, "ready_to_apply"),
+        ({"state": "applied", "apply_status": "applied", "applied_at": AFTER_MASTER}, "applied"),
+        ({"state": "responded", "apply_status": "applied", "applied_at": AFTER_MASTER}, "responded"),
+    ],
+    ids=["apply-in-progress", "applied", "responded"],
+)
+def test_marking_a_job_apply_holds_or_already_sent_is_refused_untouched(env, seed_job, overrides, state):
+    job = seed_job(env, **overrides)
+    before = _row(env, job["url"])
+
+    with pytest.raises(ValueError, match=f"^Not markable: {state}$"):
         pasted_job.mark_manual_applied(job["url"])
-    assert _row(env, job["url"])["applied_at"] is None
+
+    assert _row(env, job["url"]) == before
 
 
 def test_marking_an_unknown_job_is_refused(env):

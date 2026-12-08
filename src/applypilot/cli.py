@@ -704,7 +704,7 @@ def dashboard(
     """Serve the web dashboard on this machine's Tailscale IP and refresh its data."""
     _bootstrap()
 
-    from applypilot.web_app import DashboardBusy, RefreshFailed, TailscaleUnavailable, serve
+    from applypilot.dashboard.serve import DashboardBusy, RefreshFailed, TailscaleUnavailable, serve
 
     try:
         serve(min_score)

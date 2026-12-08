@@ -13,11 +13,11 @@ from pathlib import Path
 
 from rich.console import Console
 
-from applypilot import web_export
+from applypilot.dashboard import paths
 
 console = Console()
 
-WEB_DIR = Path(__file__).resolve().parents[2] / "web"
+WEB_DIR = Path(__file__).resolve().parents[3] / "web"
 PREFERRED_PORT = 3110
 # `next build` empties .next first and writes BUILD_ID before the prerender manifest, so BUILD_ID alone can belong to
 # an interrupted build. This marker is written only after `pnpm build` exits 0.
@@ -25,13 +25,14 @@ BUILD_MARKER = Path(".next") / "applypilot-build-complete"
 # Held shared by every serving dashboard and exclusively while one installs or builds, which would pull files from
 # under a running `next start` (ENOENT on .next/prerender-manifest.json).
 SERVE_LOCK = Path(".next-serve.lock")
-SOURCE_DIRS = ("app", "components", "lib")
+SOURCE_DIRS = ("app", "features", "server", "shared", "ui")
 SOURCE_FILES = ("instrumentation.ts", "next.config.ts", "package.json", "pnpm-lock.yaml", "tsconfig.json")
 INSTALL_MARKER = Path("node_modules") / ".modules.yaml"
 LOCKFILE = "pnpm-lock.yaml"
 NEXT_BIN = Path("node_modules") / ".bin" / "next"
 SHUTDOWN_TIMEOUT_S = 10
-SNAPSHOT_FILES = (web_export.PIPELINE_FILE, web_export.SKILL_INDEX_FILE)
+DASHBOARD_MODULE = "applypilot.dashboard"
+REFRESH_COMMAND = "refresh"
 # Read by web/instrumentation.ts.
 REFRESH_ON_START_ENV = "APPLYPILOT_REFRESH_ON_START"
 
@@ -91,7 +92,7 @@ def build_is_stale(web_dir: Path) -> bool:
 
 def snapshot_is_stale(data_dir: Path, web_dir: Path) -> bool:
     """True with no complete snapshot, or one written before the web code that reads it last changed."""
-    files = [data_dir / name for name in SNAPSHOT_FILES]
+    files = [data_dir / name for name in paths.SNAPSHOT_FILES]
     if not all(f.exists() for f in files):
         return True
     return _newest_source(web_dir) > min(f.stat().st_mtime for f in files)
@@ -130,13 +131,13 @@ def serve(min_score: int) -> None:
 
 
 def _serve(host: str, min_score: int, lock, install: bool, build: bool) -> None:
-    data_dir = web_export.default_dir()
+    data_dir = paths.default_dir()
     # A snapshot the current web code can read is served at once; the app refreshes it after it starts.
     refresh_first = snapshot_is_stale(data_dir, WEB_DIR)
     export = None
     if refresh_first:
         console.print("[dim]Refreshing dashboard data...[/dim]")
-        export = subprocess.Popen([sys.executable, "-m", web_export.__name__, str(data_dir)])
+        export = subprocess.Popen([sys.executable, "-m", DASHBOARD_MODULE, str(data_dir), REFRESH_COMMAND])
     try:
         if install:
             _pnpm("install", "--frozen-lockfile")

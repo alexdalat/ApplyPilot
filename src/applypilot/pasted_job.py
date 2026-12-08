@@ -11,7 +11,8 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 from applypilot import config
-from applypilot.database import current_state, get_connection, transition_state, write_with_retry
+from applypilot.dashboard.stages import MARKABLE_STATES
+from applypilot.database import get_connection, transition_state, write_with_retry
 from applypilot.discovery.url_normalize import canonicalize_application_url
 from applypilot.scoring import tailor
 from applypilot.scoring.master_resume import load_master
@@ -23,6 +24,8 @@ PASTED_SCHEME = "pasted://"
 PASTED_SITE = "pasted"
 PASTED_STRATEGY = "pasted"
 PASTE_REASON = "dashboard paste"
+MARK_APPLIED_REASON = "marked applied from the dashboard"
+IN_PROGRESS = "in_progress"
 PASTE_FIELDS = ("title", "company", "link", "description", "coverLetter")
 REQUIRED_TEXT_FIELDS = ("title", "company", "description")
 # Their whitespace collapses to single spaces: the title names the resume files, which the web serves by name.
@@ -245,36 +248,72 @@ def _write_cover_letter(conn, row: dict, profile: dict) -> str | None:
     return result.get("error") or None
 
 
-def tailor_pasted_job(job: PastedJob) -> dict:
-    """Tailor a resume (and the letter when asked) for a pasted job; returns its url, page stem and letter error."""
-    profile = config.load_profile()
-    master = load_master(config.MASTER_RESUME_PATH)
-    conn = get_connection()
-    row = find_job(conn, job)
-    url = row["url"] if row else _candidates(job)[0]
-    if taken := _taken_listing(conn, url, job, row):
-        raise NotTailored(blocked_reason(taken))
-    conn.commit()  # end the read transaction before the LLM phase
+def find_paste(job: PastedJob) -> tuple[str, dict | None]:
+    """The url this paste tailors and its stored row, if any."""
+    row = find_job(get_connection(), job)
+    return (row["url"] if row else _candidates(job)[0]), row
 
+
+def refuse_taken(url: str, row: dict | None, job: PastedJob) -> None:
+    """Raise NotTailored when the posting was applied to or apply holds it."""
+    conn = get_connection()
+    taken = _taken_listing(conn, url, job, row)
+    conn.commit()  # end the read transaction before the LLM phase
+    if taken:
+        raise NotTailored(blocked_reason(taken))
+
+
+def resolve_paste(job: PastedJob) -> tuple[str, dict | None]:
+    """`find_paste`, refused when apply took the posting."""
+    url, row = find_paste(job)
+    refuse_taken(url, row, job)
+    return url, row
+
+
+def tailor_resolved(url: str, row: dict | None, job: PastedJob) -> None:
+    """Store a resume for the resolved paste: the current one when it was tailored for this text, else a new one."""
+    conn = get_connection()
     if _reusable(row, job):
         write_with_retry(conn, _mark_manual, conn, url, job)
     else:
-        _tailor(conn, url, row, job, master, profile)
+        _tailor(conn, url, row, job, load_master(config.MASTER_RESUME_PATH), config.load_profile())
 
-    saved = dict(conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone())
-    cover_error = None
-    if job.cover_letter and not saved["cover_letter_path"]:
-        cover_error = _write_cover_letter(conn, saved, profile)
+
+def saved_job(url: str) -> dict:
+    return dict(get_connection().execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone())
+
+
+def write_letter(url: str) -> str | None:
+    """Write the cover letter for a tailored job; returns why it failed, the resume stays either way."""
+    return _write_cover_letter(get_connection(), saved_job(url), config.load_profile())
+
+
+def tailor_pasted_job(job: PastedJob) -> dict:
+    """Tailor a resume (and the letter when asked) for a pasted job; returns its url, page stem and letter error."""
+    url, row = resolve_paste(job)
+    tailor_resolved(url, row, job)
+    saved = saved_job(url)
+    cover_error = write_letter(url) if job.cover_letter and not saved["cover_letter_path"] else None
     return {"url": url, "stem": Path(saved["tailored_resume_path"]).stem, "coverError": cover_error}
 
 
-def mark_manual_applied(url: str) -> None:
-    """Record that the owner submitted a manual application."""
-    state = current_state(get_connection(), url)
-    if state is None:
+def _mark_applied(conn, url: str) -> None:
+    # Re-checked under the lock apply acquires with, so apply cannot take the job between the check and the write.
+    conn.execute("BEGIN IMMEDIATE")
+    row = conn.execute("SELECT state, apply_status FROM jobs WHERE url = ?", (url,)).fetchone()
+    if row is None:
         raise LookupError(f"no job with url {url!r}")
-    if state != MANUAL_STATE:
-        raise ValueError(f"Not a manual application: {state}")
-    from applypilot.apply.launcher import mark_job
+    if row["state"] not in MARKABLE_STATES or row["apply_status"] == IN_PROGRESS:
+        raise ValueError(f"Not markable: {row['state']}")
+    conn.execute(
+        "UPDATE jobs SET apply_status = 'applied', applied_at = ?, apply_error = NULL, agent_id = NULL, "
+        "apply_category = 'applied' WHERE url = ?",
+        (datetime.now(timezone.utc).isoformat(), url),
+    )
+    transition_state(conn, url, "applied", reason=MARK_APPLIED_REASON, force=True)
 
-    mark_job(url, "applied")
+
+def mark_manual_applied(url: str) -> None:
+    """Record that the owner submitted an application by hand."""
+    conn = get_connection()
+    write_with_retry(conn, _mark_applied, conn, url)

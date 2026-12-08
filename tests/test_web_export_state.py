@@ -1,24 +1,32 @@
 """Dashboard stage and tab follow the canonical `state` and the configured funnel min_score."""
 
+import json
 from pathlib import Path
 
 import pytest
 
-from applypilot import config, web_export
+from applypilot import config
+from applypilot.dashboard import cards
 from applypilot.database import get_jobs_by_stage
 from applypilot.scoring.tailor import MAX_ATTEMPTS, _mark_tailor_result
 
+MASTER = Path(__file__).parent / "fixtures" / "master_resume_sample.tex"
 COVER_LETTER_PDF = Path(__file__).parent / "fixtures" / "skill_match" / "Jane_Doe_Software_Engineer_c2db09a6_CL.pdf"
 UNTAILORED = {"tailored_resume_path": None, "cover_letter_path": None}
 
 
 @pytest.fixture
-def conn(tmp_db):
+def conn(tmp_db, tmp_path, monkeypatch):
+    # A tailored job's card names its documents after the candidate and compares its age with the master's.
+    profile = tmp_path / "profile.json"
+    profile.write_text(json.dumps({"personal": {"full_name": "Jane Doe"}}), encoding="utf-8")
+    monkeypatch.setattr(config, "PROFILE_PATH", profile)
+    monkeypatch.setattr(config, "MASTER_RESUME_PATH", MASTER)
     return tmp_db()
 
 
 def _card(title: str) -> dict:
-    return next(job for job in web_export.pipeline_snapshot()["jobs"] if job["title"] == title)
+    return next(job for job in cards.pipeline_snapshot()["jobs"] if job["title"] == title)
 
 
 def _stage_tab(title: str) -> tuple[str, str]:
@@ -44,7 +52,7 @@ def test_job_at_min_score_without_an_application_url_is_active_with_no_apply_lin
              application_url=None, **UNTAILORED)
 
     assert _stage_tab("Easy Apply") == ("manual_only", "active")
-    assert web_export.pipeline_snapshot()["stages"]["manual_only"]["label"] == "No apply link"
+    assert cards.pipeline_snapshot()["stages"]["manual_only"]["label"] == "No apply link"
 
 
 def test_job_below_min_score_without_an_application_url_stays_archived(conn, seed_job):
@@ -97,7 +105,7 @@ def test_applied_job_later_archived_stays_on_the_applied_tab(conn, seed_job):
 
 
 def test_scored_stage_label_names_the_configured_threshold(conn):
-    stages = web_export.pipeline_snapshot()["stages"]
+    stages = cards.pipeline_snapshot()["stages"]
 
     assert stages["scored"]["label"] == f"Scored <{config.DEFAULTS['min_score']}"
 
@@ -109,7 +117,8 @@ def test_scored_stage_label_names_the_configured_threshold(conn):
 )
 def test_manual_application_with_a_resume_is_on_the_active_tab(conn, seed_job, overrides):
     seed_job(conn, title="By hand", fit_score=None, state="manual_only", apply_status="manual",
-             application_url=None, tailored_resume_path="/resumes/by-hand.txt", cover_letter_path=None, **overrides)
+             application_url=None, tailored_resume_path="/resumes/by-hand.txt", cover_letter_path=None,
+             tailored_at="2026-12-01T12:00:00+00:00", **overrides)
 
     card = _card("By hand")
 
@@ -140,3 +149,10 @@ def test_manual_only_good_fit_that_is_not_actionable_stays_out_of_active(conn, s
              apply_category="manual_only", apply_status="manual", **UNTAILORED)
 
     assert _stage_tab("No resume")[1] != "active"
+
+
+def test_an_applied_job_with_a_confirmation_email_is_on_the_applied_tab(conn, seed_job):
+    seed_job(conn, title="Confirmed", state="responded", apply_status="applied",
+             applied_at="2026-12-01T12:00:00+00:00", tracking_status="confirmation", **UNTAILORED)
+
+    assert _stage_tab("Confirmed") == ("track_confirmation", "applied")

@@ -1,11 +1,8 @@
 """JSON export behind the web app: pipeline paging and filters, skill-match index and per-job blocks."""
 
-import io
 import json
 import os
 import shutil
-import subprocess
-import sys
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -13,7 +10,10 @@ from pathlib import Path
 
 import pytest
 
-from applypilot import config, database, llm, skill_dashboard, web_export
+from applypilot import config, database, llm, skill_dashboard
+from applypilot.dashboard import __main__ as dashboard_cli
+from applypilot.dashboard import cards, locks, paths, skill_pages, snapshot
+from applypilot.scoring import tailor as tailor_mod
 from applypilot.scoring.master_resume import load_master, to_plain_text
 from applypilot.scoring.master_tailor import extract_json
 from applypilot.skill_dashboard import PREVIEW_PREFIX, preview_dir, preview_stem
@@ -29,6 +29,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 MASTER = FIXTURES / "master_resume_sample.tex"
 TRIO = FIXTURES / "skill_match"
 STEM = "Jane_Doe_Software_Engineer_c2db09a6"
+UNCACHED_STEM = "Jane_Doe_Backend_Engineer_0badf00d"
 LLM_REPLY = (TRIO / "llm_skills_response.json").read_text(encoding="utf-8")
 JUDGE_REPLY = (TRIO / "llm_judge_response.json").read_text(encoding="utf-8")
 MASTER_JUDGE_REPLY = (TRIO / "llm_master_judge_response.json").read_text(encoding="utf-8")
@@ -97,7 +98,7 @@ def _copy_trio(directory: Path, stem: str, with_skills: bool) -> Path:
 @pytest.fixture
 def tailored_jobs(conn, seed_job, tmp_path):
     cached = _copy_trio(tmp_path / "tr", STEM, with_skills=True)
-    uncached = _copy_trio(tmp_path / "tr", "Jane_Doe_Backend_Engineer_0badf00d", with_skills=False)
+    uncached = _copy_trio(tmp_path / "tr", UNCACHED_STEM, with_skills=False)
     seed_job(conn, url_suffix="cached", title="Software Engineer", company="Grist",
              tailored_resume_path=str(cached), tailored_at=AFTER_MASTER, fit_score=9, state="ready_to_apply",
              cover_letter_path=str(_pdf(cached.parent / f"{STEM}_CL.pdf", "letter")))
@@ -115,7 +116,7 @@ def test_pipeline_snapshot_lists_jobs_best_fit_first(conn, seed_job):
     for score in (5, None, 9):
         seed_job(conn, title=f"Fit {score}", fit_score=score, **PLAIN)
 
-    titles = [job["title"] for job in web_export.pipeline_snapshot()["jobs"]]
+    titles = [job["title"] for job in cards.pipeline_snapshot()["jobs"]]
 
     assert titles == ["Fit 9", "Fit 5", "Fit None"]
 
@@ -124,7 +125,7 @@ def test_pipeline_snapshot_classifies_stage_and_tab(conn, seed_job):
     seed_job(conn, title="Strong", fit_score=8, **PLAIN)
     seed_job(conn, title="Weak", fit_score=4, **PLAIN)
 
-    snapshot = web_export.pipeline_snapshot()
+    snapshot = cards.pipeline_snapshot()
 
     assert (_card(snapshot, "Strong")["stage"], _card(snapshot, "Strong")["tab"]) == ("scored_high", "active")
     assert (_card(snapshot, "Weak")["stage"], _card(snapshot, "Weak")["tab"]) == ("scored", "archive")
@@ -134,7 +135,7 @@ def test_pipeline_snapshot_flags_post_scoring_jobs_as_exempt_from_the_score_gate
     seed_job(conn, title="Ready", fit_score=2, cover_letter_path=str(TRIO / f"{STEM}_CL.pdf"))
     seed_job(conn, title="Scored", fit_score=9, **PLAIN)
 
-    snapshot = web_export.pipeline_snapshot()
+    snapshot = cards.pipeline_snapshot()
 
     assert _card(snapshot, "Ready")["alwaysShown"] is True
     assert _card(snapshot, "Scored")["alwaysShown"] is False
@@ -143,7 +144,7 @@ def test_pipeline_snapshot_flags_post_scoring_jobs_as_exempt_from_the_score_gate
 def test_pipeline_snapshot_splits_reasoning_into_keywords_and_summary(conn, seed_job):
     seed_job(conn, title="Reasoned", score_reasoning="python, sql\nStrong backend overlap.", **PLAIN)
 
-    card = _card(web_export.pipeline_snapshot(), "Reasoned")
+    card = _card(cards.pipeline_snapshot(), "Reasoned")
 
     assert (card["keywords"], card["reasoning"]) == ("python, sql", "Strong backend overlap.")
 
@@ -152,7 +153,7 @@ def test_pipeline_snapshot_funnel_counts_stages(conn, seed_job):
     seed_job(conn, fit_score=8, **PLAIN)
     seed_job(conn, fit_score=None, full_description=None, **PLAIN)
 
-    funnel = {step["label"]: step["count"] for step in web_export.pipeline_snapshot()["funnel"]}
+    funnel = {step["label"]: step["count"] for step in cards.pipeline_snapshot()["funnel"]}
 
     assert (funnel["Discovered"], funnel["Enriched"], funnel["Scored"]) == (2, 1, 1)
 
@@ -160,14 +161,14 @@ def test_pipeline_snapshot_funnel_counts_stages(conn, seed_job):
 def test_pipeline_card_names_a_direct_scraper_employer_by_its_site(conn, seed_job):
     seed_job(conn, title="Direct", company=None, site="Anduril Industries", strategy="greenhouse_api", **PLAIN)
 
-    assert _card(web_export.pipeline_snapshot(), "Direct")["company"] == "Anduril Industries"
+    assert _card(cards.pipeline_snapshot(), "Direct")["company"] == "Anduril Industries"
 
 
 def test_pipeline_card_of_a_board_listing_with_no_employer_signal_names_none(conn, seed_job):
     seed_job(conn, title="Board", company=None, site="linkedin", strategy="jobspy",
              application_url="https://www.linkedin.com/jobs/view/1", **PLAIN)
 
-    assert _card(web_export.pipeline_snapshot(), "Board")["company"] == ""
+    assert _card(cards.pipeline_snapshot(), "Board")["company"] == ""
 
 
 def _unnamed_cached_job(conn) -> None:
@@ -181,12 +182,12 @@ def test_skill_index_and_page_name_the_employer_and_never_the_job_board(tailored
     _unnamed_cached_job(conn)
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
-    index_row = next(job for job in _read(out / web_export.SKILL_INDEX_FILE)["jobs"] if job["stem"] == STEM)
+    index_row = next(job for job in _read(out / paths.SKILL_INDEX_FILE)["jobs"] if job["stem"] == STEM)
     assert index_row["company"] == "Eccalon"
     assert _read(out / "skills" / f"{STEM}.json")["company"] == "Eccalon"
-    assert _card(_read(out / web_export.PIPELINE_FILE), "Software Engineer")["company"] == "Eccalon"
+    assert _card(_read(out / paths.PIPELINE_FILE), "Software Engineer")["company"] == "Eccalon"
 
 
 @pytest.mark.parametrize(
@@ -202,7 +203,7 @@ def test_skill_index_and_page_name_the_employer_and_never_the_job_board(tailored
 def test_pipeline_card_normalizes_each_scraper_posted_at_format(conn, seed_job, raw, expected):
     seed_job(conn, title="Posted", posted_at=raw, **APPLIED, **PLAIN)
 
-    assert _card(web_export.pipeline_snapshot(), "Posted")["postedAt"] == expected
+    assert _card(cards.pipeline_snapshot(), "Posted")["postedAt"] == expected
 
 
 DASHBOARD_HOST_TZ = "America/New_York"
@@ -242,7 +243,7 @@ def test_pipeline_card_carries_the_local_day_the_job_was_announced(
         conn, seed_job, host_tz, posted_at, discovered_at, announced):
     seed_job(conn, title="Dated", posted_at=posted_at, discovered_at=discovered_at, **APPLIED, **PLAIN)
 
-    assert _card(web_export.pipeline_snapshot(), "Dated")["announcedOn"] == announced
+    assert _card(cards.pipeline_snapshot(), "Dated")["announcedOn"] == announced
 
 
 def test_a_named_month_posting_is_announced_on_its_day_once_stored_dates_are_normalized(conn, seed_job, host_tz):
@@ -251,27 +252,27 @@ def test_a_named_month_posting_is_announced_on_its_day_once_stored_dates_are_nor
 
     database.normalize_posted_dates(conn)
 
-    assert _card(web_export.pipeline_snapshot(), "Amazon")["announcedOn"] == "2026-05-07"
+    assert _card(cards.pipeline_snapshot(), "Amazon")["announcedOn"] == "2026-05-07"
 
 
 def test_pipeline_snapshot_raises_for_an_unreadable_discovery_time(conn, seed_job):
     seed_job(conn, posted_at=None, discovered_at="sometime", **APPLIED, **PLAIN)
 
     with pytest.raises(ValueError, match="sometime"):
-        web_export.pipeline_snapshot()
+        cards.pipeline_snapshot()
 
 
 def test_pipeline_snapshot_raises_for_a_discovery_time_with_no_timezone(conn, seed_job):
     seed_job(conn, posted_at=None, discovered_at="2026-08-07T10:00:00", **APPLIED, **PLAIN)
 
     with pytest.raises(ValueError, match="no timezone"):
-        web_export.pipeline_snapshot()
+        cards.pipeline_snapshot()
 
 
 def test_pipeline_card_without_posted_at_carries_discovered_at(conn, seed_job):
     row = seed_job(conn, title="Unposted", posted_at=None, **PLAIN)
 
-    card = _card(web_export.pipeline_snapshot(), "Unposted")
+    card = _card(cards.pipeline_snapshot(), "Unposted")
 
     assert (card["postedAt"], card["discoveredAt"]) == (None, row["discovered_at"])
 
@@ -281,28 +282,28 @@ def test_pipeline_snapshot_raises_on_an_unrecognized_posted_at(conn, seed_job, r
     seed_job(conn, posted_at=raw, **APPLIED, **PLAIN)
 
     with pytest.raises(ValueError, match="posted_at"):
-        web_export.pipeline_snapshot()
+        cards.pipeline_snapshot()
 
 
 def test_pipeline_card_links_a_tailored_job_only_to_a_skill_page_on_disk(tailored_jobs):
-    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot({STEM})["jobs"]}
+    stems = {job["title"]: job["skillStem"] for job in cards.pipeline_snapshot({STEM})["jobs"]}
 
     assert stems == {"Software Engineer": STEM, "Backend Engineer": None}
 
 
 def test_pipeline_card_of_a_tailored_job_with_cached_skills_but_no_page_has_no_link(tailored_jobs):
-    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
+    stems = {job["title"]: job["skillStem"] for job in cards.pipeline_snapshot()["jobs"]}
 
     assert stems == {"Software Engineer": None, "Backend Engineer": None}
 
 
 def _skill_job(stem: str = STEM) -> dict:
-    views, _ = web_export.skill_views(FakeClient())
-    return web_export.skill_job(next(v for v in views if v.stem == stem), web_export.master_changed_at(config.MASTER_RESUME_PATH))
+    views, _ = skill_pages.skill_views(FakeClient())
+    return skill_pages.skill_job(next(v for v in views if v.stem == stem), tailor_mod.master_changed_at(config.MASTER_RESUME_PATH))
 
 
 def test_pipeline_card_carries_the_cover_letter_text(tailored_jobs):
-    snapshot = web_export.pipeline_snapshot()
+    snapshot = cards.pipeline_snapshot()
 
     assert _card(snapshot, "Software Engineer")["coverLetter"] == COVER_LETTER
     assert _card(snapshot, "Backend Engineer")["coverLetter"] is None
@@ -311,7 +312,7 @@ def test_pipeline_card_carries_the_cover_letter_text(tailored_jobs):
 def test_pipeline_card_of_a_legacy_docx_cover_letter_has_no_text(conn, seed_job):
     seed_job(conn, title="Old", fit_score=8, tailored_resume_path=None, cover_letter_path="/gone/Old_CL.docx")
 
-    assert _card(web_export.pipeline_snapshot(), "Old")["coverLetter"] is None
+    assert _card(cards.pipeline_snapshot(), "Old")["coverLetter"] is None
 
 
 def test_skill_job_carries_the_cover_letter_text(tailored_jobs):
@@ -337,7 +338,7 @@ def test_skill_job_of_an_applied_job_cannot_be_retailored(tailored_jobs, conn):
 
 
 def test_skill_index_lists_cached_jobs_and_counts_pending(tailored_jobs):
-    index = web_export.skill_index(*web_export.skill_views(FakeClient()), FakeClient())
+    index = skill_pages.skill_index(*skill_pages.skill_views(FakeClient()), FakeClient())
 
     assert [job["stem"] for job in index["jobs"]] == [STEM]
     assert index["pending"] == 1
@@ -345,7 +346,7 @@ def test_skill_index_lists_cached_jobs_and_counts_pending(tailored_jobs):
 
 
 def test_skill_index_gap_rows_follow_the_web_contract(tailored_jobs):
-    gaps = web_export.skill_index(*web_export.skill_views(FakeClient()), FakeClient())["gaps"]
+    gaps = skill_pages.skill_index(*skill_pages.skill_views(FakeClient()), FakeClient())["gaps"]
 
     collaboration = next(gap for gap in gaps if gap["name"] == "Cross-functional collaboration")
     assert collaboration == {
@@ -355,7 +356,7 @@ def test_skill_index_gap_rows_follow_the_web_contract(tailored_jobs):
 
 
 def test_skill_index_counts_add_up_to_total(tailored_jobs):
-    job = web_export.skill_index(*web_export.skill_views(FakeClient()), FakeClient())["jobs"][0]
+    job = skill_pages.skill_index(*skill_pages.skill_views(FakeClient()), FakeClient())["jobs"][0]
 
     assert sum(job["counts"].values()) == job["total"]
     matched = job["counts"]["matched"] + job["counts"]["implied"]
@@ -417,16 +418,16 @@ def test_skill_job_entries_carry_kind_evidence_and_note(tailored_jobs):
 def test_extract_pending_skills_caches_them_for_the_index(tailored_jobs):
     _, uncached = tailored_jobs
 
-    assert web_export.extract_pending_skills(FakeClient()) == 1
+    assert skill_pages.extract_pending_skills(FakeClient()) == 1
     assert sibling(uncached, SKILLS_SUFFIX).exists()
-    assert web_export.skill_views(FakeClient())[1] == 0
+    assert skill_pages.skill_views(FakeClient())[1] == 0
 
 
 def test_stale_skills_cache_counts_as_pending(tailored_jobs):
     cached, _ = tailored_jobs
     sibling(cached, SKILLS_SUFFIX).write_text(json.dumps({"skills": []}), encoding="utf-8")
 
-    assert web_export.skill_views(FakeClient())[1] == 2
+    assert skill_pages.skill_views(FakeClient())[1] == 2
 
 
 def _read(path: Path) -> dict:
@@ -436,13 +437,13 @@ def _read(path: Path) -> dict:
 def test_refresh_writes_the_snapshot_files(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
 
-    web_export.refresh(out, FakeClient())
+    snapshot.refresh(out, client=FakeClient())
 
-    index = _read(out / web_export.SKILL_INDEX_FILE)
+    index = _read(out / paths.SKILL_INDEX_FILE)
     assert index["pending"] == 0
     assert {job["stem"] for job in index["jobs"]} == {STEM, "Jane_Doe_Backend_Engineer_0badf00d"}
     assert _read(out / "skills" / f"{STEM}.json")["stem"] == STEM
-    assert len(_read(out / web_export.PIPELINE_FILE)["jobs"]) == 2
+    assert len(_read(out / paths.PIPELINE_FILE)["jobs"]) == 2
     assert not list(out.rglob("*.tmp"))
 
 
@@ -471,9 +472,9 @@ def test_refresh_writes_the_job_list_before_the_skill_work(tailored_jobs, tmp_pa
     out = tmp_path / "web_data"
 
     with pytest.raises(ConnectionError):
-        web_export.refresh(out, LlmDown())
+        snapshot.refresh(out, client=LlmDown())
 
-    assert {job["title"] for job in _read(out / web_export.PIPELINE_FILE)["jobs"]} == {
+    assert {job["title"] for job in _read(out / paths.PIPELINE_FILE)["jobs"]} == {
         "Software Engineer", "Backend Engineer",
     }
 
@@ -482,9 +483,9 @@ def test_refresh_links_no_job_whose_skill_page_it_has_not_written(tailored_jobs,
     out = tmp_path / "web_data"
 
     with pytest.raises(ConnectionError):
-        web_export.refresh(out, JudgeDown())
+        snapshot.refresh(out, client=JudgeDown())
 
-    assert _stems_in(out / web_export.PIPELINE_FILE) == {"Software Engineer": None, "Backend Engineer": None}
+    assert _stems_in(out / paths.PIPELINE_FILE) == {"Software Engineer": None, "Backend Engineer": None}
     assert not list((out / "skills").glob("*.json"))
 
 
@@ -492,9 +493,9 @@ def test_refresh_links_every_tailored_job_to_the_page_it_wrote(tailored_jobs, tm
     out = tmp_path / "web_data"
     cached, uncached = tailored_jobs
 
-    web_export.refresh(out, FakeClient())
+    snapshot.refresh(out, client=FakeClient())
 
-    assert _stems_in(out / web_export.PIPELINE_FILE) == {
+    assert _stems_in(out / paths.PIPELINE_FILE) == {
         "Software Engineer": cached.stem, "Backend Engineer": uncached.stem,
     }
     assert (out / "skills" / f"{cached.stem}.json").exists()
@@ -504,14 +505,14 @@ def test_refresh_links_every_tailored_job_to_the_page_it_wrote(tailored_jobs, tm
 def test_refresh_with_nothing_new_links_the_pages_already_on_disk_before_the_skill_work(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
     cached, uncached = tailored_jobs
-    web_export.refresh(out, FakeClient())
-    (out / web_export.PIPELINE_FILE).unlink()
-    config.tailored_document(cached, "pdf").unlink()
+    snapshot.refresh(out, client=FakeClient())
+    (out / paths.PIPELINE_FILE).unlink()
+    skill_dashboard.canon_path().unlink()
 
-    with pytest.raises(FileNotFoundError):
-        web_export.refresh(out, FakeClient())
+    with pytest.raises(ConnectionError):
+        snapshot.refresh(out, client=CanonDown())
 
-    assert _stems_in(out / web_export.PIPELINE_FILE) == {
+    assert _stems_in(out / paths.PIPELINE_FILE) == {
         "Software Engineer": cached.stem, "Backend Engineer": uncached.stem,
     }
 
@@ -530,8 +531,8 @@ CANON_PROMPT_START = next(start for start, reply in REPLY_BY_PROMPT_START.items(
 
 def _missing_pages(out: Path) -> set[str]:
     """Tailored skill pages the job list or the skill index links that are not on disk."""
-    linked = {job["skillStem"] for job in _read(out / web_export.PIPELINE_FILE)["jobs"]}
-    linked |= {job["stem"] for job in _read(out / web_export.SKILL_INDEX_FILE)["jobs"]}
+    linked = {job["skillStem"] for job in _read(out / paths.PIPELINE_FILE)["jobs"]}
+    linked |= {job["stem"] for job in _read(out / paths.SKILL_INDEX_FILE)["jobs"]}
     tailored = {stem for stem in linked if stem and not stem.startswith(PREVIEW_PREFIX)}
     return {stem for stem in tailored if not (out / "skills" / f"{stem}.json").exists()}
 
@@ -539,13 +540,13 @@ def _missing_pages(out: Path) -> set[str]:
 def test_a_refresh_failing_after_the_pages_leaves_no_link_to_a_page_it_removed(conn, tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
     cached, _ = tailored_jobs
-    web_export.refresh(out, FakeClient())
+    snapshot.refresh(out, client=FakeClient())
     conn.execute("UPDATE jobs SET tailored_resume_path = NULL WHERE tailored_resume_path = ?", (str(cached),))
     conn.commit()
     skill_dashboard.canon_path().unlink()
 
     with pytest.raises(ConnectionError):
-        web_export.refresh(out, CanonDown())
+        snapshot.refresh(out, client=CanonDown())
 
     assert _missing_pages(out) == set()
 
@@ -556,7 +557,7 @@ def test_a_skill_page_is_written_only_once_its_documents_are_published(tailored_
     config.tailored_document(uncached, "pdf").unlink()
 
     with pytest.raises(FileNotFoundError):
-        web_export.refresh(out, FakeClient())
+        snapshot.refresh(out, client=FakeClient())
 
     pages = [_read(page) for page in (out / "skills").glob("*.json")]
     documents = {pdf.name for pdf in (out / "documents").glob("*.pdf")}
@@ -570,7 +571,7 @@ def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, 
     stale.parent.mkdir(parents=True)
     stale.write_text("{}", encoding="utf-8")
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     assert sorted(p.name for p in (out / "skills").iterdir()) == [f"{STEM}.json"]
 
@@ -598,23 +599,23 @@ class Background:
         return not self._thread.is_alive()
 
 
-@pytest.mark.parametrize("export", [web_export.refresh, web_export.write_snapshot])
+@pytest.mark.parametrize("export", [snapshot.refresh, snapshot.write_snapshot])
 def test_an_export_writes_nothing_while_another_holds_the_snapshot_lock(tailored_jobs, tmp_path, export):
     out = tmp_path / "web_data"
 
-    with web_export.snapshot_lock(out):
-        run = Background(lambda: export(out, FakeClient()))
+    with locks.snapshot_lock(out):
+        run = Background(lambda: export(out, client=FakeClient()))
         assert not run.finished_within(LOCK_WAIT_S)
         assert [p.name for p in out.iterdir() if not p.name.startswith(".")] == []
 
     assert run.finished_within(EXPORT_TIMEOUT_S)
     assert run.error is None
-    assert _stems_in(out / web_export.PIPELINE_FILE)["Software Engineer"] == STEM
-    assert (out / web_export.SKILL_INDEX_FILE).exists()
+    assert _stems_in(out / paths.PIPELINE_FILE)["Software Engineer"] == STEM
+    assert (out / paths.SKILL_INDEX_FILE).exists()
 
 
 def test_a_skill_preview_does_not_wait_for_the_snapshot_lock(untailored, tmp_path):
-    with web_export.snapshot_lock(tmp_path / "web_data"):
+    with locks.snapshot_lock(tmp_path / "web_data"):
         run = Background(lambda: _preview(tmp_path, FakeClient()))
         assert run.finished_within(EXPORT_TIMEOUT_S)
 
@@ -643,13 +644,13 @@ def test_pipeline_card_links_untailored_scored_jobs_to_their_preview(conn, seed_
     seed_job(conn, title="Unscored", fit_score=None, **PLAIN)
     seed_job(conn, title="No description", full_description=None, fit_score=8, **PLAIN)
 
-    stems = {job["title"]: job["skillStem"] for job in web_export.pipeline_snapshot()["jobs"]}
+    stems = {job["title"]: job["skillStem"] for job in cards.pipeline_snapshot()["jobs"]}
 
     assert stems == {"Software Engineer": preview_stem(PREVIEW_URL), "Unscored": None, "No description": None}
 
 
 def _preview(tmp_path, client) -> dict:
-    return _read(web_export.write_skill_preview(tmp_path / "web_data", PREVIEW_URL, client))
+    return _read(skill_pages.write_skill_preview(tmp_path / "web_data", PREVIEW_URL, client))
 
 
 def test_skill_preview_matches_against_the_master_resume(untailored, tmp_path):
@@ -705,17 +706,18 @@ def test_skill_preview_of_an_unknown_job_raises(conn, tmp_path):
 def test_skill_previews_stay_out_of_the_gap_index(tailored_jobs, untailored, tmp_path):
     _preview(tmp_path, FakeClient())
 
-    web_export.write_snapshot(tmp_path / "web_data", FakeClient())
+    snapshot.write_snapshot(tmp_path / "web_data", FakeClient())
 
-    index = _read(tmp_path / "web_data" / web_export.SKILL_INDEX_FILE)
+    index = _read(tmp_path / "web_data" / paths.SKILL_INDEX_FILE)
     assert {job["stem"] for job in index["jobs"]} == {STEM}
     assert sum(gap["dropped"] + gap["absent"] for gap in index["gaps"]) == 6
 
 
-def test_cli_skill_job_writes_the_preview_page(untailored, tmp_path, monkeypatch):
+def test_cli_preview_writes_the_preview_page(untailored, tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "load_env", lambda: None)
     monkeypatch.setattr(llm, "get_client", lambda quality: FakeClient())
 
-    web_export.main([str(tmp_path / "web_data"), "--skill-job", PREVIEW_URL])
+    dashboard_cli.main([str(tmp_path / "web_data"), "preview", f"--url={PREVIEW_URL}"])
 
     page = tmp_path / "web_data" / "skills" / f"{preview_stem(PREVIEW_URL)}.json"
     assert _read(page)["resumeSource"] == "master"
@@ -728,7 +730,7 @@ def test_write_snapshot_publishes_the_resume_and_letter_pdfs_named_on_the_page(t
     cached, _ = tailored_jobs
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     page = _read(out / "skills" / f"{STEM}.json")
     assert (page["resumePdf"], page["coverLetterPdf"]) == (f"{STEM}.pdf", f"{STEM}_CL.pdf")
@@ -741,7 +743,7 @@ def test_published_documents_are_links_to_the_sources(tailored_jobs, tmp_path):
     cached, _ = tailored_jobs
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     assert (out / DOCUMENTS / f"{STEM}.pdf").samefile(config.tailored_document(cached, "pdf"))
 
@@ -749,12 +751,12 @@ def test_published_documents_are_links_to_the_sources(tailored_jobs, tmp_path):
 def test_a_replaced_resume_pdf_is_published_again(tailored_jobs, tmp_path):
     cached, _ = tailored_jobs
     out = tmp_path / "web_data"
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
     source = config.tailored_document(cached, "pdf")
     newer = _pdf(source.with_name("newer.pdf"), "re-tailored")
     os.replace(newer, source)
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     assert (out / DOCUMENTS / f"{STEM}.pdf").read_bytes() == b"%PDF-1.4 re-tailored"
 
@@ -765,26 +767,28 @@ def test_a_job_with_a_docx_letter_publishes_only_its_resume(tailored_jobs, conn,
     conn.commit()
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     assert _read(out / "skills" / f"{STEM}.json")["coverLetterPdf"] is None
-    assert sorted(p.name for p in (out / DOCUMENTS).iterdir()) == [f"{STEM}.pdf"]
+    assert sorted(p.name for p in (out / DOCUMENTS).iterdir()) == [f"{UNCACHED_STEM}.pdf", f"{STEM}.pdf"]
 
 
-def test_write_snapshot_removes_documents_no_page_offers(tailored_jobs, tmp_path):
+def test_write_snapshot_removes_documents_no_card_or_page_offers(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
     _pdf(out / DOCUMENTS / "Gone_Job_deadbeef.pdf", "gone")
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
-    assert sorted(p.name for p in (out / DOCUMENTS).iterdir()) == [f"{STEM}.pdf", f"{STEM}_CL.pdf"]
+    # The uncached job has no skill page yet; its card still offers its resume.
+    assert sorted(p.name for p in (out / DOCUMENTS).iterdir()) == [
+        f"{UNCACHED_STEM}.pdf", f"{STEM}.pdf", f"{STEM}_CL.pdf"]
 
 
 def test_write_snapshot_raises_when_a_tailored_resume_has_no_pdf(tailored_jobs, tmp_path):
     config.tailored_document(tailored_jobs[0], "pdf").unlink()
 
     with pytest.raises(FileNotFoundError):
-        web_export.write_snapshot(tmp_path / "web_data", FakeClient())
+        snapshot.write_snapshot(tmp_path / "web_data", FakeClient())
 
 
 def test_skill_preview_offers_no_documents(untailored, tmp_path):
@@ -801,7 +805,7 @@ def _download_names(page: dict) -> tuple[str | None, str | None]:
 def test_skill_page_downloads_are_named_for_the_candidate_and_employer(tailored_jobs, tmp_path):
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     page = _read(out / "skills" / f"{STEM}.json")
     assert _download_names(page) == ("Jane_Doe-Grist.pdf", "Jane_Doe-Grist-Cover_Letter.pdf")
@@ -814,7 +818,7 @@ def test_skill_page_downloads_with_no_known_employer_say_what_they_are(tailored_
     conn.commit()
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     page = _read(out / "skills" / f"{STEM}.json")
     assert _download_names(page) == ("Jane_Doe_Resume.pdf", "Jane_Doe_Cover_Letter.pdf")
@@ -827,7 +831,7 @@ def test_skill_page_downloads_for_an_employer_known_only_by_its_ats_tenant_say_w
     conn.commit()
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     page = _read(out / "skills" / f"{STEM}.json")
     assert page["company"] == "Mdtkangaroo"
@@ -840,117 +844,10 @@ def test_a_job_with_no_letter_pdf_offers_no_letter_download_name(tailored_jobs, 
     conn.commit()
     out = tmp_path / "web_data"
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
     assert _download_names(_read(out / "skills" / f"{STEM}.json")) == ("Jane_Doe-Grist.pdf", None)
 
-
-PASTE_URL = "https://example.com/job/paste-cli"
-
-
-@pytest.fixture
-def paste_env(conn, seed_job, tmp_path, monkeypatch):
-    """A job whose current resume matches the pasted text, so a paste reuses it with no tailoring call."""
-    monkeypatch.setattr(config, "load_env", lambda: None)
-    monkeypatch.setattr(llm, "get_client", lambda quality=False: FakeClient())
-    tailored = _copy_trio(tmp_path / "tr", STEM, with_skills=True)
-    seed_job(conn, url=PASTE_URL, title="Software Engineer", company="Grist", full_description=JD_TEXT,
-             tailored_resume_path=str(tailored), tailored_at=AFTER_MASTER, fit_score=9, state="ready_to_apply",
-             cover_letter_path=None)
-    return tmp_path / "web_data"
-
-
-def _stdin(monkeypatch, payload: dict) -> None:
-    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
-
-
-def _paste_payload(**overrides) -> dict:
-    return {"title": "Software Engineer", "company": "Grist", "link": PASTE_URL, "description": JD_TEXT,
-            "coverLetter": False, **overrides}
-
-
-def test_cli_paste_prints_the_result_as_its_last_line_and_writes_the_page(paste_env, monkeypatch, capsys):
-    _stdin(monkeypatch, _paste_payload())
-
-    web_export.main([str(paste_env), "--paste"])
-
-    last = [line for line in capsys.readouterr().out.splitlines() if line.strip()][-1]
-    assert json.loads(last) == {"url": PASTE_URL, "stem": STEM, "coverError": None}
-    page = _read(paste_env / "skills" / f"{STEM}.json")
-    assert (page["state"], page["resumePdf"]) == ("manual_only", f"{STEM}.pdf")
-    assert _card(_read(paste_env / web_export.PIPELINE_FILE), "Software Engineer")["stage"] == "apply_manually"
-
-
-def test_cli_paste_of_an_applied_job_exits_with_the_reason(paste_env, conn, monkeypatch):
-    conn.execute("UPDATE jobs SET applied_at = ?, apply_status = 'applied', state = 'applied'", (AFTER_MASTER,))
-    conn.commit()
-    _stdin(monkeypatch, _paste_payload())
-
-    with pytest.raises(SystemExit) as exited:
-        web_export.main([str(paste_env), "--paste"])
-
-    assert exited.value.code == f"Already applied: {PASTE_URL}"
-
-
-def test_cli_mark_applied_records_the_application_and_rewrites_the_snapshot(paste_env, monkeypatch):
-    _stdin(monkeypatch, _paste_payload())
-    web_export.main([str(paste_env), "--paste"])
-
-    web_export.main([str(paste_env), f"--mark-applied={PASTE_URL}"])
-
-    card = _card(_read(paste_env / web_export.PIPELINE_FILE), "Software Engineer")
-    assert (card["stage"], card["tab"]) == ("applied", "applied")
-
-
-def test_cli_mark_applied_refuses_a_job_that_is_not_a_manual_application(paste_env):
-    with pytest.raises(ValueError, match="^Not a manual application: ready_to_apply$"):
-        web_export.main([str(paste_env), f"--mark-applied={PASTE_URL}"])
-
-
-def test_cli_mark_applied_with_an_empty_url_looks_up_no_job_instead_of_refreshing(paste_env):
-    with pytest.raises(LookupError, match="^no job with url ''$"):
-        web_export.main([str(paste_env), "--mark-applied="])
-
-    assert not (paste_env / web_export.PIPELINE_FILE).exists()
-
-
-def _run_cli(app_dir: Path, stdin: str, *args: str) -> subprocess.CompletedProcess:
-    env = {**os.environ, "APPLYPILOT_DIR": str(app_dir), "PYTHONPATH": str(Path(web_export.__file__).parents[1])}
-    return subprocess.run([sys.executable, "-m", "applypilot.web_export", str(app_dir / "web_data"), *args],
-                          input=stdin, capture_output=True, text=True, env=env, cwd=app_dir, timeout=120)
-
-
-def _last_line(text: str) -> str:
-    return [line for line in text.splitlines() if line.strip()][-1]
-
-
-@pytest.fixture
-def cli_app_dir(paste_env, conn, tmp_path):
-    """The paste_env job under an APPLYPILOT_DIR of its own, for a real `python -m` run."""
-    shutil.copy(MASTER, tmp_path / "master_resume.tex")
-    return tmp_path
-
-
-def test_cli_paste_refusal_exits_1_with_the_reason_as_the_last_stderr_line(cli_app_dir, conn):
-    conn.execute("UPDATE jobs SET apply_status = 'in_progress'")
-    conn.commit()
-
-    done = _run_cli(cli_app_dir, json.dumps(_paste_payload()), "--paste")
-
-    assert (done.returncode, _last_line(done.stderr)) == (1, f"Apply in progress: {PASTE_URL}")
-
-
-def test_cli_paste_with_an_unknown_key_exits_1_with_a_value_error(cli_app_dir):
-    done = _run_cli(cli_app_dir, json.dumps(_paste_payload(extra=1)), "--paste")
-
-    assert done.returncode == 1
-    assert _last_line(done.stderr).startswith("ValueError: paste must have exactly the keys")
-
-
-def test_cli_mark_applied_of_an_unknown_job_exits_1_with_a_lookup_error(cli_app_dir):
-    done = _run_cli(cli_app_dir, "", "--mark-applied=pasted://0000")
-
-    assert (done.returncode, _last_line(done.stderr)) == (1, "LookupError: no job with url 'pasted://0000'")
 
 PASTE_STATE = {"state": "manual_only", "apply_status": "manual", "application_url": None, "cover_letter_path": None}
 
@@ -965,7 +862,7 @@ def _long_date(days: int) -> str:
 
 
 def _listed_titles() -> set[str]:
-    return {job["title"] for job in web_export.pipeline_snapshot()["jobs"]}
+    return {job["title"] for job in cards.pipeline_snapshot()["jobs"]}
 
 
 def test_export_drops_a_job_announced_31_days_ago_and_keeps_one_announced_29_days_ago(conn, seed_job, posting_retention):
@@ -979,7 +876,7 @@ def test_an_applied_job_announced_a_year_ago_stays_on_the_applied_tab(conn, seed
     seed_job(conn, title="Sent", discovered_at=_ago(365), posted_at=_ago(370)[:10], applied_at=_ago(360),
              apply_status="applied", state="applied", **PLAIN)
 
-    card = web_export.pipeline_snapshot()["jobs"][0]
+    card = cards.pipeline_snapshot()["jobs"][0]
 
     assert (card["title"], card["tab"]) == ("Sent", "applied")
 
@@ -1002,7 +899,7 @@ def test_a_hand_application_ages_from_its_tailoring(conn, seed_job, posting_rete
     seed_job(conn, title="Pasted today", discovered_at=_ago(90), tailored_at=_ago(0), **PASTE_STATE)
     seed_job(conn, title="Pasted last month", discovered_at=_ago(90), tailored_at=_ago(31), **PASTE_STATE)
 
-    snapshot = web_export.pipeline_snapshot()
+    snapshot = cards.pipeline_snapshot()
 
     assert [(job["title"], job["stage"]) for job in snapshot["jobs"]] == [("Pasted today", "apply_manually")]
 
@@ -1015,7 +912,7 @@ def test_the_funnel_counts_the_jobs_the_list_holds(conn, seed_job, posting_reten
              cover_letter_path=None)
     seed_job(conn, title="Applied", discovered_at=_ago(200), applied_at=_ago(150), apply_status="applied", **PLAIN)
 
-    snapshot = web_export.pipeline_snapshot()
+    snapshot = cards.pipeline_snapshot()
 
     funnel = {step["label"]: step["count"] for step in snapshot["funnel"]}
     assert len(snapshot["jobs"]) == 3
@@ -1024,15 +921,15 @@ def test_the_funnel_counts_the_jobs_the_list_holds(conn, seed_job, posting_reten
 
 def test_an_expired_tailored_job_loses_its_page_index_row_and_documents(conn, tailored_jobs, tmp_path, posting_retention):
     out = tmp_path / "web_data"
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
     assert (out / "skills" / f"{STEM}.json").exists()
     conn.execute("UPDATE jobs SET discovered_at = ? WHERE tailored_resume_path = ?", (_ago(31), str(tailored_jobs[0])))
     conn.commit()
 
-    web_export.write_snapshot(out, FakeClient())
+    snapshot.write_snapshot(out, FakeClient())
 
-    index = _read(out / web_export.SKILL_INDEX_FILE)
-    pipeline = _read(out / web_export.PIPELINE_FILE)
+    index = _read(out / paths.SKILL_INDEX_FILE)
+    pipeline = _read(out / paths.PIPELINE_FILE)
     assert STEM not in {job["stem"] for job in index["jobs"]}
     assert not (out / "skills" / f"{STEM}.json").exists()
     assert not [doc.name for doc in (out / DOCUMENTS).iterdir() if doc.name.startswith(STEM)]
@@ -1044,3 +941,89 @@ def test_retention_zero_lists_every_job(conn, seed_job, monkeypatch):
     seed_job(conn, title="Ancient", discovered_at=_ago(400), **PLAIN)
 
     assert _listed_titles() == {"Ancient"}
+
+
+def test_a_card_id_is_the_hash_part_of_its_preview_stem(conn, seed_job):
+    job = seed_job(conn, title="Addressed", **PLAIN)
+
+    card = _card(cards.pipeline_snapshot(), "Addressed")
+
+    assert card["id"] == preview_stem(job["url"])[len(PREVIEW_PREFIX):]
+
+
+def test_a_card_carries_when_the_job_was_applied_to_in_utc(conn, seed_job):
+    seed_job(conn, title="Sent", applied_at="2026-12-01T09:30:00-05:00", apply_status="applied", **PLAIN)
+
+    assert _card(cards.pipeline_snapshot(), "Sent")["appliedAt"] == "2026-12-01T14:30:00+00:00"
+
+
+def test_pipeline_snapshot_raises_for_an_applied_time_with_no_timezone(conn, seed_job):
+    seed_job(conn, title="Naive", applied_at="2026-12-01T09:30:00", apply_status="applied", **PLAIN)
+
+    with pytest.raises(ValueError, match="no timezone"):
+        cards.pipeline_snapshot()
+
+
+def test_a_tailored_card_offers_its_resume_and_letter_under_the_candidate_and_employer_names(tailored_jobs):
+    card = _card(cards.pipeline_snapshot(), "Software Engineer")
+
+    assert (card["resume"], card["letter"]) == (
+        {"file": f"{STEM}.pdf", "download": "Jane_Doe-Grist.pdf"},
+        {"file": f"{STEM}_CL.pdf", "download": "Jane_Doe-Grist-Cover_Letter.pdf"},
+    )
+
+
+def test_a_tailored_card_carries_its_tailoring_and_an_untailored_one_none(tailored_jobs, conn, seed_job):
+    seed_job(conn, title="Untailored", **PLAIN)
+    snapshot_data = cards.pipeline_snapshot()
+
+    assert _card(snapshot_data, "Backend Engineer")["tailoring"] == {
+        "at": AFTER_MASTER, "outdated": False, "retailorable": True}
+    untailored = _card(snapshot_data, "Untailored")
+    assert (untailored["resume"], untailored["letter"], untailored["tailoring"]) == (None, None, None)
+
+
+def test_every_document_a_card_names_exists_after_a_refresh(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+
+    snapshot.refresh(out, client=FakeClient())
+
+    named = {doc["file"] for job in _read(out / paths.PIPELINE_FILE)["jobs"]
+             for doc in (job["resume"], job["letter"]) if doc}
+    assert named == {f"{STEM}.pdf", f"{STEM}_CL.pdf", f"{UNCACHED_STEM}.pdf"}
+    assert all((out / DOCUMENTS / name).exists() for name in named)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "markable"),
+    [
+        ({"state": "scored", "apply_status": None}, True),
+        ({"state": "ready_to_apply", "apply_status": "in_progress"}, False),
+        ({"state": "applied", "apply_status": "applied", **APPLIED}, False),
+    ],
+    ids=["scored", "apply-in-progress", "applied"],
+)
+def test_a_card_is_markable_only_while_no_application_is_underway_or_sent(conn, seed_job, overrides, markable):
+    seed_job(conn, title="Mark me", **PLAIN, **overrides)
+
+    assert _card(cards.pipeline_snapshot(), "Mark me")["markable"] is markable
+
+
+def test_a_refresh_already_covered_by_a_later_completed_one_writes_nothing(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    before_first = datetime.now(UTC).isoformat()
+    snapshot.refresh(out, client=FakeClient())
+    written = (out / paths.PIPELINE_FILE).stat().st_mtime_ns
+
+    assert snapshot.refresh(out, changed_at=before_first, client=FakeClient()) is False
+    assert (out / paths.PIPELINE_FILE).stat().st_mtime_ns == written
+
+
+def test_a_refresh_for_a_change_after_the_last_one_started_rewrites_the_snapshot(tailored_jobs, tmp_path):
+    out = tmp_path / "web_data"
+    snapshot.refresh(out, client=FakeClient())
+    written = (out / paths.PIPELINE_FILE).stat().st_mtime_ns
+    changed_at = datetime.now(UTC).isoformat()
+
+    assert snapshot.refresh(out, changed_at=changed_at, client=FakeClient()) is True
+    assert (out / paths.PIPELINE_FILE).stat().st_mtime_ns > written
