@@ -62,7 +62,7 @@ Runs stages 1–5: discovers jobs, scores them, tailors your resume, generates c
 | **3. Score** | AI rates every job 1–10 against your resume and preferences. Only high-fit jobs proceed. Failed scores retry with backoff instead of writing a 0 |
 | **4. Tailor** | AI picks and rewords the most relevant entries and bullets from your LaTeX master resume (`master_resume.tex`), then compiles a one-page PDF with latexmk. Numbers and tools must already exist in the master — nothing is fabricated |
 | **5. Cover Letter** | AI generates a targeted cover letter per job referencing the specific company, role, and your relevant experience |
-| **6. Auto-Apply** | Claude Code navigates application forms, fills fields, uploads documents, answers screening questions, and submits. Per-worker Chrome instances with ATS session persistence |
+| **6. Auto-Apply** | Claude Code navigates application forms, fills fields, uploads documents, answers screening questions, and submits. Per-worker Chrome instances with ATS session persistence. It reads Gmail only for verification codes and never sends email; a posting that takes applications by email is left for you to apply to by hand |
 | **7. Track** | Scans Gmail for responses, classifies emails (rejection / interview / ghosting), surfaces action items, and flags jobs with no response after N days |
 
 Each stage is independent. Run them all or pick what you need.
@@ -204,7 +204,7 @@ When the apply agent hits something it can't solve autonomously (a login wall, C
 
 ### Track
 
-Scans your Gmail inbox for responses to submitted applications, classifies each email (rejection, interview request, ghosting, or other), and stores the result in the database.
+Scans your Gmail inbox for responses to submitted applications, classifies each email (rejection, interview request, ghosting, or other), and stores the result in the database. It only searches and reads mail.
 
 ```bash
 applypilot track                        # scan inbox and classify new responses
