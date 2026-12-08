@@ -1,6 +1,5 @@
 import { connection } from "next/server";
 import { Suspense } from "react";
-import { Loading } from "@/components/Loading";
 import { SkillTable } from "@/components/SkillTable";
 import {
   averageMatch,
@@ -8,9 +7,10 @@ import {
   gapsByKind,
   variantsTitle,
 } from "@/lib/skillIndex";
-import { getSkillIndex } from "@/lib/snapshot";
-import { type GapRank, SKILL_KINDS, type SkillKind } from "@/lib/types";
-import "./skill.css";
+import { getSkillIndex } from "@/server/snapshot";
+import { type GapRank, SKILL_KINDS, type SkillKind } from "@/shared/types";
+import { Loading } from "@/ui/Loading";
+import "@/features/skills/board/board.css";
 
 export default function Page() {
   return (

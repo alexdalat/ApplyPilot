@@ -1,9 +1,9 @@
 import Link from "next/link";
 import { CoverLetter } from "@/components/CoverLetter";
-import { jobAge } from "@/shared/age";
-import { sourceTag } from "@/shared/jobName";
 import { isWebUrl } from "@/lib/paste";
 import type { JobCard, StageMeta } from "@/lib/types";
+import { jobAge } from "@/shared/age";
+import { sourceTag } from "@/shared/jobName";
 
 const HIGH_FIT = 7;
 const MID_FIT = 5;

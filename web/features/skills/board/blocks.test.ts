@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import type { SkillJob } from "@/shared/types";
 import fixture from "./__fixtures__/skill_job.json";
 import { groupBlocks } from "./blocks";
-import type { SkillJob } from "./types";
 
 const job = fixture as SkillJob;
 

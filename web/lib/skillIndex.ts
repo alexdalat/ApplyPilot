@@ -3,7 +3,7 @@ import {
   SKILL_KINDS,
   type SkillJobHeader,
   type SkillKind,
-} from "./types";
+} from "@/shared/types";
 
 export const SORT_KEYS = [
   "company",

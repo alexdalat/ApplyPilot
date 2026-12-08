@@ -1,17 +1,10 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { Fragment, Suspense } from "react";
-import { CoverLetter } from "@/components/CoverLetter";
-import { Loading } from "@/components/Loading";
-import { MarkAppliedButton } from "@/components/MarkAppliedButton";
-import { RetailorButton } from "@/components/RetailorButton";
-import { Runs } from "@/components/Runs";
-import { SkillBoard } from "@/components/SkillBoard";
-import { type BlockGroup, groupBlocks } from "@/lib/blocks";
-import { withEvidence } from "@/lib/evidence";
-import { isWebUrl } from "@/lib/paste";
-import { buildPreview, isPreviewStem } from "@/lib/preview";
-import { documentHref, getSkillJob } from "@/lib/snapshot";
+import { Fragment } from "react";
+import { jobById } from "@/server/jobIndex";
+import { buildPreview, previewStem } from "@/server/preview";
+import { getSkillPage } from "@/server/snapshot";
+import { documentHref, isJobId, isWebUrl, jobHref } from "@/shared/names";
 import {
   type Block,
   type GapStatus,
@@ -20,9 +13,13 @@ import {
   type SkillJob,
   type SkillResult,
   type SkillStatus,
-} from "@/lib/types";
-import { skillIds } from "@/lib/wires";
-import "../skill.css";
+} from "@/shared/types";
+import { type BlockGroup, groupBlocks } from "./blocks";
+import { withEvidence } from "./evidence";
+import { Highlight } from "./Highlight";
+import { SkillBoard } from "./SkillBoard";
+import { skillIds } from "./wires";
+import "./board.css";
 
 const GAP_CLASS: Record<GapStatus, string> = { dropped: "gd", absent: "ga" };
 const STATUS_LABEL: Record<SkillStatus, string> = {
@@ -42,18 +39,8 @@ const TAILORED_AT = new Intl.DateTimeFormat("en-US", {
   hour: "numeric",
   minute: "2-digit",
 });
-// `database` state of a job the owner applies to by hand (pasted or with no application URL).
-const MANUAL_STATE = "manual_only";
 const isGap = (result: SkillResult) =>
   result.status === "dropped" || result.status === "absent";
-
-export default function Page({ params }: PageProps<"/skills/[stem]">) {
-  return (
-    <Suspense fallback={<Loading />}>
-      <JobView params={params} />
-    </Suspense>
-  );
-}
 
 function Groups({
   groups,
@@ -76,25 +63,25 @@ function JdBlock(block: Block, key: number) {
   if (block.kind === "li")
     return (
       <li key={key}>
-        <Runs runs={block.runs} />
+        <Highlight runs={block.runs} />
       </li>
     );
   if (block.kind === "h")
     return (
       <h4 key={key}>
-        <Runs runs={block.runs} />
+        <Highlight runs={block.runs} />
       </h4>
     );
   return (
     <p key={key}>
-      <Runs runs={block.runs} />
+      <Highlight runs={block.runs} />
     </p>
   );
 }
 
 function resumeBlock(skills: SkillResult[]) {
   return function ResumeBlock(block: Block, key: number) {
-    const body = <Runs runs={block.runs} />;
+    const body = <Highlight runs={block.runs} />;
     switch (block.kind) {
       case "name":
         return (
@@ -176,14 +163,20 @@ function Kpi({
   );
 }
 
-async function JobView({
+/** The skill board of a listed job; an untailored job's master-resume page is built on first open. */
+export async function SkillBoardPage({
   params,
-}: Pick<PageProps<"/skills/[stem]">, "params">) {
-  const { stem } = await params;
-  let job = await getSkillJob(stem);
-  if (!job && isPreviewStem(stem)) {
-    await buildPreview(stem);
-    job = await getSkillJob(stem);
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  const { id } = await params;
+  if (!isJobId(id)) notFound();
+  const card = await jobById(id);
+  if (!card?.skillStem) notFound();
+  let job = await getSkillPage(card.skillStem);
+  if (!job && previewStem(card) !== null) {
+    await buildPreview(card);
+    job = await getSkillPage(card.skillStem);
   }
   if (!job) notFound();
   const resume = withEvidence(job.resume, job.skills);
@@ -192,8 +185,8 @@ async function JobView({
   return (
     <SkillBoard>
       <header className="top">
-        <Link className="back" href="/skills">
-          ← Jobs
+        <Link className="back" href={jobHref(id)}>
+          ← Job
         </Link>
         <div className="ttl">
           <h1>
@@ -214,27 +207,16 @@ async function JobView({
               </a>
             )}
             {job.resumePdf && (
-              <a href={documentHref(job.resumePdf, job.resumeDownloadName)}>
+              <a
+                href={documentHref({
+                  file: job.resumePdf,
+                  download: job.resumeDownloadName ?? "",
+                })}
+                download
+              >
                 Resume PDF
               </a>
             )}
-            {job.coverLetter && (
-              <CoverLetter
-                company={job.company}
-                title={job.title}
-                text={job.coverLetter}
-                pdf={
-                  job.coverLetterPdf
-                    ? documentHref(
-                        job.coverLetterPdf,
-                        job.coverLetterDownloadName,
-                      )
-                    : undefined
-                }
-              />
-            )}
-            {job.tailoring?.retailorable && <RetailorButton url={job.url} />}
-            {job.state === MANUAL_STATE && <MarkAppliedButton url={job.url} />}
           </div>
         </div>
         <div className="kpis">

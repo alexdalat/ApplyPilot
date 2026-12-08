@@ -3,7 +3,8 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { firstDirection, type SortKey, sortJobs } from "@/lib/skillIndex";
-import type { SkillJobHeader } from "@/lib/types";
+import { jobHref } from "@/shared/names";
+import type { SkillJobHeader } from "@/shared/types";
 
 const COLUMNS: [SortKey, string][] = [
   ["company", "Job"],
@@ -52,7 +53,7 @@ export function SkillTable({ jobs }: { jobs: SkillJobHeader[] }) {
       </thead>
       <tbody>
         {rows.map((job) => {
-          const href = `/skills/${job.stem}`;
+          const href = `${jobHref(job.id)}/skills`;
           return (
             <tr key={job.stem} onClick={() => router.push(href)}>
               <td>

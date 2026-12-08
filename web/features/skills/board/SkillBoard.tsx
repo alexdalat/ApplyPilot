@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { clamp, connectorPath, nearestByY, type Point } from "@/lib/wires";
+import { clamp, connectorPath, nearestByY, type Point } from "./wires";
 
 // Connector ends stay this far inside a pane's top and bottom edges.
 const EDGE = 6;

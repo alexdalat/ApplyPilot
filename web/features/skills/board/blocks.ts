@@ -1,4 +1,4 @@
-import type { Block } from "./types";
+import type { Block } from "@/shared/types";
 
 export type BlockGroup =
   | { list: true; items: Block[] }

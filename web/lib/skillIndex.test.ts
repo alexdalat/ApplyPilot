@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { GapRank, SkillJobHeader } from "@/shared/types";
 import {
   averageMatch,
   firstDirection,
@@ -7,7 +8,6 @@ import {
   sortJobs,
   variantsTitle,
 } from "./skillIndex";
-import type { GapRank, SkillJobHeader } from "./types";
 
 function header(
   company: string,
@@ -16,6 +16,7 @@ function header(
   absent: number,
 ): SkillJobHeader {
   return {
+    id: "0123456789abcdef",
     stem: company,
     title: "Software Engineer",
     company,

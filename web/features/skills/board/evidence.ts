@@ -1,4 +1,4 @@
-import type { Block, SkillResult } from "./types";
+import type { Block, SkillResult } from "@/shared/types";
 
 /** Resume blocks with each skill's judged evidence added to the skills the block already implies. */
 export function withEvidence(resume: Block[], skills: SkillResult[]): Block[] {
