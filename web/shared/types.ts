@@ -19,6 +19,14 @@ export interface Tailoring {
   retailorable: boolean;
 }
 
+/** One email tracking stored on a job, as `track` classified it. */
+export interface TrackedEmail {
+  at: Iso;
+  /** confirmation | interview | follow_up | offer | rejection, or a class older runs stored. */
+  kind: string;
+  subject: string;
+}
+
 export interface JobCard {
   /** 16 lowercase hex of sha256(url). */
   id: string;
@@ -46,6 +54,8 @@ export interface JobCard {
   letter: Doc | null;
   tailoring: Tailoring | null;
   markable: boolean;
+  /** Oldest first; empty for a job no email was matched to. */
+  emails: TrackedEmail[];
 }
 
 export interface FunnelStep {
@@ -61,7 +71,7 @@ export interface StageMeta {
 }
 
 export interface PipelineSnapshot {
-  version: 2;
+  version: 3;
   generatedAt: Iso;
   funnel: FunnelStep[];
   stages: Record<string, StageMeta>;
@@ -117,6 +127,8 @@ export interface JobDetail {
     nextAction: string | null;
     nextActionDue: string | null;
   };
+  /** Oldest first. */
+  emails: (TrackedEmail & { sender: string })[];
 }
 
 export const RUN_KINDS = [

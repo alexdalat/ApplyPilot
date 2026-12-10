@@ -46,6 +46,13 @@ STAGE_META = {
     "track_ghosted":      ("Ghosted",      "#64748b", "#e2e8f0"),
 }
 
+# An application's furthest step is in `state`, which a hand edit or a re-match can set without an email class.
+_STATE_TRACKING_STAGES = {
+    "interview": "track_interview",
+    "offer": "track_offer",
+    "rejected": "track_rejection",
+}
+
 # Archived categories go to the archive tab
 _ARCHIVED_CATEGORIES = {
     "archived_ineligible", "archived_expired", "archived_platform", "archived_no_url",
@@ -108,7 +115,7 @@ def classify_job(row) -> tuple[str, str]:
     if row["apply_status"] == "needs_human":
         return "needs_human", "active"
     if row["applied_at"] and row["apply_status"] == "applied":
-        stage = f"track_{_safe_get(row, 'tracking_status')}"
+        stage = _STATE_TRACKING_STAGES.get(_safe_get(row, "state")) or f"track_{_safe_get(row, 'tracking_status')}"
         return (stage if stage in STAGE_META else "applied"), "applied"
 
     # A hand application with its resume ready is actionable, whatever its category or eligibility says.

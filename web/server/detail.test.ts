@@ -23,6 +23,14 @@ const DETAIL: JobDetail = {
     nextAction: null,
     nextActionDue: null,
   },
+  emails: [
+    {
+      at: "2026-12-08T14:34:16+00:00",
+      kind: "interview",
+      subject: "Schedule your interview",
+      sender: "recruiter@example.com",
+    },
+  ],
 };
 
 describe("parseDetailOutput", () => {
@@ -39,6 +47,13 @@ describe("parseDetailOutput", () => {
 
   it("throws on JSON that is not a job detail", () => {
     expect(() => parseDetailOutput('{"url":"x"}', "x")).toThrow(
+      "Unexpected detail output",
+    );
+  });
+
+  it("throws on a detail with no email list", () => {
+    const { emails: _emails, ...withoutEmails } = DETAIL;
+    expect(() => parseDetailOutput(JSON.stringify(withoutEmails), URL)).toThrow(
       "Unexpected detail output",
     );
   });

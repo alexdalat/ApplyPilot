@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { EmailList } from "@/features/jobs/EmailList";
 import type { JobDetail } from "@/shared/types";
 import { Section } from "@/ui/Section";
 
@@ -37,7 +38,7 @@ function present(rows: [string, ReactNode][]): [string, ReactNode][] {
   return rows.filter(([, value]) => value !== null && value !== "");
 }
 
-/** Timeline, apply, tracking and description from the job's DB row, or why they could not be read. */
+/** Timeline, apply, tracking, emails and description from the job's DB row, or why they could not be read. */
 export async function DetailSections({
   detail,
 }: {
@@ -93,6 +94,11 @@ export async function DetailSections({
           <p className="text-[13.5px] text-muted">No emails</p>
         )}
       </Section>
+      {job.emails.length > 0 && (
+        <Section title="Emails">
+          <EmailList emails={job.emails} />
+        </Section>
+      )}
       <div className="lg:col-span-2">
         <Section title="Description">
           {job.description ? (

@@ -1,12 +1,14 @@
 import Link from "next/link";
 import { MarkAppliedDialog } from "@/features/job/MarkAppliedDialog";
 import { JobRunBadge } from "@/features/runs/JobRunBadge";
+import { emailKindLabel, latestEmail } from "@/shared/emails";
 import { cardFacts } from "@/shared/jobName";
 import { documentHref, jobHref } from "@/shared/names";
 import type { JobCard as Card, StageMeta } from "@/shared/types";
 import { LinkButton } from "@/ui/LinkButton";
 import { ScoreBadge } from "@/ui/ScoreBadge";
 import { StageBadge } from "@/ui/StageBadge";
+import { EmailList, emailDay } from "./EmailList";
 
 export function JobCard({
   job,
@@ -19,6 +21,7 @@ export function JobCard({
 }) {
   const fit = [job.keywords, job.reasoning, job.preview].some(Boolean);
   const facts = cardFacts(job);
+  const lastEmail = latestEmail(job.emails);
   return (
     <article
       className="flex min-w-0 flex-col gap-1 rounded-[10px] border border-line border-l-[3px] bg-panel px-3.5 py-2.5"
@@ -43,6 +46,25 @@ export function JobCard({
       </Link>
       {facts && (
         <p className="text-[12.5px] text-muted wrap-anywhere">{facts}</p>
+      )}
+      {lastEmail && (
+        <details className="text-[12.5px]">
+          <summary className="flex min-h-10 cursor-pointer items-center gap-1.5 text-muted">
+            <span className="tabular-nums">{emailDay(lastEmail)}</span>
+            <span className="font-medium text-ink">
+              {emailKindLabel(lastEmail.kind)}
+            </span>
+            <span className="min-w-0 truncate">{lastEmail.subject}</span>
+            {job.emails.length > 1 && (
+              <span className="shrink-0 tabular-nums">
+                · {job.emails.length} emails
+              </span>
+            )}
+          </summary>
+          <div className="pb-1">
+            <EmailList emails={job.emails} />
+          </div>
+        </details>
       )}
       {fit && (
         <details className="text-[12.5px]">

@@ -15,7 +15,7 @@ from applypilot.employer import employer_name
 from applypilot.scoring.tailor import RETAILOR_STATES, master_changed_at
 from applypilot.skill_dashboard import preview_stem, tailored_jobs
 
-PIPELINE_VERSION = 2
+PIPELINE_VERSION = 3
 PREVIEW_CHARS = 280
 KEYWORDS_CHARS = 120
 REASONING_CHARS = 200
@@ -133,7 +133,21 @@ class _TailoredDocs:
         return {"resume": resume, "letter": letter, "tailoring": tailoring(job, self._master_at)}
 
 
-def _job_card(row, skill_pages: Set[str], tailored: _TailoredDocs) -> dict:
+def email_timelines() -> dict[str, list[dict]]:
+    """The emails tracking stored on each job, oldest first; placeholders (noise, unmatched) hold none."""
+    rows = get_connection().execute(
+        "SELECT job_url, received_at, classification, subject FROM tracking_emails "
+        "WHERE job_url IN (SELECT url FROM jobs) ORDER BY datetime(received_at), email_id"
+    ).fetchall()
+    timelines: dict[str, list[dict]] = {}
+    for row in rows:
+        timelines.setdefault(row["job_url"], []).append(
+            {"at": utc_iso(row["received_at"]), "kind": row["classification"], "subject": row["subject"] or ""}
+        )
+    return timelines
+
+
+def _job_card(row, skill_pages: Set[str], tailored: _TailoredDocs, emails: dict[str, list[dict]]) -> dict:
     stage, tab = classify_job(row)
     reasoning = (row["score_reasoning"] or "").split("\n")
     return {
@@ -160,6 +174,7 @@ def _job_card(row, skill_pages: Set[str], tailored: _TailoredDocs) -> dict:
         "appliedAt": utc_iso(row["applied_at"]),
         **tailored.fields(row),
         "markable": row["state"] in MARKABLE_STATES and row["apply_status"] != IN_PROGRESS,
+        "emails": emails.get(row["url"], []),
     }
 
 
@@ -178,6 +193,7 @@ def pipeline_snapshot(skill_pages: Set[str] = frozenset()) -> dict:
         ORDER BY fit_score DESC NULLS LAST, discovered_at DESC
     """, params).fetchall()
     tailored = _TailoredDocs()
+    emails = email_timelines()
     return {
         "version": PIPELINE_VERSION,
         "generatedAt": now_iso(),
@@ -185,5 +201,5 @@ def pipeline_snapshot(skill_pages: Set[str] = frozenset()) -> dict:
             {"label": label, "count": _funnel_count(rows, column), "color": color} for label, column, color in FUNNEL
         ],
         "stages": {key: {"label": label, "bg": bg, "fg": fg} for key, (label, bg, fg) in STAGE_META.items()},
-        "jobs": [_job_card(row, skill_pages, tailored) for row in rows],
+        "jobs": [_job_card(row, skill_pages, tailored, emails) for row in rows],
     }

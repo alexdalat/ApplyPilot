@@ -1,4 +1,4 @@
-"""The job page's slow half: full description, timeline, apply outcome and email tracking of one job."""
+"""The job page's slow half: full description, timeline, apply outcome, email tracking and emails of one job."""
 
 from __future__ import annotations
 
@@ -17,9 +17,14 @@ TIMELINE = (
 
 
 def job_detail(url: str) -> dict:
-    row = get_connection().execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
+    conn = get_connection()
+    row = conn.execute("SELECT * FROM jobs WHERE url = ?", (url,)).fetchone()
     if row is None:
         raise LookupError(f"no job with url {url!r}")
+    emails = conn.execute(
+        "SELECT received_at, classification, subject, sender FROM tracking_emails WHERE job_url = ? "
+        "ORDER BY datetime(received_at), email_id", (url,)
+    ).fetchall()
     return {
         "url": url,
         "description": row["full_description"],
@@ -37,4 +42,9 @@ def job_detail(url: str) -> dict:
             "nextAction": row["next_action"],
             "nextActionDue": row["next_action_due"],
         },
+        "emails": [
+            {"at": utc_iso(e["received_at"]), "kind": e["classification"], "subject": e["subject"] or "",
+             "sender": e["sender"] or ""}
+            for e in emails
+        ],
     }

@@ -11,7 +11,7 @@ let dir: string;
 
 async function snapshot(jobs: unknown[], mtime: number): Promise<void> {
   const file = path.join(dir, "pipeline.json");
-  await writeFile(file, JSON.stringify({ version: 2, jobs }));
+  await writeFile(file, JSON.stringify({ version: 3, jobs }));
   await utimes(file, mtime, mtime);
 }
 

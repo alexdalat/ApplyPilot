@@ -25,7 +25,8 @@ export function parseDetailOutput(stdout: string, url: string): JobDetail {
     !(value.description === null || typeof value.description === "string") ||
     !Array.isArray(value.timeline) ||
     !isObject(value.apply) ||
-    !isObject(value.tracking)
+    !isObject(value.tracking) ||
+    !Array.isArray(value.emails)
   )
     throw new Error(`Unexpected detail output: ${line}`);
   return value as unknown as JobDetail;

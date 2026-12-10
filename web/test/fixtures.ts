@@ -27,6 +27,7 @@ export function makeCard(overrides: Partial<JobCard> = {}): JobCard {
     letter: null,
     tailoring: null,
     markable: true,
+    emails: [],
     ...overrides,
   };
 }

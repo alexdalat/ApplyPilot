@@ -15,7 +15,7 @@ const PIPELINE_FILE = "pipeline.json";
 const SKILL_INDEX_FILE = "skills.json";
 const ACTIVITY_FILE = "activity.json";
 const SKILL_PAGES_DIR = "skills";
-const PIPELINE_VERSION = 2;
+const PIPELINE_VERSION = 3;
 
 export async function getPipeline(): Promise<PipelineSnapshot> {
   const snapshot = await readJson<PipelineSnapshot>(

@@ -397,7 +397,7 @@ def test_a_refresh_run_writes_the_snapshot(app):
     record = _finished(app, *_start(app, runs.REFRESH))
 
     assert (record["status"], record["label"], record["step"]) == (runs.SUCCEEDED, "Dashboard data", None)
-    assert _pipeline(app)["version"] == 2
+    assert _pipeline(app)["version"] == 3
     assert (_data(app) / paths.ACTIVITY_FILE).exists()
 
 

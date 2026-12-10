@@ -52,6 +52,7 @@ def test_detail_of_a_tailored_applied_job(tmp_db, seed_job):
         "apply": {"status": "applied", "attempts": 2, "error": None, "needsHumanReason": None, "durationMs": 412000},
         "tracking": {"status": "confirmation", "lastEmailAt": "2026-12-02T15:00:00+00:00",
                      "nextAction": "Wait for a reply", "nextActionDue": "2026-12-09"},
+        "emails": [],
     }
 
 
