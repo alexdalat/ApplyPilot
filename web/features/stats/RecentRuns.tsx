@@ -12,19 +12,23 @@ export function RecentRuns({
   return (
     <div className="flex flex-col gap-1">
       <h3 className="text-[12px] font-medium text-muted">Recent runs</h3>
-      <ul className="flex flex-col text-[12.5px] tabular-nums">
+      <ul className="grid grid-cols-[auto_auto_auto] justify-start gap-x-2.5 text-[12.5px] tabular-nums">
         {runs.map((run) => (
-          <li
-            key={run.startedAt}
-            className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-x-3"
-          >
+          <li key={run.startedAt} className="contents">
             <span>
-              {shortDay(run.startedAt)} {timeOfDay(run.startedAt)}
+              <span className="whitespace-nowrap">
+                {shortDay(run.startedAt)}
+              </span>{" "}
+              <span className="whitespace-nowrap">
+                {timeOfDay(run.startedAt)}
+              </span>
             </span>
-            <span className="text-muted">
+            <span className="whitespace-nowrap text-right text-muted">
               {between(run.startedAt, run.finishedAt, now)}
             </span>
-            <span className={isFailure(run.result) ? "text-ga" : undefined}>
+            <span
+              className={`whitespace-nowrap ${isFailure(run.result) ? "text-ga" : ""}`}
+            >
               {resultLabel(run.result)}
             </span>
           </li>

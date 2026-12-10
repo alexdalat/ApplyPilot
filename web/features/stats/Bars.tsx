@@ -13,12 +13,10 @@ export interface Bar {
 export function Bars({ rows, peak }: { rows: Bar[]; peak?: number }) {
   const top = Math.max(1, peak ?? 0, ...rows.map((row) => row.count));
   return (
-    <div className="flex flex-col gap-1.5">
+    // One grid for every row, so the bars start and end at the same x whatever the count's width.
+    <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-[12.5px] sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]">
       {rows.map((row) => (
-        <div
-          key={row.key}
-          className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-3 text-[12.5px] sm:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_auto]"
-        >
+        <div key={row.key} className="contents">
           <span className="text-muted wrap-anywhere">{row.label}</span>
           <span aria-hidden className="h-2.5 overflow-hidden rounded bg-soft">
             {row.count > 0 && (

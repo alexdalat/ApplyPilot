@@ -49,9 +49,14 @@ export function WeekOutcomes({
                 {weekLine(week)}
               </span>
               <span className="text-[12px] text-muted tabular-nums">
-                {segments
-                  .map((segment) => `${segment.label} ${segment.count}`)
-                  .join(" · ")}
+                {segments.map((segment, i) => (
+                  <span key={segment.key}>
+                    {i > 0 && " · "}
+                    <span className="whitespace-nowrap">
+                      {segment.label} {segment.count}
+                    </span>
+                  </span>
+                ))}
               </span>
             </li>
           );
