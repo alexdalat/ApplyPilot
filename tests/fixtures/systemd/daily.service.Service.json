@@ -1,0 +1,2 @@
+{"type":"s","data":"success"}
+{"type":"a(sasbttttuii)","data":[["/home/alex/ApplyPilot/.venv/bin/applypilot",["/home/alex/ApplyPilot/.venv/bin/applypilot","run","tailor","--limit","50"],true,1796843108613967,1305729474132,1796846470965912,1309091826077,4001709,1,0],["/usr/bin/xvfb-run",["/usr/bin/xvfb-run","-a","--server-args=-screen 0 1920x1080x24","/home/alex/ApplyPilot/.venv/bin/applypilot","apply","--limit","50","--no-hitl","-w","3"],false,1796846470968520,1309091828685,1796846915609031,1309536469196,283423,1,0]]}

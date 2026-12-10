@@ -1,0 +1,2 @@
+{"type":"s","data":"timeout"}
+{"type":"a(sasbttttuii)","data":[["/home/alex/ApplyPilot/.venv/bin/applypilot",["/home/alex/ApplyPilot/.venv/bin/applypilot","run","discover","enrich","score","-w","4"],false,1796857677979987,1320298840151,1796936878115120,1399498975285,1837921,2,15]]}
