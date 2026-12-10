@@ -12,6 +12,7 @@ import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -437,6 +438,49 @@ def cap_window_clause(max_age_days: int | None) -> tuple[str, list]:
     return " AND datetime(discovered_at) > datetime('now', ?)", [f"-{max_age_days} days"]
 
 
+@dataclass(frozen=True)
+class TailorBatch:
+    jobs: list[dict]
+    eligible: int
+    over_cap: int
+
+
+def _under_company_cap(conn, jobs: list[dict], max_age_days: int | None) -> tuple[list[dict], int]:
+    """Jobs kept by the per-company tailor cap, in order, and how many it skipped.
+
+    Existing tailored docs count against the cap, bucketed by the same resolve_company_key as new
+    jobs; jobs it can't bucket (aggregator listings with no known employer) are exempt.
+    """
+    cap = config.DEFAULTS["max_tailored_per_company"]
+    window, window_params = cap_window_clause(max_age_days)
+    tailored_rows = conn.execute(
+        f"SELECT company, application_url, strategy, site FROM jobs WHERE tailored_resume_path IS NOT NULL{window}",
+        window_params,
+    ).fetchall()
+    counts = Counter(key for key in (resolve_company_key(dict(r)) for r in tailored_rows) if key)
+    kept: list[dict] = []
+    for job in jobs:
+        key = resolve_company_key(job)
+        if key is not None:
+            if counts[key] >= cap:
+                continue
+            counts[key] += 1
+        kept.append(job)
+    return kept, len(jobs) - len(kept)
+
+
+def select_tailor_batch(conn, min_score: int, limit: int, max_age_days: int | None) -> TailorBatch:
+    """The jobs a tailor run takes: the first `limit` eligible (0 = all) that the per-company cap keeps.
+
+    `over_cap` counts the cap's skips across every eligible job, so it is not cut at `limit`.
+    """
+    eligible = get_jobs_by_stage(conn=conn, stage="pending_tailor", min_score=min_score,
+                                 max_age_days=max_age_days, limit=0)
+    _, over_cap = _under_company_cap(conn, eligible, max_age_days)
+    jobs, _ = _under_company_cap(conn, eligible[:limit] if limit > 0 else eligible, max_age_days)
+    return TailorBatch(jobs=jobs, eligible=len(eligible), over_cap=over_cap)
+
+
 def _status_counts(results: list[dict]) -> dict[str, int]:
     stats: dict[str, int] = {"approved": 0, "failed_fit": 0, "error": 0}
     for r in results:
@@ -473,42 +517,11 @@ def run_tailoring(min_score: int | None = None, limit: int = 20, workers: int = 
     master = load_master(MASTER_RESUME_PATH)
     conn = get_connection()
 
-    # Note: get_jobs_by_stage now applies a 14-day discovered_at filter by
-    # default (config.DEFAULTS["max_job_age_days"]). Pass max_age_days=0
-    # to disable.
-    jobs = get_jobs_by_stage(conn=conn, stage="pending_tailor",
-                             min_score=min_score, max_age_days=max_age_days,
-                             limit=limit)
-
-    # Per-company tailor cap: don't tailor more than N resumes per company in the fresh window.
-    # Existing tailored docs count against the cap, bucketed by the same resolve_company_key as new
-    # jobs; jobs it can't bucket (aggregator listings with no known employer) are exempt.
-    cap = DEFAULTS["max_tailored_per_company"]
-    window, window_params = cap_window_clause(max_age_days)
-    tailored_rows = conn.execute(
-        f"SELECT company, application_url, strategy, site FROM jobs WHERE tailored_resume_path IS NOT NULL{window}",
-        window_params,
-    ).fetchall()
-    existing = Counter(key for key in (resolve_company_key(dict(r)) for r in tailored_rows) if key)
-
-    added_per_company: dict[str, int] = {}
-    capped_jobs: list[dict] = []
-    skipped_by_cap = 0
-    for job in jobs:
-        key = resolve_company_key(job)
-        if key is None:
-            capped_jobs.append(job)  # exempt (aggregator with no company)
-            continue
-        already = existing.get(key, 0) + added_per_company.get(key, 0)
-        if already >= cap:
-            skipped_by_cap += 1
-            continue
-        capped_jobs.append(job)
-        added_per_company[key] = added_per_company.get(key, 0) + 1
-    if skipped_by_cap:
-        log.info("Tailor cap: skipped %d job(s) where company is at/over %d tailored.",
-                 skipped_by_cap, cap)
-    jobs = capped_jobs
+    batch = select_tailor_batch(conn, min_score, limit, max_age_days)
+    if batch.over_cap:
+        log.info("Tailor cap: %d eligible job(s) are at companies at/over %d tailored.",
+                 batch.over_cap, DEFAULTS["max_tailored_per_company"])
+    jobs = batch.jobs
 
     conn.commit()  # Close read transaction before long LLM phase
 
