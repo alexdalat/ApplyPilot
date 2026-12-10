@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -33,6 +34,9 @@ NEXT_BIN = Path("node_modules") / ".bin" / "next"
 SHUTDOWN_TIMEOUT_S = 10
 DASHBOARD_MODULE = "applypilot.dashboard"
 REFRESH_COMMAND = "refresh"
+STATS_COMMAND = "stats"
+STATS_INTERVAL_S = 60
+STATS_TIMEOUT_S = 120
 # Read by web/instrumentation.ts.
 REFRESH_ON_START_ENV = "APPLYPILOT_REFRESH_ON_START"
 
@@ -121,6 +125,35 @@ def _serve_lock(rebuild: bool):
         yield lock
 
 
+def stats_command(data_dir: Path) -> list[str]:
+    return [sys.executable, "-m", DASHBOARD_MODULE, str(data_dir), STATS_COMMAND]
+
+
+def stats_tick(data_dir: Path, command: list[str] | None = None) -> None:
+    """Rewrite stats.json once; a failure goes to stats-error.json, which the Stats tab shows, and a success clears it."""
+    error_file = data_dir / paths.STATS_ERROR_FILE
+    try:
+        result = subprocess.run(command or stats_command(data_dir), capture_output=True, text=True,
+                                timeout=STATS_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        error = f"Stats timed out after {STATS_TIMEOUT_S} s"
+    else:
+        if result.returncode == 0:
+            error_file.unlink(missing_ok=True)
+            return
+        lines = result.stderr.strip().splitlines()
+        error = lines[-1] if lines else f"stats exited {result.returncode}"
+    console.print(f"[red]Stats update failed:[/red] {error}")
+    paths.write_json(error_file, {"at": paths.now_iso(), "error": error})
+
+
+def _stats_ticker(data_dir: Path, stop: threading.Event) -> None:
+    while True:
+        stats_tick(data_dir)
+        if stop.wait(STATS_INTERVAL_S):
+            return
+
+
 def serve(min_score: int) -> None:
     host = tailscale_ip()
     # Decided once: a source edit after the lock is taken must not start a build under a shared lock.
@@ -175,6 +208,8 @@ def _serve(host: str, min_score: int, lock, install: bool, build: bool) -> None:
     server = subprocess.Popen(
         [str(WEB_DIR / NEXT_BIN), "start", "-H", host, "-p", str(port)], cwd=WEB_DIR, env=env, pass_fds=(lock.fileno(),)
     )
+    stop_stats = threading.Event()
+    threading.Thread(target=_stats_ticker, args=(data_dir, stop_stats), daemon=True).start()
     try:
         server.wait()
     except KeyboardInterrupt:
@@ -185,3 +220,5 @@ def _serve(host: str, min_score: int, lock, install: bool, build: bool) -> None:
         except subprocess.TimeoutExpired:
             server.kill()
             server.wait()
+    finally:
+        stop_stats.set()
