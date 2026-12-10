@@ -9,6 +9,7 @@ import {
   pollInterval,
   pollingGivesUp,
   refreshState,
+  statsChanged,
 } from "./status";
 
 const SHOWN = 1_000;
@@ -37,13 +38,18 @@ describe("pollInterval", () => {
 describe("needsRerender", () => {
   it("is true when the job list was rewritten", () => {
     expect(
-      needsRerender({ snapshotAt: 2_000, runs: [] }, SHOWN, new Set()),
+      needsRerender(
+        { snapshotAt: 2_000, statsAt: null, runs: [] },
+        SHOWN,
+        new Set(),
+      ),
     ).toBe(true);
   });
 
   it("is true when a run seen active has finished", () => {
     const reply = {
       snapshotAt: SHOWN,
+      statsAt: null,
       runs: [summary({ id: "r1", status: "succeeded" })],
     };
     expect(needsRerender(reply, SHOWN, new Set(["r1"]))).toBe(true);
@@ -52,6 +58,7 @@ describe("needsRerender", () => {
   it("is false while the run seen active is still going", () => {
     const reply = {
       snapshotAt: SHOWN,
+      statsAt: null,
       runs: [summary({ id: "r1", status: "running" })],
     };
     expect(needsRerender(reply, SHOWN, new Set(["r1"]))).toBe(false);
@@ -60,9 +67,24 @@ describe("needsRerender", () => {
   it("is false for a run that had finished before it was first seen", () => {
     const reply = {
       snapshotAt: SHOWN,
+      statsAt: null,
       runs: [summary({ id: "r1", status: "failed" })],
     };
     expect(needsRerender(reply, SHOWN, new Set())).toBe(false);
+  });
+});
+
+describe("statsChanged", () => {
+  it("is true when stats.json was rewritten", () => {
+    expect(statsChanged(2_000, 1_000)).toBe(true);
+  });
+
+  it("is false when it was not", () => {
+    expect(statsChanged(1_000, 1_000)).toBe(false);
+  });
+
+  it("is true when the first stats run wrote it", () => {
+    expect(statsChanged(1_000, null)).toBe(true);
   });
 });
 

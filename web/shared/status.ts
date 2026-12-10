@@ -31,6 +31,14 @@ export function needsRerender(
   );
 }
 
+/** Whether stats.json was rewritten since the Stats page rendered. */
+export function statsChanged(
+  statsAt: number | null,
+  shownStatsAt: number | null,
+): boolean {
+  return statsAt !== shownStatsAt;
+}
+
 /** Consecutive status polls that got no reply, counting this one. */
 export function missedPolls(previous: number, replied: boolean): number {
   return replied ? 0 : previous + 1;

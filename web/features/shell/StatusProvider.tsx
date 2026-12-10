@@ -26,6 +26,8 @@ interface Status {
   runs: RunSummary[];
   /** Five polls in a row got no reply. */
   unreachable: boolean;
+  /** stats.json mtime in the newest reply. */
+  statsAt: number | null;
   /** Await a run start, polling fast meanwhile and at once when it settles. */
   track: <T>(start: Promise<T>) => Promise<T>;
 }
@@ -61,6 +63,7 @@ export function StatusProvider({
   const router = useRouter();
   const [runs, setRuns] = useState(initial.runs);
   const [unreachable, setUnreachable] = useState(false);
+  const [statsAt, setStatsAt] = useState(initial.statsAt);
   const shownAt = useRef(initial.snapshotAt);
   const sawActive = useRef(activeIds(initial.runs));
   const pendingStarts = useRef(0);
@@ -74,6 +77,7 @@ export function StatusProvider({
     shownAt.current = initial.snapshotAt;
     latestRuns.current = initial.runs;
     setRuns(initial.runs);
+    setStatsAt(initial.statsAt);
   }, [initial]);
 
   const poll = useCallback(async () => {
@@ -92,6 +96,7 @@ export function StatusProvider({
       sawActive.current = activeIds(reply.runs);
       latestRuns.current = reply.runs;
       setRuns(reply.runs);
+      setStatsAt(reply.statsAt);
     }
     clearTimeout(timer.current);
     timer.current = setTimeout(
@@ -129,7 +134,7 @@ export function StatusProvider({
   );
 
   return (
-    <StatusContext value={{ runs, unreachable, track }}>
+    <StatusContext value={{ runs, unreachable, statsAt, track }}>
       {children}
     </StatusContext>
   );

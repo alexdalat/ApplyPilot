@@ -8,10 +8,9 @@ import { Section } from "@/ui/Section";
 import { ActivityTable } from "./ActivityTable";
 import { Funnel } from "./Funnel";
 import { formatTime } from "./format";
-import { Timers } from "./Timers";
 
 const NEEDS_HUMAN = "needs_human";
-const ACTIVITY_VERSION = 1;
+const ACTIVITY_VERSION = 2;
 
 export async function PipelinePage() {
   await connection();
@@ -36,9 +35,6 @@ export async function PipelinePage() {
       </div>
       <Section title="Funnel">
         <Funnel steps={snapshot.funnel} />
-      </Section>
-      <Section title="Timers">
-        <Timers timers={activity.timers} />
       </Section>
       <Section
         title="Needs human"

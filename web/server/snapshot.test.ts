@@ -4,7 +4,13 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { initialMinScore } from "./env";
 import { readJson } from "./json";
-import { getPipeline, getSkillPage } from "./snapshot";
+import {
+  getPipeline,
+  getSkillPage,
+  getStats,
+  getStatsError,
+  statsWrittenAt,
+} from "./snapshot";
 
 let dir: string;
 
@@ -61,6 +67,31 @@ describe("getPipeline", () => {
       '{"generatedAt":"2026-12-07T00:00:00+00:00","jobs":[]}',
     );
     await expect(getPipeline()).rejects.toThrow("version undefined");
+  });
+});
+
+describe("getStats", () => {
+  it("is null before the first stats run", async () => {
+    expect(await getStats()).toBeNull();
+  });
+
+  it("refuses a file written for another version", async () => {
+    await writeFile(path.join(dir, "stats.json"), '{"version":2}');
+    await expect(getStats()).rejects.toThrow("press Refresh");
+  });
+
+  it("has no write time before the first stats run", async () => {
+    expect(await statsWrittenAt()).toBeNull();
+  });
+
+  it("reads the last stats failure, and none when there is none", async () => {
+    expect(await getStatsError()).toBeNull();
+    const failure = { at: "2026-12-10T21:00:00+00:00", error: "OSError: x" };
+    await writeFile(
+      path.join(dir, "stats-error.json"),
+      JSON.stringify(failure),
+    );
+    expect(await getStatsError()).toEqual(failure);
   });
 });
 

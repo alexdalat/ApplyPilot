@@ -90,23 +90,124 @@ export interface ActivityDay {
   needsHuman: number;
 }
 
-export interface Timer {
-  unit: string;
-  label: string;
-  installed: boolean;
-  state: string | null;
-  result: string | null;
-  lastAt: Iso | null;
-  nextAt: Iso | null;
-}
-
 export interface Activity {
-  version: 1;
+  version: 2;
   generatedAt: Iso;
   /** 14 days, newest first, zero-filled. */
   days: ActivityDay[];
-  /** Null when systemctl is not on the host's PATH. */
-  timers: Timer[] | null;
+}
+
+export const OUTCOMES = [
+  "track_offer",
+  "track_interview",
+  "track_rejection",
+  "track_follow_up",
+  "track_confirmation",
+  "track_ghosted",
+  "applied",
+] as const;
+/** An applied job's furthest email outcome; "applied" when no email came. */
+export type Outcome = (typeof OUTCOMES)[number];
+
+export interface RunStep {
+  label: string;
+  startedAt: Iso;
+  finishedAt: Iso | null;
+  /** Null while the step runs; a killed step keeps its signal number. */
+  exitStatus: number | null;
+  /** The unit ignores this step's failure (`ExecStart=-`), so the run can succeed with it failed. */
+  ignored: boolean;
+}
+
+export interface TimerView {
+  unit: string;
+  label: string;
+  installed: boolean;
+  enabled: boolean;
+  nextAt: Iso | null;
+  window: { start: Iso; end: Iso } | null;
+  running: { since: Iso; step: number; steps: number; label: string } | null;
+  last: {
+    startedAt: Iso;
+    finishedAt: Iso | null;
+    /** systemd's word: success, timeout, exit-code, signal, ...; null while running. */
+    result: string | null;
+    steps: RunStep[];
+    counts: { label: string; count: number }[];
+  } | null;
+  /** At most 7, newest first, finished runs only. */
+  recent: { startedAt: Iso; finishedAt: Iso; result: string }[];
+}
+
+export const APPLY_STATES = [
+  "applied",
+  "needs_human",
+  "apply_failed",
+  "manual_only",
+] as const;
+export type ApplyState = (typeof APPLY_STATES)[number];
+
+export interface Stats {
+  version: 1;
+  generatedAt: Iso;
+  /** Null when the host has no busctl. */
+  timers: TimerView[] | null;
+  queue: {
+    /** Null when the daily unit is not installed. */
+    daily: {
+      tailor: {
+        take: number;
+        eligible: number;
+        overCap: number;
+        limit: number;
+      };
+      apply: {
+        take: number;
+        ready: number;
+        overCap: number;
+        manual: number;
+        parked: number;
+        /** 0: no limit. */
+        limit: number;
+      };
+    } | null;
+    crawl: { enrich: number; score: number };
+  };
+  totals: {
+    applied: number;
+    auto: number;
+    hand: number;
+    replied: number;
+    interviews: number;
+    offers: number;
+  };
+  /** 35 days, newest first, zero-filled. */
+  days: { day: Day; auto: number; hand: number }[];
+  /** At most 8 weeks with an application, newest first; `week` is its Monday. */
+  weeks: { week: Day; applied: number; outcomes: Record<Outcome, number> }[];
+  /** Legend and bar order. */
+  outcomes: { key: Outcome; label: string; color: string }[];
+  attempts: {
+    since: Day;
+    /** Applied first, then each state's causes by count, its "other" row last. */
+    apply: { state: ApplyState; cause: string | null; count: number }[];
+    /** "tailored" for a successful run, else the failure reason. */
+    tailor: { cause: string; count: number }[];
+  };
+  conversion: { since: Day; steps: { label: string; count: number }[] };
+  postedToAppliedDays: number | null;
+  /** At most 10. */
+  employers: {
+    name: string;
+    applied: number;
+    replied: number;
+    interviews: number;
+  }[];
+}
+
+export interface StatsError {
+  at: Iso;
+  error: string;
 }
 
 export interface JobDetail {
@@ -181,6 +282,8 @@ export type RunSummary = Omit<RunRecord, "input">;
 export interface StatusReply {
   /** pipeline.json mtime in ms. */
   snapshotAt: number;
+  /** stats.json mtime in ms; null before the first stats run. */
+  statsAt: number | null;
   /** Status already derived from the heartbeat, createdAt descending. */
   runs: RunSummary[];
 }
