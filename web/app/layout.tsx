@@ -3,6 +3,7 @@ import { connection } from "next/server";
 import { type ReactNode, Suspense } from "react";
 import { AppShell, ShellFallback } from "@/features/shell/AppShell";
 import { StatusProvider } from "@/features/shell/StatusProvider";
+import { expiredLoginLabels } from "@/server/logins";
 import { readStatus } from "@/server/status";
 import "./globals.css";
 
@@ -18,9 +19,13 @@ export const viewport: Viewport = {
 async function Shell({ children }: { children: ReactNode }) {
   // Read per request: the status poll compares its replies with what this render saw.
   await connection();
+  const [status, expiredLogins] = await Promise.all([
+    readStatus(),
+    expiredLoginLabels(),
+  ]);
   return (
-    <StatusProvider initial={await readStatus()}>
-      <AppShell>{children}</AppShell>
+    <StatusProvider initial={status}>
+      <AppShell expiredLogins={expiredLogins}>{children}</AppShell>
     </StatusProvider>
   );
 }
