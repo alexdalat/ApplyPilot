@@ -11,6 +11,7 @@ import asyncio
 import json
 import logging
 import re
+from pathlib import Path
 
 from applypilot.gmail_mcp import GMAIL_MCP_DIR, require_read_tool, server_parameters
 from applypilot.tracking.dates import to_utc_iso
@@ -18,8 +19,13 @@ from applypilot.tracking.dates import to_utc_iso
 log = logging.getLogger(__name__)
 
 OAUTH_KEYS_PATH = GMAIL_MCP_DIR / "gcp-oauth.keys.json"
+# The editable install runs from the checkout, which holds scripts/ and the venv.
+REPO_ROOT = Path(__file__).resolve().parents[3]
 # The script imports google_auth_oauthlib, which only the project venv has.
-OAUTH_SETUP_COMMAND = ".venv/bin/python scripts/gmail_oauth.py (from the ApplyPilot checkout)"
+OAUTH_SETUP_COMMAND = f"cd {REPO_ROOT} && .venv/bin/python scripts/gmail_oauth.py"
+# Google's token endpoint answers a revoked or expired refresh token with this error code;
+# the Gmail server passes it on as "Error: invalid_grant".
+EXPIRED_LOGIN_ERROR = "invalid_grant"
 
 # The server catches every tool exception (expired token, missing message)
 # and returns it as ordinary text content starting with this prefix.
@@ -40,6 +46,13 @@ def session_failure(exc: BaseException) -> BaseException:
     while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
         exc = exc.exceptions[0]
     return exc
+
+
+def login_expired(exc: BaseException) -> bool:
+    """True when the error, or any error inside an exception group, is Google refusing the stored login."""
+    if isinstance(exc, BaseExceptionGroup):
+        return any(login_expired(inner) for inner in exc.exceptions)
+    return EXPIRED_LOGIN_ERROR in str(exc)
 
 
 def check_gmail_setup() -> tuple[bool, str]:

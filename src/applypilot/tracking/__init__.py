@@ -30,8 +30,20 @@ UNMATCHED_EMAIL_JOB_URL = "unmatched://"
 
 
 def _report_gmail_failure(what: str, error: Exception) -> None:
-    from applypilot.tracking.gmail_client import OAUTH_SETUP_COMMAND, GmailToolError
+    from applypilot.dashboard.logins import record_login
+    from applypilot.tracking.gmail_client import (
+        EXPIRED_LOGIN_ERROR,
+        OAUTH_SETUP_COMMAND,
+        GmailToolError,
+        login_expired,
+    )
 
+    if login_expired(error):
+        record_login("gmail", ok=False)
+        # soft_wrap: the systemd journal shows a non-TTY console, which Rich would wrap at 80 columns.
+        console.print(f"[red]Gmail login expired or revoked ({EXPIRED_LOGIN_ERROR}); re-authorize with:[/red] {OAUTH_SETUP_COMMAND}",
+                      soft_wrap=True, highlight=False)
+        return
     console.print(f"[red]{what}:[/red] {type(error).__name__}: {error}")
     if isinstance(error, GmailToolError):
         console.print(f"[dim]If the Gmail token expired or was revoked, re-authorize: {OAUTH_SETUP_COMMAND}[/dim]")
@@ -338,6 +350,7 @@ def run_tracking(
     """
     import asyncio
 
+    from applypilot.dashboard.logins import record_login
     from applypilot.tracking.gmail_client import search_application_emails, read_email_bodies
     from applypilot.tracking.classifier import classify_email
     from applypilot.tracking.dates import normalize_stored_dates
@@ -367,6 +380,7 @@ def run_tracking(
     except Exception as e:
         _report_gmail_failure("Gmail fetch failed", e)
         return {"fetched": 0, "matched": 0, "classified": 0, "ghosted": 0, "errors": 1}
+    record_login("gmail", ok=True)
 
     console.print(f"  Fetched {len(emails)} emails from Gmail")
     if malformed_count:
