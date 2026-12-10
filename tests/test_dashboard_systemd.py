@@ -56,6 +56,7 @@ def host(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     monkeypatch.setenv("PATH", str(bin_dir))
+    monkeypatch.setattr(systemd, "BUSCTL", "busctl")
 
     def _install(overrides: dict[str, str] | None = None, journal: bool = True) -> Path:
         fixtures = {f"{unit} {kind}": name for name, unit in UNITS.items() for kind in ("timer", "service")}

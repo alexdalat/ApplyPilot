@@ -18,6 +18,14 @@ import pytest
 _seed_counter = [0]
 
 
+@pytest.fixture(autouse=True)
+def no_host_systemd(monkeypatch):
+    """Exports read the timers through busctl; a test never reads the host's own units."""
+    from applypilot.dashboard import systemd
+
+    monkeypatch.setattr(systemd, "BUSCTL", "applypilot-test-no-busctl")
+
+
 @pytest.fixture
 def tmp_db(tmp_path, monkeypatch):
     """Yield a factory that returns a fresh sqlite3.Connection backed by a tmp file.

@@ -63,6 +63,7 @@ def write_snapshot(out_dir: Path, client=None) -> None:
         _write_pipeline(out_dir, stems)
         write_json(out_dir / ACTIVITY_FILE, activity_snapshot())
         _remove_stale_snapshot_files(out_dir, stems, documents | page_documents)
+        write_stats(out_dir)
 
 
 def _covered(out_dir: Path, changed_at: str) -> bool:
@@ -93,7 +94,6 @@ def refresh(out_dir: Path, changed_at: str | None = None, client=None) -> bool:
             _write_pipeline(out_dir, stems)
         write_json(out_dir / ACTIVITY_FILE, activity_snapshot())
         _remove_stale_snapshot_files(out_dir, stems, documents | page_documents)
-        write_stats(out_dir)
         write_json(out_dir / EXPORT_STATE_FILE, {COMPLETED_START_KEY: started})
         write_stats(out_dir)
         return True

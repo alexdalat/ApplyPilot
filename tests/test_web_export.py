@@ -576,6 +576,15 @@ def test_write_snapshot_removes_pages_of_jobs_no_longer_tailored(tailored_jobs, 
     assert sorted(p.name for p in (out / "skills").iterdir()) == [f"{STEM}.json"]
 
 
+@pytest.mark.parametrize("export", [snapshot.refresh, snapshot.write_snapshot])
+def test_an_export_writes_the_stats_tab_data(tailored_jobs, tmp_path, export):
+    out = tmp_path / "web_data"
+
+    export(out, client=FakeClient())
+
+    assert _read(out / paths.STATS_FILE)["totals"]["applied"] == 0
+
+
 LOCK_WAIT_S = 0.5
 EXPORT_TIMEOUT_S = 30
 
