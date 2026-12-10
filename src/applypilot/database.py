@@ -1804,7 +1804,7 @@ def get_applied_jobs(conn: sqlite3.Connection | None = None) -> list[dict]:
     if conn is None:
         conn = get_connection()
     rows = conn.execute(
-        "SELECT url, title, company, application_url, applied_at, site, strategy, "
+        "SELECT url, title, company, application_url, applied_at, site, strategy, full_description, "
         "       tracking_status, last_email_at "
         "FROM jobs WHERE applied_at IS NOT NULL "
         "ORDER BY applied_at DESC"
@@ -1884,8 +1884,10 @@ def create_stub_job(email: dict, classification: str,
     import hashlib
     from applypilot.tracking.matcher import (
         extract_company_from_subject,
+        extract_role_title,
         _extract_company_from_snippet,
         normalize_company,
+        role_key,
     )
 
     if classification not in _TRACKING_PRIORITY:
@@ -1906,11 +1908,14 @@ def create_stub_job(email: dict, classification: str,
         or _extract_company_from_snippet(snippet)
     )
 
+    role = extract_role_title(email)
     if extracted_company:
-        # Key on (domain_root, company_normalized) — all emails for the same
-        # company from the same ATS relay collapse to one stub
+        # Key on (domain_root, company_normalized, role) — emails about one application
+        # collapse to one stub, and two roles at one employer stay two applications.
         company = extracted_company
         key = f"{domain_root}:{normalize_company(extracted_company)}"
+        if role:
+            key += f":{role_key(role)}"
     else:
         # Fallback: unique per sender+subject (safe for generic subjects)
         company = ""  # Unknown — don't use ATS domain name as company (would attract all emails from that ATS)
@@ -1924,8 +1929,8 @@ def create_stub_job(email: dict, classification: str,
     if existing:
         return url
 
-    # Infer a title from the subject line
-    title = subject
+    # The role the email names, else a title inferred from the subject line
+    title = role or subject
     for prefix in ("Thank you for your application to ",
                    "Thank you for applying to ",
                    "Thank you for your interest in ",
@@ -2092,6 +2097,57 @@ def update_tracking_status(job_url: str, new_status: str,
         commit_with_retry(conn)
         return True
     return False
+
+
+def sync_tracking_from_emails(job_url: str, conn: sqlite3.Connection | None = None) -> bool:
+    """Set the job's tracking_status, state and last_email_at from the emails stored on it.
+
+    Unlike update_tracking_status this can lower the status: it is for a job an
+    email was moved off. A ghosted job with no email stays ghosted. Returns
+    whether anything changed.
+    """
+    if conn is None:
+        conn = get_connection()
+    job = conn.execute("SELECT tracking_status, last_email_at FROM jobs WHERE url = ?", (job_url,)).fetchone()
+    if job is None:
+        return False
+    emails = conn.execute(
+        "SELECT classification, received_at FROM tracking_emails WHERE job_url = ?", (job_url,)
+    ).fetchall()
+    statuses = [e["classification"] for e in emails if e["classification"] in _TRACKING_PRIORITY]
+    current = job["tracking_status"]
+    if statuses:
+        status = max(statuses, key=_TRACKING_PRIORITY.__getitem__)
+    else:
+        status = current if current == "ghosted" else None
+    dates = [e["received_at"] for e in emails if e["received_at"]]
+    last_email_at = max(dates, key=datetime.fromisoformat) if dates else None
+
+    changed = False
+    if status != current:
+        conn.execute(
+            "UPDATE jobs SET tracking_status = ?, tracking_updated_at = ? WHERE url = ?",
+            (status, datetime.now(timezone.utc).isoformat(), job_url),
+        )
+        transition_state(conn, job_url, _TRACKING_TO_STATE.get(status, "applied"),
+                         reason=f"tracking:rematch:{status}", force=True)
+        changed = True
+    if last_email_at != job["last_email_at"]:
+        conn.execute("UPDATE jobs SET last_email_at = ? WHERE url = ?", (last_email_at, job_url))
+        changed = True
+    commit_with_retry(conn)
+    return changed
+
+
+def fill_empty_company(job_url: str, company: str, conn: sqlite3.Connection | None = None) -> bool:
+    """Store the employer an email named on a job whose company is empty; a stored company is never replaced."""
+    if conn is None:
+        conn = get_connection()
+    cur = conn.execute(
+        "UPDATE jobs SET company = ? WHERE url = ? AND COALESCE(company, '') = ''", (company, job_url)
+    )
+    commit_with_retry(conn)
+    return cur.rowcount > 0
 
 
 def update_job_tracking_fields(job_url: str, fields: dict,

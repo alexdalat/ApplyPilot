@@ -1,6 +1,7 @@
 """Attributing Gmail search results to applied jobs."""
 
 from datetime import datetime, timedelta, timezone
+from email.utils import format_datetime
 
 import pytest
 
@@ -14,10 +15,14 @@ ATS_SENDER = "Recruiting <no-reply@us.greenhouse-mail.io>"
 
 
 def _searched(subject: str, sender: str = ATS_SENDER) -> dict:
-    """One email as search_application_emails yields it (MCP search_emails text format)."""
+    """One email as search_application_emails yields it (MCP search_emails text format), sent now.
+
+    A reply cannot predate the application it answers, so it is dated after every fixture's applied_at.
+    """
+    sent = format_datetime(datetime.now(timezone.utc) + timedelta(minutes=1))
     text = (
         f"ID: 19c9c2fc461f421f\nSubject: {subject}\nFrom: {sender}\n"
-        "Date: Thu, 26 Feb 2026 23:01:41 +0000 (UTC)\n"
+        f"Date: {sent}\n"
     )
     return _normalize_email(_parse_search_results(text)[0])
 

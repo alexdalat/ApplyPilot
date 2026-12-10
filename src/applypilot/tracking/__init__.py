@@ -24,6 +24,19 @@ console = Console()
 # tracking_emails.job_url is NOT NULL; LLM-noise emails are stored under this
 # placeholder so the next run's dedup skips them instead of paying the LLM again.
 NOISE_EMAIL_JOB_URL = "noise://"
+# A reply that could belong to several applications at one employer waits here;
+# every run re-matches it (decision #93).
+UNMATCHED_EMAIL_JOB_URL = "unmatched://"
+
+
+def _report_gmail_failure(what: str, error: Exception) -> None:
+    from applypilot.tracking.gmail_client import OAUTH_SETUP_COMMAND, GmailToolError
+
+    console.print(f"[red]{what}:[/red] {type(error).__name__}: {error}")
+    if isinstance(error, GmailToolError):
+        console.print(f"[dim]If the Gmail token expired or was revoked, re-authorize: {OAUTH_SETUP_COMMAND}[/dim]")
+    else:
+        console.print("[dim]Run `applypilot track --setup` to verify Gmail connectivity.[/dim]")
 
 
 def show_action_items() -> None:
@@ -73,6 +86,7 @@ def _process_classified_email(
         update_tracking_status,
         update_job_tracking_fields,
         create_stub_job,
+        fill_empty_company,
         record_last_email_at,
     )
 
@@ -94,11 +108,16 @@ def _process_classified_email(
 
     match = match_email_to_job(email, applied_jobs)
 
-    if match:
+    if match and match["job_url"] is None:
+        job_url = UNMATCHED_EMAIL_JOB_URL
+        counters["unmatched"] += 1
+    elif match:
         job_url = match["job_url"]
         counters["matched"] += 1
         log.info("Matched email '%s' -> %s (score: %d)",
                  email.get("subject", "")[:50], job_url[:60], match["score"])
+        if match["company"] and not dry_run:
+            fill_empty_company(job_url, match["company"], conn)
     else:
         if dry_run:
             console.print(
@@ -140,6 +159,8 @@ def _process_classified_email(
         "classified_at": now,
     }, conn)
 
+    if job_url == UNMATCHED_EMAIL_JOB_URL:
+        return
     update_tracking_status(job_url, classification, conn)
     record_last_email_at(job_url, email["date"], conn)
 
@@ -173,7 +194,7 @@ def archive_confirmations(conn, dry_run: bool) -> tuple[int, dict[str, str]]:
     import asyncio
 
     from applypilot.database import confirmations_to_archive, mark_emails_archived
-    from applypilot.tracking.gmail_client import archive_messages
+    from applypilot.tracking.gmail_client import archive_messages, session_failure
 
     pending = confirmations_to_archive(conn)
     if not pending:
@@ -185,7 +206,8 @@ def archive_confirmations(conn, dry_run: bool) -> tuple[int, dict[str, str]]:
     try:
         failures = asyncio.run(archive_messages(pending))
     except Exception as e:
-        failures = {email_id: f"Gmail session failed: {e}" for email_id in pending}
+        cause = session_failure(e)
+        failures = {email_id: f"Gmail session failed: {type(cause).__name__}: {cause}" for email_id in pending}
 
     archived = [email_id for email_id in pending if email_id not in failures]
     mark_emails_archived(archived, conn)
@@ -196,142 +218,98 @@ def archive_confirmations(conn, dry_run: bool) -> tuple[int, dict[str, str]]:
     return len(archived), failures
 
 
-def remap_stubs(conn=None) -> dict:
-    """Re-match emails under multi-company stubs to correct per-company stubs/jobs.
+def rematch_stored_emails(conn=None, dry_run: bool = False) -> dict:
+    """Move each stored reply that names a role other than its job's to the application for that role.
 
-    Identifies stub jobs where multiple distinct companies' emails were collapsed
-    together (e.g., 11 emails for 11 different companies all under one Greenhouse
-    stub). For each such stub:
-      1. Re-runs match_email_to_job() with the improved matcher against all applied jobs
-      2. If a pipeline match is found: moves the email to that job
-      3. If still unmatched: creates a proper per-company stub via create_stub_job()
-      4. Deletes stub jobs that have zero emails remaining
+    Idempotent. Only a reply whose role the current rules match to one
+    application moves; a reply naming no role, or one whose role fits no single
+    application, stays where it is (replies stored before bodies were kept name
+    none, and a wrong move is worse than a pile). Each job a reply moved off or
+    onto gets its tracking status, state and last email time recomputed from the
+    replies it now holds; a tracking stub left with none is deleted. A reply whose
+    job the rules confirm names the employer of that job when its company is
+    empty. Interview invitations stored as another class are relabelled first.
 
-    Returns:
-        {remapped: int, new_stubs: int, deleted_stubs: int}
+    Returns {moved, companies, relabelled}.
     """
-    from applypilot.tracking.matcher import match_email_to_job, extract_company_from_subject
     from applypilot.database import (
-        get_applied_jobs,
-        create_stub_job,
-        update_tracking_status,
+        _TRACKING_PRIORITY,
+        fill_empty_company,
+        sync_tracking_from_emails,
     )
+    from applypilot.tracking.classifier import INTERVIEW_UPGRADES, interview_invite
+    from applypilot.tracking.matcher import extract_role_title, match_email_to_job, same_role
 
     if conn is None:
         conn = get_connection()
-
     applied_jobs = get_applied_jobs(conn)
+    titles = {job["url"]: job["title"] or "" for job in applied_jobs}
+    classes = [c for c in _TRACKING_PRIORITY if c != "ghosted"]
+    rows = conn.execute(
+        "SELECT email_id, job_url, sender, sender_name, subject, received_at, snippet, body_text, classification "
+        f"FROM tracking_emails WHERE classification IN ({', '.join('?' * len(classes))}) "
+        "AND job_url != ? ORDER BY received_at, email_id",
+        [*classes, UNMATCHED_EMAIL_JOB_URL],
+    ).fetchall()
 
-    # Find all stub job_urls that have more than one email
-    stub_rows = conn.execute("""
-        SELECT job_url, COUNT(*) AS email_count
-        FROM tracking_emails
-        WHERE job_url LIKE 'manual://%'
-        GROUP BY job_url
-        HAVING COUNT(*) > 1
-    """).fetchall()
+    counts = {"moved": 0, "companies": 0, "relabelled": 0}
+    touched: set[str] = set()
+    for row in rows:
+        email = {
+            "id": row["email_id"], "sender": row["sender"] or "", "sender_name": row["sender_name"] or "",
+            "subject": row["subject"] or "", "snippet": row["snippet"] or "", "date": row["received_at"] or "",
+            "body": row["body_text"] or "",
+        }
+        if row["classification"] in INTERVIEW_UPGRADES and interview_invite(email):
+            counts["relabelled"] += 1
+            log.info("Relabelled as interview: '%s'", email["subject"][:60])
+            if not dry_run:
+                conn.execute("UPDATE tracking_emails SET classification = 'interview' WHERE email_id = ?",
+                             (row["email_id"],))
+                touched.add(row["job_url"])
 
-    if not stub_rows:
-        console.print("[dim]No multi-email stubs found to remap.[/dim]")
-        return {"remapped": 0, "new_stubs": 0, "deleted_stubs": 0}
-
-    console.print(f"  Found {len(stub_rows)} multi-email stubs to inspect")
-
-    remapped = 0
-    new_stubs = 0
-    affected_job_urls: set[str] = set()
-
-    for stub_row in stub_rows:
-        stub_url = stub_row["job_url"]
-
-        # Fetch all emails under this stub
-        emails = conn.execute("""
-            SELECT email_id, sender, sender_name, subject, snippet,
-                   received_at, classification, body_text
-            FROM tracking_emails WHERE job_url = ?
-        """, (stub_url,)).fetchall()
-
-        # Check how many distinct companies are mentioned across subjects
-        companies = set()
-        for e in emails:
-            c = extract_company_from_subject(e["subject"] or "")
-            if c:
-                companies.add(c.lower())
-
-        if len(companies) <= 1:
-            # All emails plausibly about the same company — leave as-is
+        match = match_email_to_job(email, applied_jobs)
+        if not (match and match["job_url"]):
             continue
+        target = row["job_url"]
+        role = extract_role_title(email)
+        if match["job_url"] != target and role and not same_role(role, titles.get(target, "")):
+            target = match["job_url"]
+        if target != match["job_url"]:
+            continue
+        if match["company"] and not dry_run and fill_empty_company(target, match["company"], conn):
+            counts["companies"] += 1
+            log.info("Named the employer of %s: %s", target[:60], match["company"])
+            applied_jobs = get_applied_jobs(conn)
+        if target == row["job_url"]:
+            continue
+        counts["moved"] += 1
+        log.info("Re-matched email '%s': %s -> %s", email["subject"][:50], row["job_url"][:60], target[:60])
+        if dry_run:
+            console.print(f"  [dim]DRY RUN:[/dim] {email['subject'][:60]}: {row['job_url'][:60]} -> {target[:60]}")
+            continue
+        conn.execute("UPDATE tracking_emails SET job_url = ? WHERE email_id = ?", (target, row["email_id"]))
+        conn.execute("UPDATE OR IGNORE tracking_people SET job_url = ? WHERE source_email_id = ?",
+                     (target, row["email_id"]))
+        conn.execute("DELETE FROM tracking_people WHERE source_email_id = ? AND job_url = ?",
+                     (row["email_id"], row["job_url"]))
+        touched |= {row["job_url"], target}
+    commit_with_retry(conn)
 
-        console.print(f"  Remapping stub {stub_url[:60]} ({len(emails)} emails, "
-                      f"{len(companies)} companies: {', '.join(sorted(companies)[:5])})")
+    for job_url in touched:
+        sync_tracking_from_emails(job_url, conn)
+    emptied = [url for url in touched if url.startswith("manual://") and not conn.execute(
+        "SELECT 1 FROM tracking_emails WHERE job_url = ?", (url,)).fetchone()]
+    for url in emptied:
+        conn.execute("DELETE FROM jobs WHERE url = ? AND site = 'manual'", (url,))
+    commit_with_retry(conn)
 
-        # Exclude the current stub so emails can't just re-match back to it
-        jobs_without_stub = [j for j in applied_jobs if j["url"] != stub_url]
-
-        for email_row in emails:
-            email_dict = {
-                "id": email_row["email_id"],
-                "sender": email_row["sender"] or "",
-                "sender_name": email_row["sender_name"] or "",
-                "subject": email_row["subject"] or "",
-                "snippet": email_row["snippet"] or "",
-                "date": email_row["received_at"] or "",
-                "body": email_row["body_text"] or "",
-            }
-            classification = email_row["classification"] or "confirmation"
-
-            # Try improved matcher (excluding the current stub)
-            match = match_email_to_job(email_dict, jobs_without_stub)
-            if match:
-                new_url = match["job_url"]
-                log.info("  remap: %s -> pipeline job %s (score=%d)",
-                         email_row["email_id"], new_url[:50], match["score"])
-            else:
-                # Create a proper per-company stub
-                new_url = create_stub_job(email_dict, classification, conn)
-                if new_url != stub_url:
-                    new_stubs += 1
-                    log.info("  remap: %s -> new stub %s",
-                             email_row["email_id"], new_url[:50])
-
-            if new_url != stub_url:
-                conn.execute(
-                    "UPDATE tracking_emails SET job_url = ? WHERE email_id = ?",
-                    (new_url, email_row["email_id"]),
-                )
-                affected_job_urls.add(new_url)
-                remapped += 1
-
-        commit_with_retry(conn)
-
-    # Re-compute tracking_status for all affected jobs
-    for job_url in affected_job_urls:
-        rows = conn.execute(
-            "SELECT classification FROM tracking_emails WHERE job_url = ? "
-            "ORDER BY received_at DESC",
-            (job_url,),
-        ).fetchall()
-        for row in rows:
-            if row["classification"]:
-                update_tracking_status(job_url, row["classification"], conn)
-
-    # Delete stub jobs that now have zero emails
-    orphans = conn.execute("""
-        SELECT url FROM jobs
-        WHERE url LIKE 'manual://%'
-          AND url NOT IN (SELECT DISTINCT job_url FROM tracking_emails)
-    """).fetchall()
-    deleted_stubs = 0
-    for orphan in orphans:
-        conn.execute("DELETE FROM jobs WHERE url = ?", (orphan["url"],))
-        deleted_stubs += 1
-    if deleted_stubs:
-        commit_with_retry(conn)
-
-    console.print(f"  Remapped {remapped} emails to correct jobs/stubs")
-    console.print(f"  Created {new_stubs} new per-company stubs")
-    console.print(f"  Deleted {deleted_stubs} empty stub jobs")
-    return {"remapped": remapped, "new_stubs": new_stubs, "deleted_stubs": deleted_stubs}
+    if any(counts.values()):
+        console.print(
+            f"  Re-matched stored emails: {counts['moved']} moved, {counts['companies']} employers named, "
+            f"{counts['relabelled']} relabelled as interview"
+        )
+    return counts
 
 
 def run_tracking(
@@ -374,6 +352,8 @@ def run_tracking(
     conn = get_connection()
     if not dry_run:
         normalize_stored_dates(conn)
+    # Before Gmail is reached, so stored replies are re-placed even when the fetch fails.
+    rematch_stored_emails(conn, dry_run)
     applied_jobs = get_applied_jobs(conn)
 
     console.print("\n[bold blue]Tracking Responses[/bold blue]")
@@ -383,19 +363,22 @@ def run_tracking(
 
     # 1. Search emails (metadata only — no body reads)
     try:
-        emails, malformed_count = asyncio.run(search_application_emails(days=days, limit=limit))
+        emails, malformed_count = asyncio.run(search_application_emails(days=days))
     except Exception as e:
-        console.print(f"[red]Gmail fetch failed:[/red] {e}")
-        console.print("[dim]Run `applypilot track --setup` to verify Gmail connectivity.[/dim]")
+        _report_gmail_failure("Gmail fetch failed", e)
         return {"fetched": 0, "matched": 0, "classified": 0, "ghosted": 0, "errors": 1}
 
     console.print(f"  Fetched {len(emails)} emails from Gmail")
     if malformed_count:
         console.print(f"  [yellow]Skipped {malformed_count} emails with a missing or bad Date header[/yellow]")
 
-    # 2. Deduplicate
-    new_emails = [e for e in emails if not email_already_tracked(e["id"], conn)]
-    console.print(f"  New emails:  {len(new_emails)} (skipped {len(emails) - len(new_emails)} duplicates)")
+    # 2. Deduplicate, then take at most `limit` new emails, oldest first so none ages out of the window
+    unseen = sorted((e for e in emails if not email_already_tracked(e["id"], conn)),
+                    key=lambda e: datetime.fromisoformat(e["date"]))
+    new_emails = unseen[:limit]
+    console.print(f"  New emails:  {len(new_emails)} (skipped {len(emails) - len(unseen)} duplicates)")
+    if len(unseen) > limit:
+        console.print(f"  [yellow]{len(unseen) - limit} newer emails wait for the next run (--limit {limit})[/yellow]")
 
     if not new_emails:
         console.print("  Nothing new to process.")
@@ -413,7 +396,7 @@ def run_tracking(
     triage_results, triage_stats = triage_batch(new_emails)
     console.print(f"  {triage_stats.summary()}")
 
-    counters = {"matched": 0, "stubs": 0}
+    counters = {"matched": 0, "stubs": 0, "unmatched": 0}
     classified_count = 0
     error_count = malformed_count
 
@@ -426,8 +409,7 @@ def run_tracking(
         try:
             bodies = asyncio.run(read_email_bodies([e["id"] for e in llm_emails]))
         except Exception as e:
-            console.print(f"[red]Gmail body read failed:[/red] {e}")
-            console.print("[dim]Run `applypilot track --setup` to verify Gmail connectivity.[/dim]")
+            _report_gmail_failure("Gmail body read failed", e)
             return {"fetched": len(emails), "matched": 0, "classified": 0, "ghosted": 0, "errors": 1}
 
         for email in llm_emails:
@@ -485,6 +467,8 @@ def run_tracking(
     console.print(f"  Matched to jobs:  {matched_count}")
     if counters["stubs"]:
         console.print(f"  New jobs (manual): {counters['stubs']}")
+    if counters["unmatched"]:
+        console.print(f"  Unmatched (several applications fit): {counters['unmatched']}")
     console.print(f"  Classified:       {classified_count}")
     console.print(f"  LLM calls:        {len(llm_emails)} (of {len(new_emails)} new)")
     console.print(f"  Triage savings:   {triage_stats.savings_pct:.0f}%")

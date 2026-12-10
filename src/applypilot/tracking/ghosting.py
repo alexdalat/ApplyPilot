@@ -5,13 +5,15 @@ A job is marked "ghosted" if:
   - No tracking emails exist for it
   - Current tracking_status is None (no prior classification)
   - No other job at the same company received an email since it was applied
-    to: the matcher cannot tell sibling applications apart, so that reply may
-    be this job's.
+    to, and no reply left unmatched among that company's applications arrived
+    since: that reply may be this job's.
 """
 
 import logging
 import sqlite3
 from datetime import datetime, timezone, timedelta
+
+from applypilot.tracking.matcher import _slug
 
 log = logging.getLogger(__name__)
 
@@ -70,7 +72,7 @@ def detect_ghosted(
         if email_count > 0:
             continue  # Has emails, not ghosted
 
-        key = resolve_company_key(job)
+        key = _slug(resolve_company_key(job) or "")
         if key and any(
             url != job["url"] and received >= applied_dt
             for url, received in company_replies.get(key, ())
@@ -86,8 +88,10 @@ def detect_ghosted(
 
 
 def _company_reply_times(conn: sqlite3.Connection) -> dict[str, list[tuple[str, datetime]]]:
-    """Map company key to (job url, received_at) for every email stored on a job."""
+    """Map company slug to (job url, received_at) for every email stored on a job or left unmatched."""
     from applypilot.scoring.tailor import resolve_company_key
+    from applypilot.tracking import UNMATCHED_EMAIL_JOB_URL
+    from applypilot.tracking.matcher import email_employer
 
     rows = conn.execute(
         "SELECT j.url, j.company, j.application_url, j.site, j.strategy, e.received_at "
@@ -96,7 +100,16 @@ def _company_reply_times(conn: sqlite3.Connection) -> dict[str, list[tuple[str, 
     ).fetchall()
     out: dict[str, list[tuple[str, datetime]]] = {}
     for row in rows:
-        key = resolve_company_key(dict(row))
+        key = _slug(resolve_company_key(dict(row)) or "")
         if key:
             out.setdefault(key, []).append((row["url"], datetime.fromisoformat(row["received_at"])))
+    unmatched = conn.execute(
+        "SELECT sender, sender_name, subject, body_text, received_at FROM tracking_emails "
+        "WHERE job_url = ? AND received_at IS NOT NULL", (UNMATCHED_EMAIL_JOB_URL,)
+    ).fetchall()
+    for row in unmatched:
+        email = {"sender": row["sender"], "sender_name": row["sender_name"], "subject": row["subject"],
+                 "body": row["body_text"]}
+        for key in email_employer(email).keys:
+            out.setdefault(key, []).append((UNMATCHED_EMAIL_JOB_URL, datetime.fromisoformat(row["received_at"])))
     return out

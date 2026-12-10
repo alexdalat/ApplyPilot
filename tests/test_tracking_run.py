@@ -57,6 +57,9 @@ class FakeGmailServer:
 
             async def call_tool(self, name, arguments):
                 text = {"search_emails": server.search_reply, "read_email": server.read_reply}[name]
+                if name == "search_emails" and not text.startswith("Error:"):
+                    # Gmail answers at most maxResults messages, newest first.
+                    text = "\n\n".join(text.strip().split("\n\n")[:arguments["maxResults"]])
                 return SimpleNamespace(content=[SimpleNamespace(text=text)])
 
         @asynccontextmanager

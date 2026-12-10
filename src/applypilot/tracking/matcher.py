@@ -11,11 +11,18 @@ Signals and weights:
 Threshold: 40 points minimum, and at least one company signal (domain,
 company name, URL company, subject company) must fire. Title words plus an
 ATS sender alone are shared by every "Software Engineer" email.
+
+The score only finds the employer. Which application at that employer an email
+belongs to is decided by the role title the email names, then by an application
+sent minutes before a receipt; an email that could belong to several
+applications is left unmatched rather than guessed (decision #93).
 """
 
+import html
 import logging
 import re
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import datetime, timedelta
 from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
@@ -54,6 +61,8 @@ _COMPANY_SUBJECT_PATTERNS = [
     r"thank\s+you\s+from\s+(.+?)(?:\s*[!.,]|$)",
     # "Steer: Thank You for Your Application" / "ESO | We received your application"
     r"^(.+?)\s*[:|]\s+(?:thank\s+you|we\s+received|application|your\s+application)",
+    # "SpaceX - In response to your application for ..."
+    r"^(.+?)\s+[-\u2013]\s+(?:in\s+response\s+to|thank\s+you|we\s+received|your\s+application)",
 ]
 
 # Words too generic to be a company name
@@ -178,16 +187,8 @@ def _title_keywords(title: str | None) -> set[str]:
     return {w for w in words if len(w) > 2 and w not in stops}
 
 
-def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
-    """Match a single email to the best applied job.
-
-    Args:
-        email: Normalized email dict with keys: sender, subject, body, date.
-        applied_jobs: List of job dicts from get_applied_jobs().
-
-    Returns:
-        Dict with {job_url, score, signals} if matched, else None.
-    """
+def _score_jobs(email: dict, applied_jobs: list[dict]) -> list[dict]:
+    """Every applied job the email's signals point at: {job, score, signals}, best first."""
     from applypilot.scoring.tailor import resolve_company_key
 
     sender = email.get("sender", "")
@@ -209,8 +210,7 @@ def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
     subject_company_raw = extract_company_from_subject(email.get("subject") or "")
     subject_company_norm = normalize_company(subject_company_raw) if subject_company_raw else ""
 
-    best_match = None
-    best_score = 0
+    candidates = []
 
     for job in applied_jobs:
         score = 0
@@ -316,16 +316,295 @@ def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
                 signals.append(f"subject_company:{subject_company_raw}")
 
         has_company_signal = any(sig.split(":", 1)[0] in COMPANY_SIGNALS for sig in signals)
-        if has_company_signal and score >= MATCH_THRESHOLD and score > best_score:
-            best_score = score
-            best_match = {
-                "job_url": job_url,
-                "score": score,
-                "signals": signals,
-            }
+        if has_company_signal and score >= MATCH_THRESHOLD:
+            candidates.append({"job": job, "score": score, "signals": signals})
 
-    if best_match:
-        log.debug("Best match: %s (score: %d, signals: %s)",
-                  best_match["job_url"][:60], best_match["score"],
-                  ", ".join(best_match["signals"]))
-    return best_match
+    return sorted(candidates, key=lambda c: -c["score"])
+
+
+# A receipt names the application sent just before it; applied_at is written once the agent
+# finishes, so a receipt can land a few minutes before it.
+RECEIPT_WINDOW = timedelta(minutes=30)
+APPLIED_AT_LAG = timedelta(minutes=10)
+# Containment between slugs ("grafana" in "grafanalabs") only counts at this length; shorter
+# names hide inside unrelated ones.
+MIN_CONTAINED_SLUG = 5
+BODY_SCAN_CHARS = 4000
+
+# A title fragment that names a role has one of these words; "employment" or "the team" does not.
+ROLE_WORDS = {
+    "engineer", "engineering", "developer", "scientist", "analyst", "intern", "internship", "manager",
+    "designer", "architect", "researcher", "specialist", "technician", "programmer", "administrator",
+    "consultant", "associate", "fellow", "coordinator", "swe", "sre", "devops",
+}
+_ROLE_STOP_WORDS = {"the", "a", "an", "and", "of", "for", "to", "in", "at", "with", "position", "role"}
+# Requisition numbers ("AI Engineer - 74499", "R0012345"): a year such as 2027 stays.
+_REQUISITION_TOKEN = re.compile(r"[a-z]{0,3}\d{5,}")
+# A role ends before "position", a trailing "at Pinterest" / "with Ford", a clause, or the end of the line.
+_ROLE_END = (r"(?=\s+(?:position|role|opening|job)\b|\s+(?:at|with)\s|,\s+(?:as|which|and|but|we|because)\b"
+             r"|\s*$|[.!?\n])")
+_ROLE_PATTERNS = [
+    re.compile(p, re.IGNORECASE) for p in (
+        # "In response to your application for Data Engineer, Hardware Reliability (Starlink)"
+        r"\bapplication\s+for\s+(?:the\s+|our\s+|an?\s+)?(?P<role>[^\n.!?]{3,120}?)" + _ROLE_END,
+        # "apply for the GNC Software Engineer (Starship) position", "applying to the AI Engineer role with Ford"
+        r"\bappl(?:y|ying|ied)\s+(?:for|to)\s+(?:the|our|an?)\s+(?P<role>[^\n.!?]{3,120}?)"
+        r"\s+(?:position|role|opening|job)\b",
+        r"\binterest\s+in\s+(?:the|our)\s+(?P<role>[^\n.!?]{3,120}?)\s+(?:position|role|opening)\b",
+    )
+]
+
+# Words a sender display name adds around the employer: "Ford Careers", "Acme Recruiting Team".
+_SENDER_NAME_NOISE = {
+    "careers", "career", "recruiting", "recruitment", "recruiter", "talent", "acquisition", "team", "jobs",
+    "hr", "hiring", "people", "noreply", "no", "reply", "notifications", "the", "via", "university",
+}
+# Hosts that send mail for many employers, so their name says nothing about the employer.
+_SHARED_SENDER_ROOTS = ATS_SENDER_PATTERNS | {
+    "greenhouse-mail.io", "myworkday.com", "workday.com", "successfactors.com", "taleo.net", "oraclecloud.com",
+    "eightfold.ai", "avature.net", "vssend.com", "bamboohr.com", "paylocity.com", "ultipro.com", "adp.com",
+    "workablemail.com", "gmail.com", "googlemail.com", "outlook.com", "hotmail.com", "yahoo.com", "icloud.com",
+    "indeed.com", "indeedemail.com", "linkedin.com", "ziprecruiter.com", "glassdoor.com", "builtin.com",
+}
+_BODY_EMPLOYER = re.compile(
+    r"\b(?:role|position|job|opportunity|career|future|team)\s+(?:with|at)\s+"
+    r"(?P<name>[A-Z][\w&'-]*(?:\s+[A-Z][\w&'-]*){0,3})"
+)
+_HTML_DROP = re.compile(r"<(style|script)\b.*?</\1>|<!--.*?-->", re.IGNORECASE | re.DOTALL)
+_HTML_TAG = re.compile(r"<[^>]+>")
+
+
+def plain_text(body: str) -> str:
+    """An email body as plain text: HTML tags, styles and comments removed, whitespace collapsed."""
+    text = _HTML_TAG.sub(" ", _HTML_DROP.sub(" ", body or ""))
+    return re.sub(r"\s+", " ", html.unescape(text)).strip()
+
+
+def _role_tokens(title: str) -> frozenset[str]:
+    words = re.findall(r"[a-z0-9+#]+", title.lower())
+    return frozenset(w for w in words if w not in _ROLE_STOP_WORDS and not _REQUISITION_TOKEN.fullmatch(w))
+
+
+def role_key(title: str) -> str:
+    """A role title reduced to its words, so two spellings of one role compare equal."""
+    return " ".join(sorted(_role_tokens(title)))
+
+
+def same_role(a: str, b: str) -> bool:
+    """Two titles name the same role: the same words, ignoring order, punctuation and requisition numbers."""
+    tokens = _role_tokens(a)
+    return bool(tokens) and tokens == _role_tokens(b)
+
+
+def extract_role_title(email: dict) -> str | None:
+    """The role an email is about, from its subject, else the start of its body; None when it names none."""
+    for text in (email.get("subject") or "", plain_text(email.get("body") or "")[:BODY_SCAN_CHARS]):
+        for pattern in _ROLE_PATTERNS:
+            for m in pattern.finditer(text):
+                role = re.sub(r"\s+", " ", m.group("role")).strip(" ,:-")
+                if _role_tokens(role) & ROLE_WORDS:
+                    return role
+    return None
+
+
+@dataclass(frozen=True)
+class EmailEmployer:
+    """Who sent an email: `name` as written (for a person to read), `keys` as slugs (for comparing).
+
+    `confirmed` is set when two sources agree on the name (the subject and the
+    sending domain, say), the bar for writing it into a job's company column.
+    """
+    name: str | None
+    names: tuple[str, ...]
+    keys: frozenset[str]
+    confirmed: bool
+
+
+# Leading labels of a relay host that name no employer (us.greenhouse-mail.io, talent.icims.com).
+_GENERIC_HOST_LABELS = {
+    "us", "eu", "mail", "email", "talent", "msg", "workflow", "candidates", "hire", "jobs", "careers", "career",
+    "noreply", "no-reply", "notifications", "system", "app", "www", "recruiting", "apply",
+}
+
+
+def _sender_display_employer(sender_name: str) -> str | None:
+    # "Applied Systems, Inc. @ icims", "Acme via Greenhouse": the relay's name follows.
+    sender_name = re.split(r"\s+(?:@|via)\s+", sender_name, maxsplit=1)[0]
+    words = sender_name.split()
+    kept = [w for w in words if w.lower().strip(",.") not in _SENDER_NAME_NOISE]
+    return " ".join(kept) if kept else None
+
+
+def _host_key(host: str) -> str:
+    """The employer a sending host names: its domain (ford.com), or a relay's tenant label
+    (lockheedmartin.vssend.com); '' for a relay with no tenant label."""
+    root = _domain_root(host)
+    if root not in _SHARED_SENDER_ROOTS:
+        return root.split(".")[0]
+    label = host.split(".")[0]
+    return "" if host == root or label in _GENERIC_HOST_LABELS else _slug(label)
+
+
+def email_employer(email: dict) -> EmailEmployer:
+    """The employer an email comes from, read from its subject, sender and body."""
+    sender = email.get("sender") or ""
+    host = _extract_domain(sender) if "@" in sender else ""
+    domain_key = _host_key(host) if host else ""
+
+    named = [extract_company_from_subject(email.get("subject") or "")]
+    sender_name = (email.get("sender_name") or "").strip().strip('"')
+    if re.fullmatch(r"[\w-]+(?:\.[\w-]+)+", sender_name):
+        # A display name that is a host ("jobs.cshs.org") names the employer the way a domain does.
+        host_name_key = _host_key(sender_name.lower())
+        domain_key = domain_key or host_name_key
+    else:
+        display = _sender_display_employer(sender_name)
+        # A bare display name from an employer's own domain is a person ("Paul Weaver") unless it is
+        # that domain; from a shared ATS relay it is the employer the relay sends for.
+        if display and (display != sender_name or _slug(display) == domain_key or not domain_key):
+            named.append(display)
+    body = _BODY_EMPLOYER.search(plain_text(email.get("body") or "")[:BODY_SCAN_CHARS])
+    if body:
+        named.append(body.group("name"))
+    names = tuple(dict.fromkeys(n for n in named if n and len(_slug(n)) >= 2 and not _is_job_board(n)))
+
+    # A name counts once the sending domain or another source agrees with it, so a
+    # recruiter's own name or a stray capitalized phrase does not become the employer.
+    keys = {domain_key} if domain_key else set()
+    agreed = [n for n in names
+              if _slugs_agree(_slug(n), domain_key or "-") or sum(_slug(n) == _slug(m) for m in names) > 1]
+    trusted = agreed or names[:1]
+    keys |= {_slug(n) for n in trusted}
+    return EmailEmployer(name=trusted[0] if trusted else None, names=tuple(trusted), keys=frozenset(keys),
+                         confirmed=bool(agreed))
+
+
+def _is_job_board(name: str) -> bool:
+    from applypilot.employer import is_job_board
+    return is_job_board(name)
+
+
+def _slugs_agree(a: str, b: str) -> bool:
+    if a == b:
+        return True
+    short, long_ = sorted((a, b), key=len)
+    return len(short) >= MIN_CONTAINED_SLUG and short in long_
+
+
+def job_employer_keys(job: dict) -> frozenset[str]:
+    """Slugs naming the job's employer: company column or ATS tenant, employer site, employer apply host."""
+    from applypilot.employer import employer_name
+    from applypilot.scoring.tailor import resolve_company_key
+
+    url_company = _extract_company_from_url(job.get("application_url"))
+    names = (resolve_company_key(job), employer_name(job),
+             None if url_company and _is_job_board(url_company) else url_company)
+    return frozenset(s for s in (_slug(n or "") for n in names) if len(s) >= 2)
+
+
+def _at_employer(job: dict, employer: EmailEmployer) -> bool:
+    return any(_slugs_agree(k, e) for k in job_employer_keys(job) for e in employer.keys)
+
+
+def _description_names(job: dict, employer: EmailEmployer) -> bool:
+    """The job's description names the email's employer ("Serko Ltd" or "Serko")."""
+    description = job.get("full_description") or ""
+    names = {variant for n in employer.names for variant in (n, normalize_company(n)) if len(variant) >= 3}
+    return any(re.search(rf"\b{re.escape(n)}\b", description, re.IGNORECASE) for n in names)
+
+
+def _parse_time(value: str | None) -> datetime | None:
+    if not value:
+        return None
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def _sent_before(job: dict, sent: datetime | None, lag: timedelta) -> bool:
+    applied = _parse_time(job.get("applied_at"))
+    return sent is None or applied is None or applied <= sent + lag
+
+
+def _latest_sent_just_before(jobs: list[dict], sent: datetime | None) -> dict | None:
+    if sent is None:
+        return None
+    recent = [j for j in jobs if _parse_time(j.get("applied_at"))
+              and timedelta(0) <= sent - _parse_time(j["applied_at"]) <= RECEIPT_WINDOW]
+    return max(recent, key=lambda j: _parse_time(j["applied_at"])) if recent else None
+
+
+def _pick_application(email: dict, known: list[dict], unnamed: list[dict]) -> tuple[dict | None, str]:
+    """The one application an email belongs to, or (None, why) when it is not certain which.
+
+    `known` are the applications at the email's employer; `unnamed` have no
+    employer of their own and a description naming it, so they need the role or
+    the timing to agree. (None, "") means none of them fits.
+    """
+    sent = _parse_time(email.get("date"))
+    known = [j for j in known if _sent_before(j, sent, APPLIED_AT_LAG)]
+    unnamed = [j for j in unnamed if _sent_before(j, sent, APPLIED_AT_LAG)]
+    role = extract_role_title(email)
+    if role:
+        fits = [j for j in known + unnamed if same_role(role, j.get("title") or "")]
+        if len(fits) == 1:
+            return fits[0], f"role:{role}"
+        if not fits:
+            return None, ""
+        just_before = _latest_sent_just_before(fits, sent)
+        if just_before:
+            return just_before, "sent_just_before"
+        return None, f"{len(fits)} applications for {role}"
+    # A receipt names no role but follows its application within minutes.
+    just_before = _latest_sent_just_before(known, sent) or _latest_sent_just_before(unnamed, sent)
+    if just_before:
+        return just_before, "sent_just_before"
+    if len(known) == 1:
+        return known[0], "only_application"
+    if known:
+        return None, f"{len(known)} applications could be this email's"
+    return None, ""
+
+
+def match_email_to_job(email: dict, applied_jobs: list[dict]) -> dict | None:
+    """Match an email to the one application it is about.
+
+    Returns None when no application at the email's employer fits (a stub job is
+    made for it), {job_url: None, ...} when several could and the email does not
+    say which, else {job_url, score, signals, company}; `company` is the employer
+    as the email writes it, set when the job's company column is empty, it shows
+    no other employer name, and two sources in the email agree on that name.
+    """
+    employer = email_employer(email)
+    scored = {c["job"]["url"]: c for c in _score_jobs(email, applied_jobs)}
+
+    known = [j for j in applied_jobs if employer.keys and _at_employer(j, employer)]
+    # Aggregator rows often carry no employer, or one spelled differently ("gs" for Goldman
+    # Sachs); their description still names it.
+    unnamed = [j for j in applied_jobs if employer.names and j not in known and _description_names(j, employer)]
+    if not known and not unnamed and scored:
+        best = next(iter(scored.values()))["job"]
+        best_keys = job_employer_keys(best)
+        known = [best] + [j for j in applied_jobs if j is not best and best_keys
+                          and any(_slugs_agree(a, b) for a in best_keys for b in job_employer_keys(j))]
+
+    job, why = _pick_application(email, known, unnamed)
+    if job is None:
+        if not why:
+            return None
+        log.info("Email '%s' left unmatched: %s", (email.get("subject") or "")[:50], why)
+        return {"job_url": None, "score": 0, "signals": [why], "company": None}
+
+    from applypilot.employer import employer_name
+
+    candidate = scored.get(job["url"], {"score": 0, "signals": []})
+    company = None
+    # Only a job showing no employer, or the same one in other casing ("Spacex"): a different
+    # spelling ("Anduril" for the tenant "andurilindustries") would move it to another cap bucket.
+    shown = _slug(employer_name(job))
+    if not (job.get("company") or "").strip() and employer.confirmed and shown in ("", _slug(employer.name)):
+        company = employer.name
+    log.debug("Matched %s (score %d, %s)", job["url"][:60], candidate["score"], why)
+    return {"job_url": job["url"], "score": candidate["score"], "signals": [*candidate["signals"], why],
+            "company": company}

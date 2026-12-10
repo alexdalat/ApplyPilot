@@ -612,9 +612,9 @@ def track(
     setup: bool = typer.Option(False, "--setup", help="Verify Gmail MCP connectivity."),
     actions: bool = typer.Option(False, "--actions", "-a", help="Show pending action items."),
     ghosted_days: int = typer.Option(7, "--ghosted-days", help="Days before marking as ghosted."),
-    limit: int = typer.Option(100, "--limit", "-l", help="Max emails to fetch."),
+    limit: int = typer.Option(100, "--limit", "-l", help="Max new emails to classify per run."),
     dry_run: bool = typer.Option(False, "--dry-run", help="Fetch + classify but don't write DB/files."),
-    remap_stubs: bool = typer.Option(False, "--remap-stubs", help="Re-match emails under multi-company stubs to correct per-company jobs."),
+    rematch: bool = typer.Option(False, "--rematch", help="Re-match stored emails to applications without reading Gmail (every run does this first)."),
 ) -> None:
     """Track application responses from Gmail."""
     _bootstrap()
@@ -646,9 +646,9 @@ def track(
         show_action_items()
         return
 
-    if remap_stubs:
-        from applypilot.tracking import remap_stubs as _remap_stubs
-        _remap_stubs()
+    if rematch:
+        from applypilot.tracking import rematch_stored_emails
+        rematch_stored_emails(dry_run=dry_run)
         return
 
     from applypilot.tracking import run_tracking

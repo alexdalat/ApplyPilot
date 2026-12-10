@@ -30,6 +30,18 @@ class GmailToolError(RuntimeError):
     """The Gmail MCP server answered a tool call with an error reply."""
 
 
+def session_failure(exc: BaseException) -> BaseException:
+    """The error that ended an MCP session.
+
+    The stdio client runs in an anyio task group, which wraps whatever is raised
+    inside it in an ExceptionGroup whose message ("unhandled errors in a
+    TaskGroup (1 sub-exception)") hides the cause, such as an expired token.
+    """
+    while isinstance(exc, BaseExceptionGroup) and exc.exceptions:
+        exc = exc.exceptions[0]
+    return exc
+
+
 def check_gmail_setup() -> tuple[bool, str]:
     """Verify Gmail MCP prerequisites are in place.
 
@@ -253,15 +265,16 @@ def _normalize_email(raw: dict) -> dict:
     }
 
 
-async def search_application_emails(days: int = 14, limit: int = 100) -> tuple[list[dict], int]:
+# Messages one query asks for. The run's --limit applies to emails not yet tracked, after
+# deduplication; capping the search itself let already-tracked mail crowd out new replies.
+SEARCH_PAGE_SIZE = 500
+
+
+async def search_application_emails(days: int = 14) -> tuple[list[dict], int]:
     """Search Gmail for application-related emails, returning metadata only.
 
-    Runs the 3 search queries and returns normalized email dicts with
-    subject, sender, date, snippet — but NO body text (no read_email calls).
-
-    Args:
-        days: Look-back period in days.
-        limit: Maximum emails to return.
+    Runs every search query and returns normalized email dicts with subject,
+    sender, date, snippet, but NO body text (no read_email calls).
 
     Returns:
         (normalized email dicts with empty bodies, count of messages skipped
@@ -277,6 +290,9 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> tuple[l
         f"{base} {{from:greenhouse.io OR from:lever.co OR from:icims.com OR from:myworkdayjobs.com OR from:jobvite.com OR from:smartrecruiters.com}}",
         # Subject-line keywords
         f"{base} {{subject:application OR subject:interview OR subject:candidate OR subject:\"next steps\" OR subject:\"your application\"}}",
+        # Interview scheduling: recruiters write from their own address, scheduling tools from theirs
+        f"{base} {{subject:schedule OR subject:scheduling OR subject:\"phone screen\" OR subject:availability "
+        "OR from:calendly.com OR from:goodtime.io OR from:modernhire.com}",
         # Spam folder — job emails sometimes land here
         f"in:spam {base} {{subject:application OR subject:interview OR subject:offer OR subject:candidate}}",
     ]
@@ -292,7 +308,7 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> tuple[l
                 for query in search_queries:
                     raw_text = await _call_tool_raw(
                         session, "search_emails",
-                        {"query": query, "maxResults": limit},
+                        {"query": query, "maxResults": SEARCH_PAGE_SIZE},
                     )
                     results = _parse_search_results(raw_text)
                     log.info("Query returned %d results: %s", len(results), query[:80])
@@ -313,12 +329,10 @@ async def search_application_emails(days: int = 14, limit: int = 100) -> tuple[l
                             continue
                         all_emails[msg_id] = normalized
 
-                        if len(all_emails) >= limit:
-                            break
-
     except Exception as e:
-        log.error("Gmail MCP session failed: %s", e)
-        raise
+        cause = session_failure(e)
+        log.error("Gmail MCP session failed: %s: %s", type(cause).__name__, cause)
+        raise cause from None
 
     return list(all_emails.values()), len(skipped_ids)
 
@@ -355,38 +369,9 @@ async def read_email_bodies(email_ids: list[str]) -> dict[str, dict]:
                     results[msg_id] = _normalize_email(full)
 
     except Exception as e:
-        log.error("Gmail MCP session failed during body read: %s", e)
-        raise
+        cause = session_failure(e)
+        log.error("Gmail MCP session failed during body read: %s: %s", type(cause).__name__, cause)
+        raise cause from None
 
     log.info("Read %d/%d email bodies", len(results), len(email_ids))
     return results
-
-
-async def fetch_application_emails(days: int = 14, limit: int = 100) -> list[dict]:
-    """Fetch application-related emails from Gmail via MCP.
-
-    Backward-compatible wrapper that searches and reads bodies for all emails.
-
-    Args:
-        days: Look-back period in days.
-        limit: Maximum emails to return.
-
-    Returns:
-        List of normalized email dicts with body text.
-    """
-    emails, _ = await search_application_emails(days=days, limit=limit)
-    if not emails:
-        return emails
-
-    # Read bodies for all emails
-    ids = [e["id"] for e in emails]
-    bodies = await read_email_bodies(ids)
-
-    # Merge body text into metadata emails
-    for email in emails:
-        if email["id"] in bodies:
-            full = bodies[email["id"]]
-            email["body"] = full.get("body", "")
-            email["thread_id"] = full.get("thread_id") or email.get("thread_id")
-
-    return emails
