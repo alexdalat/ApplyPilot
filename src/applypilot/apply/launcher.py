@@ -30,11 +30,18 @@ from applypilot.database import (
     get_connection,
     categorize_apply_result,
     commit_with_retry,
-    get_in_flight_by_company,
-    live_posting_clause,
     transition_state,
 )
 from applypilot.apply import prompt as prompt_mod
+from applypilot.apply.queue import (
+    AGENT_APPLIED_REASON,
+    CANDIDATE_ORDER,
+    IN_FLIGHT_STATUSES,
+    acquire_order,
+    candidate_where,
+    in_flight_counts,
+    over_cap,
+)
 from applypilot.apply.chrome import (  # noqa: F401  (re-exports)
     launch_chrome, cleanup_worker, kill_all_chrome,
     detect_ats, save_ats_session, clear_ats_session,
@@ -102,10 +109,6 @@ def set_doc_format(fmt: str) -> None:
 
 
 # Blocked sites loaded from config/sites.yaml
-def _load_blocked():
-    from applypilot.config import load_blocked_sites
-    return load_blocked_sites()
-
 # How often to poll the DB when the queue is empty: now lives in
 # apply/orchestrator.py (mutated by main(); read by _worker_loop_body).
 # Re-exported via the bottom-of-file import so `launcher.POLL_INTERVAL`
@@ -1648,7 +1651,7 @@ def acquire_job(target_url: str | None = None,
       - Manual-ATS skip list
     """
     from applypilot import config as _cfg
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timezone
 
     if min_score is None:
         min_score = _cfg.DEFAULTS["min_score"]
@@ -1707,11 +1710,6 @@ def acquire_job(target_url: str | None = None,
         if target_url:
             row = _select_target_job(conn, target_url)
         else:
-            blocked_sites, blocked_patterns = _load_blocked()
-            site_filter = " AND ".join(f"site != '{s}'" for s in blocked_sites) if blocked_sites else "1=1"
-            url_filter = " AND ".join(f"url NOT LIKE '{p}'" for p in blocked_patterns) if blocked_patterns else "1=1"
-            max_score_filter = f"AND j.fit_score <= {max_score}" if max_score is not None else ""
-
             # Per-worker concurrency: don't let two workers run the same company or ATS
             in_progress_rows = conn.execute(
                 "SELECT company, application_url FROM jobs WHERE apply_status = 'in_progress'"
@@ -1737,19 +1735,8 @@ def acquire_job(target_url: str | None = None,
             if exclude_urls:
                 skip_excl = f"AND j.url NOT IN ({','.join('?' * len(exclude_urls))})"
 
-            # Age filter
-            age_filter = ""
-            age_params: list = []
-            if max_age_days and max_age_days > 0:
-                age_filter = "AND datetime(j.discovered_at) > datetime('now', ?)"
-                age_params = [f"-{max_age_days} days"]
-
-            # An explicit --url skips this: an expired posting is still the owner's to apply to.
-            live_filter, live_params = live_posting_clause()
-
-            # Fetch candidates. No more soft-sort deprioritization — hard cap
-            # is enforced in Python below via get_company_limit().
-            #
+            where, where_params = candidate_where(min_score, max_age_days, max_score)
+            statuses = ",".join("?" * len(IN_FLIGHT_STATUSES))
             # Duplicate-application guard: aggregators (LinkedIn especially)
             # repost the same Greenhouse/Lever/Workday posting under multiple
             # listing URLs. We've measured 17× repostings on a single
@@ -1765,80 +1752,26 @@ def acquire_job(target_url: str | None = None,
                        j.full_description, j.cover_letter_path, j.company,
                        j.strategy
                 FROM jobs j
-                WHERE j.tailored_resume_path IS NOT NULL
-                  AND (j.apply_status IS NULL OR j.apply_status = 'failed')
-                  AND (j.apply_attempts IS NULL OR j.apply_attempts < {config.DEFAULTS["max_apply_attempts"]})
-                  AND j.fit_score >= ?
-                  AND j.application_url IS NOT NULL
-                  AND j.application_url != ''
-                  AND (j.eligibility IS NULL OR j.eligibility = 'eligible')
-                  {max_score_filter}
-                  AND {site_filter}
-                  AND {url_filter}
+                WHERE {where}
                   {company_excl}
                   {skip_excl}
-                  {age_filter}
-                  AND {live_filter}
                   AND NOT EXISTS (
                       SELECT 1 FROM jobs j2
                       WHERE (j2.application_url = j.application_url OR j2.url = j.application_url)
                         AND j2.url != j.url
-                        AND j2.apply_status IN ('applied', 'in_progress', 'needs_human', 'manual')
+                        AND j2.apply_status IN ({statuses})
                   )
-                ORDER BY j.fit_score DESC, j.discovered_at DESC, j.url
+                ORDER BY {CANDIDATE_ORDER}
                 LIMIT 100
-            """, (min_score, *company_excl_params, *exclude_urls, *age_params, *live_params)).fetchall()
+            """, (*where_params, *company_excl_params, *exclude_urls, *IN_FLIGHT_STATUSES)).fetchall()
 
-            # Build in-flight buckets once, reuse for every candidate.
-            # Use resolve_company_key so Greenhouse/Workday jobs (NULL company,
-            # employer name in `site`) bucket correctly.
-            from applypilot.scoring.tailor import resolve_company_key
-            in_flight = get_in_flight_by_company(conn)
-            now_utc = datetime.now(timezone.utc)
-
-            def _in_flight_count(key: str | None) -> int:
-                """How many in-flight applies for ``key`` in the per-company
-                window (defaults to 30d). Used for both cap enforcement and
-                the round-robin sort below."""
-                if not key:
-                    return 0
-                _, window = _cfg.get_company_limit(key)
-                cutoff = (now_utc - timedelta(days=window)).isoformat()
-                return sum(1 for ts in in_flight.get(key, [])
-                           if ts and ts > cutoff)
-
-            def over_cap(job: dict) -> bool:
-                key = resolve_company_key(job)
-                if not key:
-                    return False
-                cap, _ = _cfg.get_company_limit(key)
-                if cap < 0:
-                    return False
-                if cap == 0:
-                    return True
-                return _in_flight_count(key) >= cap
-
-            # Round-robin within a run: re-sort candidates so companies with
-            # the FEWEST in-flight applies fire first. Within the same
-            # in-flight count, fit_score wins (and the SQL already sorted
-            # by discovered_at DESC for the third tier). Net effect: we
-            # cycle through every eligible employer once before picking a
-            # second role at any one of them.
-            #
-            # Stable sort preserves SQL ordering for ties — Python's
-            # sorted() is guaranteed stable since 2.3.
-            candidates = sorted(
-                candidates,
-                key=lambda c: (
-                    _in_flight_count(resolve_company_key(dict(c))),
-                    -(c["fit_score"] or 0),
-                ),
-            )
+            counts = in_flight_counts(conn)
+            candidates = acquire_order(candidates, counts)
 
             # Pick first candidate whose company is under cap AND ATS lane is free.
             row = None
             for cand in candidates:
-                if over_cap(dict(cand)):
+                if over_cap(dict(cand), counts):
                     continue
                 ats = detect_ats(cand["application_url"] or cand["url"] or "")
                 if ats is not None and ats in active_ats:
@@ -1935,7 +1868,7 @@ def mark_result(url: str, status: str, error: str | None = None,
             WHERE url = ?
         """, (now, duration_ms, task_id, url))
         transition_state(conn, url, "applied",
-                         reason="submission completed",
+                         reason=AGENT_APPLIED_REASON,
                          metadata={"duration_ms": duration_ms, "task_id": task_id},
                          force=True)
     else:

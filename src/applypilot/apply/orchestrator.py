@@ -33,6 +33,7 @@ from rich.console import Console
 from rich.live import Live
 
 from applypilot import config
+from applypilot.apply.queue import parked_for_requeue_where
 from applypilot.apply.chrome import (
     BASE_CDP_PORT,
     DryRunGateError,
@@ -679,14 +680,6 @@ def _ask_screening_questions(console: Console, worker_id: int,
 # Main entry point (called from cli.py)
 # ---------------------------------------------------------------------------
 
-# A bypassPermissions agent must not be sent back to a page it flagged as
-# adversarial; these stay parked until a human reviews them.
-_NEVER_REQUEUE_REASON = "security_concern"
-_PARKED_FOR_REQUEUE = (
-    "apply_status = 'needs_human' AND COALESCE(needs_human_reason, '') != ?"
-)
-
-
 def requeue_parked_jobs(conn, no_hitl: bool = False) -> int:
     """Return needs_human jobs from a previous session to the apply queue.
 
@@ -695,14 +688,11 @@ def requeue_parked_jobs(conn, no_hitl: bool = False) -> int:
     Attended starts re-queue every parked job and lower its attempts to the
     last one acquire_job allows, so a human gets the try.
     """
-    max_attempts = config.DEFAULTS["max_apply_attempts"]
+    where, where_params = parked_for_requeue_where(no_hitl)
     if no_hitl:
-        where = f"{_PARKED_FOR_REQUEUE} AND COALESCE(apply_attempts, 0) + 1 < ?"
-        where_params: tuple = (_NEVER_REQUEUE_REASON, max_attempts)
         attempts, attempts_params = "COALESCE(apply_attempts, 0) + 1", ()
     else:
-        where = _PARKED_FOR_REQUEUE
-        where_params = (_NEVER_REQUEUE_REASON,)
+        max_attempts = config.DEFAULTS["max_apply_attempts"]
         attempts, attempts_params = "MIN(COALESCE(apply_attempts, 0), ?)", (max_attempts - 1,)
     # P0.5 leak (d) from decision #31: pull URLs first, then bulk-update,
     # then emit per-row state transitions back to ready_to_apply.
@@ -715,7 +705,7 @@ def requeue_parked_jobs(conn, no_hitl: bool = False) -> int:
         "UPDATE jobs SET apply_status=NULL, apply_category=NULL, "
         "needs_human_reason=NULL, needs_human_url=NULL, "
         f"needs_human_instructions=NULL, apply_attempts={attempts} WHERE {where}",
-        attempts_params + where_params,
+        (*attempts_params, *where_params),
     )
     for url in urls:
         try:
