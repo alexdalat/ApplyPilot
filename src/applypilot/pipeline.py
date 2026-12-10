@@ -55,6 +55,8 @@ def _setup_file_logging(stages: list[str]) -> logging.FileHandler | None:
 # ---------------------------------------------------------------------------
 
 STAGE_ORDER = ("discover", "enrich", "score", "tailor", "cover", "pdf")
+# Jobs per tailor or cover batch when `applypilot run` is given no --limit.
+DEFAULT_BATCH_LIMIT = 20
 
 STAGE_META: dict[str, dict] = {
     "discover": {"desc": "Job discovery (JobSpy + Workday + smart extract + HN)"},
@@ -723,7 +725,7 @@ def run_pipeline(
     if stages is None:
         stages = ["all"]
     ordered = _resolve_stages(stages)
-    effective_limit = limit if limit is not None else 20
+    effective_limit = limit if limit is not None else DEFAULT_BATCH_LIMIT
 
     # Banner
     mode = "streaming" if stream else "sequential"

@@ -1,25 +1,13 @@
-"""activity.json: per-day pipeline activity from the state audit trail, and the pipeline's systemd timers."""
+"""activity.json: per-day pipeline activity from the state audit trail."""
 
-import stat
 import time
 from datetime import date
-from pathlib import Path
 
 import pytest
 
 from applypilot.dashboard import activity
 
-SYSTEMD = Path(__file__).parent / "fixtures" / "systemd"
 TODAY = date(2026, 12, 7)
-# Real `systemctl --user` output captured on the dashboard host, keyed by the unit the command names.
-FAKE_SYSTEMCTL = f"""#!/bin/sh
-case "$*" in
-  *list-timers*) cat "{SYSTEMD}/list-timers.json" ;;
-  *applypilot-discover.service*) cat "{SYSTEMD}/show-discover.txt" ;;
-  *applypilot-daily.service*) cat "{{daily}}" ;;
-  *) exit 1 ;;
-esac
-"""
 
 
 @pytest.fixture
@@ -78,52 +66,3 @@ def test_transitions_older_than_the_window_are_left_out(conn, new_york):
     _transition(conn, "tailored", "2026-11-20T12:00:00+00:00")
 
     assert sum(row["tailored"] for row in activity.day_counts(TODAY)) == 0
-
-
-@pytest.fixture
-def systemctl(tmp_path, monkeypatch):
-    def _install(daily: Path = SYSTEMD / "show-daily.txt") -> None:
-        exe = tmp_path / "bin" / "systemctl"
-        exe.parent.mkdir()
-        exe.write_text(FAKE_SYSTEMCTL.replace("{daily}", str(daily)))
-        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-        monkeypatch.setenv("PATH", f"{exe.parent}:/usr/bin:/bin")
-
-    return _install
-
-
-def test_timers_read_state_result_and_run_times_from_systemd(systemctl):
-    systemctl()
-
-    discover, daily = activity.timers()
-
-    assert discover == {
-        "unit": "applypilot-discover", "label": "Nightly crawl", "installed": True, "state": "activating",
-        "result": "success", "lastAt": "2026-12-07T23:02:14.350161+00:00", "nextAt": None,
-    }
-    assert (daily["state"], daily["lastAt"], daily["nextAt"]) == (
-        "inactive", "2026-12-07T20:56:03.341765+00:00", "2026-12-08T20:12:51.493189+00:00")
-
-
-def test_a_timer_whose_service_is_not_installed_reads_as_not_installed(systemctl):
-    systemctl(daily=SYSTEMD / "show-missing.txt")
-
-    daily = activity.timers()[1]
-
-    assert (daily["installed"], daily["state"], daily["result"]) == (False, None, None)
-
-
-def test_timers_are_null_on_a_host_without_systemctl(tmp_path, monkeypatch):
-    monkeypatch.setenv("PATH", str(tmp_path))
-
-    assert activity.timers() is None
-
-
-def test_a_failing_systemctl_raises(tmp_path, monkeypatch):
-    exe = tmp_path / "systemctl"
-    exe.write_text("#!/bin/sh\necho 'Failed to connect to bus' >&2\nexit 1\n")
-    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
-    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
-
-    with pytest.raises(Exception, match="returned non-zero exit status 1"):
-        activity.timers()

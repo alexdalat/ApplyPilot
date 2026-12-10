@@ -19,6 +19,7 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("data_dir", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("refresh", help="rewrite the whole snapshot")
+    commands.add_parser("stats", help="rewrite stats.json: the pipeline timers and application analytics")
     for name, help_text in (("preview", "write the master-resume skill page of one job"),
                             ("detail", "print one job's detail as a JSON line")):
         commands.add_parser(name, help=help_text).add_argument("--url", required=True)
@@ -89,6 +90,10 @@ def main(argv: list[str] | None = None) -> int:
         from applypilot.dashboard.snapshot import refresh
 
         refresh(args.data_dir)
+    elif args.command == "stats":
+        from applypilot.dashboard.stats import write_stats
+
+        write_stats(args.data_dir)
     elif args.command == "preview":
         from applypilot.dashboard.skill_pages import write_skill_preview
 

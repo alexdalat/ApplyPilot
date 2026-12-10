@@ -22,6 +22,7 @@ from applypilot.dashboard.paths import (
     now_iso,
     write_json,
 )
+from applypilot.dashboard.stats import write_stats
 from applypilot.dashboard.skill_pages import extract_pending_skills, tailored_skill_pages, write_skill_pages
 from applypilot.skill_dashboard import tailored_jobs
 
@@ -92,5 +93,7 @@ def refresh(out_dir: Path, changed_at: str | None = None, client=None) -> bool:
             _write_pipeline(out_dir, stems)
         write_json(out_dir / ACTIVITY_FILE, activity_snapshot())
         _remove_stale_snapshot_files(out_dir, stems, documents | page_documents)
+        write_stats(out_dir)
         write_json(out_dir / EXPORT_STATE_FILE, {COMPLETED_START_KEY: started})
+        write_stats(out_dir)
         return True

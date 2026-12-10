@@ -50,6 +50,8 @@ CLI_OUTAGE_ERRORS = (ClaudeCliError, subprocess.TimeoutExpired)
 JOB_LOCKS_DIR = "locks"
 BUSY_REASON = "another run is tailoring it"
 MOVED_ON_REASON = "apply took the job meanwhile"
+# The transition reason of a successful tailoring.
+TAILORED_REASON = "tailored OK"
 
 
 class JobBusy(Exception):
@@ -334,7 +336,7 @@ def _mark_tailor_result(
         )
         transition_state(
             conn, url, "tailored",
-            reason="tailored OK",
+            reason=TAILORED_REASON,
             metadata={"attempts": attempts, "filename": os.path.basename(path) if path else None},
             force=True,
         )
