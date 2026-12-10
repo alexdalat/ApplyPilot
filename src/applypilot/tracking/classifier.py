@@ -8,15 +8,56 @@ Also extracts people, dates, and action items.
 
 import json
 import logging
+import re
 
 log = logging.getLogger(__name__)
+
+# Verdicts an interview invitation overrides; a rejection or an offer is never overridden.
+INTERVIEW_UPGRADES = frozenset({"confirmation", "follow_up", "noise"})
+SCHEDULING_HOSTS = re.compile(
+    r"https?://(?:[\w-]+\.)*(?:calendly\.com|goodtime\.io|modernhire\.com)\b", re.IGNORECASE
+)
+INTERVIEW_PHRASES = [
+    re.compile(p, re.IGNORECASE) for p in (
+        r"\bschedul(?:e|ing)\s+(?:your|an|a|the)\s+(?:interview|phone\s+screen|call|chat|conversation)\b",
+        r"\b(?:invite|invitation)\s+(?:you\s+)?to\s+(?:an?\s+)?interview\b",
+        r"\binterview\s+invitation\b",
+        r"\bschedule\s+a\s+(?:phone|video|technical)\s+(?:screen|interview)\b",
+        r"\bselect\s+a\s+time\b",
+        r"\byour\s+availability\s+(?:for|to)\b",
+    )
+]
+NEXT_STEPS_SUBJECT = re.compile(r"\bnext\s+steps?\b", re.IGNORECASE)
+ASSESSMENT_WORDS = re.compile(
+    r"\b(?:assessment|coding\s+challenge|questionnaire|online\s+test|hackerrank|codesignal)\b", re.IGNORECASE
+)
+AUTOMATED_SENDER = re.compile(r"^(?:no-?reply|notifications?|careers|jobs|talent|recruiting)\b", re.IGNORECASE)
+
+
+def interview_invite(email: dict) -> bool:
+    """The email invites the candidate to an interview: a scheduling link, an invitation phrase,
+    or a recruiter writing in person about next steps. Rejection language rules it out."""
+    from applypilot.tracking.matcher import ATS_SENDER_PATTERNS, plain_text
+    from applypilot.tracking.triage import REJECT_PATTERNS
+
+    subject = email.get("subject") or ""
+    raw = email.get("body") or ""
+    text = f"{subject}\n{plain_text(raw)}"
+    if any(p.search(text) for p in REJECT_PATTERNS):
+        return False
+    if SCHEDULING_HOSTS.search(raw) or any(p.search(text) for p in INTERVIEW_PHRASES):
+        return True
+    sender = email.get("sender") or ""
+    domain = sender.rsplit("@", 1)[-1].lower()
+    from_a_person = not AUTOMATED_SENDER.match(sender) and not any(ats in domain for ats in ATS_SENDER_PATTERNS)
+    return bool(NEXT_STEPS_SUBJECT.search(subject)) and from_a_person and not ASSESSMENT_WORDS.search(text)
 
 SYSTEM_PROMPT = """\
 You are an email classifier for a job application tracking system.
 Classify the email into exactly one category:
 - confirmation: Application receipt acknowledged
 - rejection: Candidate not selected
-- interview: Interview invitation or scheduling
+- interview: Interview invitation or scheduling, including a request to pick a time or a recruiter proposing a call
 - follow_up: Request for additional info or assessments
 - offer: Job offer or compensation discussion
 - noise: Marketing, newsletters, unrelated
@@ -71,7 +112,12 @@ def classify_email(email: dict) -> dict:
         max_tokens=2048,
     )
 
-    return _parse_response(response)
+    result = _parse_response(response)
+    if result["classification"] in INTERVIEW_UPGRADES and interview_invite(email):
+        log.info("Interview invitation the LLM called %s: %s", result["classification"],
+                 (email.get("subject") or "")[:60])
+        result["classification"] = "interview"
+    return result
 
 
 def _parse_response(response: str) -> dict:
